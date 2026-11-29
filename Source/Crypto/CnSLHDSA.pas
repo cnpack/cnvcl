@@ -256,7 +256,10 @@ type
   protected
     function SignInternal(const MPrime: TBytes;
       const SK: TCnSlhSecretKey; const AddRnd: TBytes): TCnSlhSignature;
-    {* 内部签名函数，Pure 和 Prehash 模式共用}
+    {* 内部签名函数，Pure 和 Prehash 模式共用，MPrime 为按 FIPS 205 编码的待签内容}
+    function VerifyInternal(const PK: TCnSlhPublicKey; const MPrime: TBytes;
+      const SIG: TCnSlhSignature): Boolean;
+    {* 内部验签函数，MPrime 为按 FIPS 205 编码的待签内容}
   public
     constructor Create(AParamSet: TCnSlhParamSet);
     {* 构造函数，指定 SLH-DSA 参数集}
@@ -268,14 +271,24 @@ type
 
     function SignBytes(const SK: TCnSlhSecretKey; const Msg: TBytes;
       Randomize: Boolean = True): TCnSlhSignature;
-    {* Pure 模式签名，Randomize 为 True 时使用随机化（Hedged）签名，为 False 时确定性签名}
+    {* Pure 模式签名（FIPS 205 算法 22）：待签内容为 M' = 00 || len(ctx) || ctx || M（ctx 为空）。
+       Randomize 为 True 时使用随机化（Hedged）签名，为 False 时确定性签名}
     function VerifyBytes(const PK: TCnSlhPublicKey; const Msg: TBytes;
       const SIG: TCnSlhSignature): Boolean;
-    {* Pure 模式验签，返回 True 表示签名有效}
+    {* Pure 模式验签（FIPS 205 算法 21），返回 True 表示签名有效}
+
+    function SignContext(const SK: TCnSlhSecretKey; const Msg, Ctx: TBytes;
+      Randomize: Boolean = True): TCnSlhSignature;
+    {* Pure 模式带上下文签名：待签内容为 M' = 00 || len(ctx) || ctx || M，Ctx 最长 255 字节}
+    function VerifyContext(const PK: TCnSlhPublicKey; const Msg, Ctx: TBytes;
+      const SIG: TCnSlhSignature): Boolean;
+    {* Pure 模式带上下文验签，需与签名时相同的 Ctx}
 
     function SignPreHash(const M: TBytes; const SK: TCnSlhSecretKey;
       HashID: TCnSlhPrehashID; Randomize: Boolean = True): TCnSlhSignature;
-    {* Prehash 模式签名，先对消息进行指定杂凑再签名}
+    {* Prehash 模式签名（FIPS 205 算法 23）：待签内容为 M' = 01 || len(ctx) || ctx || OID || PH(M)。
+       杂凑 OID 按 FIPS 205 的 NIST 表；SM3 不在 FIPS 205 表内，使用国标 OID
+       1.2.156.10197.1.401（本库与国标实现的约定扩展，与 CnRSA 的 OID_SIGN_SM3 一致）}
     function VerifyPreHash(const M: TBytes; const SIG: TCnSlhSignature;
       const PK: TCnSlhPublicKey; HashID: TCnSlhPrehashID): Boolean;
     {* Prehash 模式验签，需要与签名时相同的 HashID}
@@ -443,6 +456,7 @@ implementation
 resourcestring
   SCnErrorSLHUnknownParameterSetFmt = 'Unknown SLH-DSA Parameter Set: %s';
   SCnErrorSLHUnknownPrehashID = 'Unknown Prehash ID';
+  SCnErrorSLHContextTooLong = 'SLH-DSA Context Too Long (Max 255 Bytes)';
   SCnErrorSLHInvalidPublicKeyLength = 'Invalid Public Key Data Length';
   SCnErrorSLHInvalidSecretKeyLength = 'Invalid Secret Key Data Length';
   SCnErrorSLHInvalidSecretKeyRoot = 'Invalid SLH-DSA Secret Key Root';
@@ -1965,6 +1979,69 @@ begin
   SK.PKRoot := PK.Root;
 end;
 
+const
+  // 2.16.840.1.101.3.4.2（NIST 杂凑函数 OID 的公共前缀）DER 编码的前 10 字节，
+  // FIPS 205 表中各杂凑在其后追加各自的尾字节
+  CN_SLH_NIST_HASH_OID_PREFIX: array[0..9] of Byte =
+    ($06, $09, $60, $86, $48, $01, $65, $03, $04, $02);
+  // 国标 SM3（GB/T 32905）杂凑 OID 1.2.156.10197.1.401 的完整 DER 编码（10 字节）。
+  // SM3 不在 FIPS 205 的杂凑表内，此为本库与国标实现的约定扩展，
+  // 内容字节与 CnRSA 的 OID_SIGN_SM3 一致
+  CN_SLH_SM3_OID: array[0..9] of Byte =
+    ($06, $08, $2A, $81, $1C, $CF, $55, $01, $83, $11);
+
+// 取 Prehash 杂凑的 OID 完整 DER 编码（TLV）。NIST 杂凑按 FIPS 205 表，
+// SM3 使用国标 OID 1.2.156.10197.1.401（约定扩展）
+function SlhPrehashOID(HashID: TCnSlhPrehashID): TBytes;
+var
+  N: Byte;
+begin
+  Result := nil;
+  if HashID = shiSM3 then
+  begin
+    SetLength(Result, Length(CN_SLH_SM3_OID));
+    Move(CN_SLH_SM3_OID[0], Result[0], Length(CN_SLH_SM3_OID));
+    Exit;
+  end;
+
+  case HashID of
+    shiSHA2_256:     N := 1;
+    shiSHA2_384:     N := 2;
+    shiSHA2_512:     N := 3;
+    shiSHA2_224:     N := 4;
+    shiSHA2_512_224: N := 5;
+    shiSHA2_512_256: N := 6;
+    shiSHA3_224:     N := 7;
+    shiSHA3_256:     N := 8;
+    shiSHA3_384:     N := 9;
+    shiSHA3_512:     N := 10;
+    shiSHAKE128:     N := 11;  // SHAKE128(M, 256)
+    shiSHAKE256:     N := 12;  // SHAKE256(M, 512)
+  else
+    raise ECnSlhException.Create(SCnErrorSLHUnknownPrehashID);
+  end;
+
+  SetLength(Result, 11);
+  Move(CN_SLH_NIST_HASH_OID_PREFIX[0], Result[0], 10);
+  Result[10] := N;
+end;
+
+// 按 FIPS 205 算法 22/23 组装待签内容 M' = 域分隔字节 || len(Ctx) || Ctx || Inner
+function SlhBuildToSign(DomainSep: Byte; const Ctx, Inner: TBytes): TBytes;
+begin
+  Result := nil;
+  if Length(Ctx) > 255 then
+    raise ECnSlhException.Create(SCnErrorSLHContextTooLong);
+
+  SetLength(Result, 2 + Length(Ctx) + Length(Inner));
+  Result[0] := DomainSep;
+  Result[1] := Length(Ctx);
+  if Length(Ctx) > 0 then
+    Move(Ctx[0], Result[2], Length(Ctx));
+  if Length(Inner) > 0 then
+    Move(Inner[0], Result[2 + Length(Ctx)], Length(Inner));
+end;
+
 function TCnSLHDSA.SignInternal(const MPrime: TBytes;
   const SK: TCnSlhSecretKey; const AddRnd: TBytes): TCnSlhSignature;
 var
@@ -2035,10 +2112,39 @@ begin
   else
     OptRand := Copy(SK.PKSeed, 0, FParams.N);
 
-  Result := SignInternal(Msg, SK, OptRand);
+  // FIPS 205 算法 22（slh_sign）：M' = 00 || len(ctx) || ctx || M，此处 ctx 为空
+  Result := SignInternal(SlhBuildToSign(0, nil, Msg), SK, OptRand);
 end;
 
 function TCnSLHDSA.VerifyBytes(const PK: TCnSlhPublicKey; const Msg: TBytes;
+  const SIG: TCnSlhSignature): Boolean;
+begin
+  // FIPS 205 算法 21（slh_verify）：M' = 00 || len(ctx) || ctx || M，此处 ctx 为空
+  Result := VerifyInternal(PK, SlhBuildToSign(0, nil, Msg), SIG);
+end;
+
+function TCnSLHDSA.SignContext(const SK: TCnSlhSecretKey; const Msg, Ctx: TBytes;
+  Randomize: Boolean): TCnSlhSignature;
+var
+  OptRand: TBytes;
+begin
+  if Randomize then
+    OptRand := CnRandomBytes(FParams.N)
+  else
+    OptRand := Copy(SK.PKSeed, 0, FParams.N);
+
+  // FIPS 205 算法 22 带上下文：M' = 00 || len(ctx) || ctx || M
+  Result := SignInternal(SlhBuildToSign(0, Ctx, Msg), SK, OptRand);
+end;
+
+function TCnSLHDSA.VerifyContext(const PK: TCnSlhPublicKey; const Msg, Ctx: TBytes;
+  const SIG: TCnSlhSignature): Boolean;
+begin
+  // FIPS 205 算法 21 带上下文
+  Result := VerifyInternal(PK, SlhBuildToSign(0, Ctx, Msg), SIG);
+end;
+
+function TCnSLHDSA.VerifyInternal(const PK: TCnSlhPublicKey; const MPrime: TBytes;
   const SIG: TCnSlhSignature): Boolean;
 var
   P: PCnSlhParams;
@@ -2072,8 +2178,8 @@ begin
   SetLength(SigHt, HtSigLen);
   Move(SIG[P.N + ForsSigLen], SigHt[0], HtSigLen);
 
-  // Digest = H_msg(R, PK.Seed, PK.Root, M)
-  Digest := SlhHMsg(P, R, PK.Seed, PK.Root, Msg);
+  // Digest = H_msg(R, PK.Seed, PK.Root, M')
+  Digest := SlhHMsg(P, R, PK.Seed, PK.Root, MPrime);
 
   // Split Digest into three byte-aligned blocks per FIPS 205
   MdLen := (P.K * P.A + 7) div 8;
@@ -2114,11 +2220,6 @@ end;
 // Prehash 模式（Algorithm 24-27）
 // -------------------------------------------------------------------
 
-function SlhGetPrehashHashIDByte(HashID: TCnSlhPrehashID): Byte;
-begin
-  Result := Ord(HashID) + 1;
-end;
-
 function SlhGetPrehashOutputLen(HashID: TCnSlhPrehashID): Integer;
 begin
   case HashID of
@@ -2135,7 +2236,6 @@ end;
 function SlhPrehashData(const M: TBytes; HashID: TCnSlhPrehashID): TBytes;
 var
   D: TBytes;
-  HashIDByte: Byte;
   D256: TCnSHA256Digest;
   D512: TCnSHA512Digest;
   D224: TCnSHA224Digest;
@@ -2179,21 +2279,21 @@ begin
     raise ECnSlhException.Create(SCnErrorSLHUnknownPrehashID);
   end;
 
-  HashIDByte := SlhGetPrehashHashIDByte(HashID);
-  SetLength(Result, 3 + Length(D));
-  Result[0] := $00;
-  Result[1] := $01;
-  Result[2] := HashIDByte;
-  Move(D[0], Result[3], Length(D));
+  // 只返回 PH(M)。M' 的组装（域分隔 || len(ctx) || ctx || OID || PH(M)）由
+  // SlhBuildToSign 与调用方完成
+  Result := D;
 end;
 
 function TCnSLHDSA.SignPreHash(const M: TBytes;
   const SK: TCnSlhSecretKey; HashID: TCnSlhPrehashID;
   Randomize: Boolean): TCnSlhSignature;
 var
-  MPrime, OptRand: TBytes;
+  Inner, MPrime, OptRand: TBytes;
 begin
-  MPrime := SlhPrehashData(M, HashID);
+  // FIPS 205 算法 23（hash_slh_sign）：M' = 01 || len(ctx) || ctx || OID || PH(M)，
+  // 此处 ctx 为空
+  Inner := ConcatBytes(SlhPrehashOID(HashID), SlhPrehashData(M, HashID));
+  MPrime := SlhBuildToSign(1, nil, Inner);
 
   if Randomize then
     OptRand := CnRandomBytes(FParams.N)
@@ -2207,10 +2307,11 @@ function TCnSLHDSA.VerifyPreHash(const M: TBytes;
   const SIG: TCnSlhSignature; const PK: TCnSlhPublicKey;
   HashID: TCnSlhPrehashID): Boolean;
 var
-  MPrime: TBytes;
+  Inner: TBytes;
 begin
-  MPrime := SlhPrehashData(M, HashID);
-  Result := VerifyBytes(PK, MPrime, SIG);
+  // FIPS 205 算法 23 带域分隔：M' = 01 || len(ctx) || ctx || OID || PH(M)
+  Inner := ConcatBytes(SlhPrehashOID(HashID), SlhPrehashData(M, HashID));
+  Result := VerifyInternal(PK, SlhBuildToSign(1, nil, Inner), SIG);
 end;
 
 // -------------------------------------------------------------------

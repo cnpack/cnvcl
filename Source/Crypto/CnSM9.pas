@@ -4681,6 +4681,32 @@ begin
   end;
 end;
 
+// 准备 SM9 运算随机数：外部指定时必须是 [1, n-1] 内的合法十六进制串，
+// 否则一律失败；未指定时用安全随机数。旧实现的 SetHex 返回值被忽略且 0 被改成 1，
+// 固定 r=1 会让两份签名恢复私钥、加密与封装退化为公开可解。
+function InternalSM9PrepareRandom(R: TCnBigNumber; const RandHex: string;
+  SM9: TCnSM9): Boolean;
+begin
+  Result := False;
+  if (R = nil) or (SM9 = nil) then
+    Exit;
+
+  if RandHex <> '' then
+  begin
+    Result := R.SetHex(AnsiString(RandHex));
+    if Result and (R.IsZero or (BigNumberCompare(R, SM9.Order) >= 0)) then
+      Result := False;
+    if not Result then
+      _CnSetLastError(ECN_SM9_INVALID_INPUT);
+  end
+  else
+  begin
+    Result := BigNumberRandRange(R, SM9.Order);
+    if not Result then
+      _CnSetLastError(ECN_SM9_RANDOM_ERROR);
+  end;
+end;
+
 function CnSM9UserSignData(SignatureMasterPublicKey: TCnSM9SignatureMasterPublicKey;
   SignatureUserPrivateKey: TCnSM9SignatureUserPrivateKey; PlainData: Pointer;
   DataByteLen: Integer; OutSignature: TCnSM9Signature; SM9: TCnSM9; const RandHex: string): Boolean;
@@ -4717,23 +4743,9 @@ begin
     HexSet := False;
 
     repeat
-      if RandHex <> '' then
-      begin
-        R.SetHex(AnsiString(RandHex));
-        HexSet := True;
-      end
-      else
-      begin
-        // 生成随机 R
-        if not BigNumberRandRange(R, SM9.Order) then
-        begin
-          _CnSetLastError(ECN_SM9_RANDOM_ERROR);
-          Exit;
-        end;
-      end;
-
-      if R.IsZero then
-        R.SetOne;   // 确保范围在 [1, N-1]
+      HexSet := RandHex <> '';
+      if not InternalSM9PrepareRandom(R, RandHex, SM9) then
+        Exit;
 
       // 计算 G^R 次方
       FP12Power(G, G, R, SM9.FiniteFieldSize);
@@ -5013,19 +5025,8 @@ begin
     SM9.PointAddPoint(EncryptionPublicKey, OutKeyEncapsulation.Code, OutKeyEncapsulation.Code);
 
     R := TCnBigNumber.Create;
-    if RandHex <> '' then
-      R.SetHex(AnsiString(RandHex))
-    else
-    begin
-      if not BigNumberRandRange(R, SM9.Order) then
-      begin
-        _CnSetLastError(ECN_SM9_RANDOM_ERROR);
-        Exit;
-      end;
-    end;
-
-    if R.IsZero then
-      R.SetOne;
+    if not InternalSM9PrepareRandom(R, RandHex, SM9) then
+      Exit;
 
     SM9.MultiplePoint(R, OutKeyEncapsulation.Code); // 得到封装密文 C
 
@@ -5169,19 +5170,8 @@ begin
     SM9.PointAddPoint(EncryptionPublicKey, Q, Q);
 
     R := TCnBigNumber.Create;
-    if RandHex <> '' then
-      R.SetHex(AnsiString(RandHex))
-    else
-    begin
-      if not BigNumberRandRange(R, SM9.Order) then
-      begin
-        _CnSetLastError(ECN_SM9_RANDOM_ERROR);
-        Exit;
-      end;
-    end;
-
-    if R.IsZero then
-      R.SetOne;
+    if not InternalSM9PrepareRandom(R, RandHex, SM9) then
+      Exit;
 
     SM9.MultiplePoint(R, Q); // Q 得到 C1
 
@@ -5516,19 +5506,8 @@ begin
     SM9.MultiplePoint(T, OutRA);
     SM9.PointAddPoint(OutRA, KeyExchangePublicKey, OutRA);
 
-    if RandHex <> '' then
-      OutRandA.SetHex(AnsiString(RandHex))
-    else
-    begin
-      if not BigNumberRandRange(OutRandA, SM9.Order) then
-      begin
-        _CnSetLastError(ECN_SM9_RANDOM_ERROR);
-        Exit;
-      end;
-    end;
-
-    if OutRandA.IsZero then
-      OutRandA.SetOne;
+    if not InternalSM9PrepareRandom(OutRandA, RandHex, SM9) then
+      Exit;
 
     SM9.MultiplePoint(OutRandA, OutRA);
     Result := True;
@@ -5592,19 +5571,8 @@ begin
     SM9.PointAddPoint(OutRB, KeyExchangePublicKey, OutRB);
 
     R := TCnBigNumber.Create;
-    if RandHex <> '' then
-      R.SetHex(AnsiString(RandHex))
-    else
-    begin
-      if not BigNumberRandRange(R, SM9.Order) then
-      begin
-        _CnSetLastError(ECN_SM9_RANDOM_ERROR);
-        Exit;
-      end;
-    end;
-
-    if R.IsZero then
-      R.SetOne;
+    if not InternalSM9PrepareRandom(R, RandHex, SM9) then
+      Exit;
 
     SM9.MultiplePoint(R, OutRB);
 

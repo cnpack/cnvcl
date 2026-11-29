@@ -3667,7 +3667,16 @@ var
 begin
   Result := '';
   LastErrorMessage := '';
-  FQRData := AQRData;
+
+  // AQRData 是 const 引用，去掩码与镜像会原地改写矩阵，
+  // 因此必须深拷贝到解码器自己的数组，不能影响调用方
+  SetLength(FQRData, Length(AQRData));
+  for I := 0 to High(AQRData) do
+  begin
+    SetLength(FQRData[I], Length(AQRData[I]));
+    if Length(AQRData[I]) > 0 then
+      Move(AQRData[I][0], FQRData[I][0], Length(AQRData[I]));
+  end;
   FQRSize := Length(FQRData);
   FIsMirrored := False;
 
