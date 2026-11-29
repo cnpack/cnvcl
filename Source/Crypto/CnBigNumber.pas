@@ -1397,7 +1397,7 @@ function BigNumberMulWord(Num: TCnBigNumber; W: TCnBigNumberElement): Boolean;
 
 function BigNumberModWord(Num: TCnBigNumber; W: TCnBigNumberElement): TCnBigNumberElement;
 {* 大数对一个 UInt32/UInt64 元素求余，返回余数。注意 Num 不变，与其他类似的 Word 函数不同。
-   注意在内部 64 位的实现中，W 不能大于 UInt32。32 位内部实现则无限制。
+   大数值内部按绝对值计算，余数恒非负。
 
    参数：
      Num: TCnBigNumber                    - 被除数大数对象
@@ -1408,6 +1408,7 @@ function BigNumberModWord(Num: TCnBigNumber; W: TCnBigNumberElement): TCnBigNumb
 
 function BigNumberDivWord(Num: TCnBigNumber; W: TCnBigNumberElement): TCnBigNumberElement;
 {* 大数除以一个 UInt32/UInt64 元素，商重新放在 Num 中，返回余数。
+   运算过程中大数值按绝对值计算，余数恒非负。
 
    参数：
      Num: TCnBigNumber                    - 被除数大数对象
@@ -6080,23 +6081,20 @@ function BigNumberModWord(Num: TCnBigNumber; W: TCnBigNumberElement): TCnBigNumb
 var
   I: Integer;
 {$IFDEF BN_DATA_USE_64}
-  T: TCnBigNumberElement;
+  Q, Rem: TCnBigNumberElement;
 {$ENDIF}
 begin
   if W = 0 then
     raise EDivByZero.Create(SDivByZero);
 
-{$IFDEF BN_DATA_USE_64}
-  if W > $FFFFFFFF then
-    raise ECnBigNumberException.Create(SCnErrorBigNumberInvalid64ModRange);
-{$ENDIF}
-
   Result := 0;
   for I := Num.FTop - 1 downto 0 do
   begin
 {$IFDEF BN_DATA_USE_64}
-    Result := ((Result shl BN_BITS4) or ((PCnBigNumberElementArray(Num.FD)^[I] shr BN_BITS4) and BN_MASK2l)) mod W;
-    Result := ((Result shl BN_BITS4) or (PCnBigNumberElementArray(Num.FD)^[I] and BN_MASK2l)) mod W;
+    // 64 位 limbs 下每个元素就是 64 位，直接用 128/64 位除法累加余数。
+    // 商必小于 2^64（余数 < W），不会触发 UInt128DivUInt64Mod 的商溢出检查
+    UInt128DivUInt64Mod(PCnBigNumberElementArray(Num.FD)^[I], Result, W, Q, Rem);
+    Result := Rem;
 {$ELSE}
     // 32 位下扩展过去做 UInt64 求余，逐级把上一级的余数作为下一级的高 64 位和下一级拼一块再除求余
     Result := UInt64Mod((TUInt64(Result) shl BN_BITS2) or TUInt64(PCnBigNumberElementArray(Num.FD)^[I]), W);

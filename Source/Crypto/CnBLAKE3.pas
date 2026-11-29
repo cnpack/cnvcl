@@ -1069,7 +1069,13 @@ begin
     BLAKE3Init(Context, PAnsiChar(@Key[0]), Length(Key))
   else
     BLAKE3Init(Context);
-  InternalBLAKE3Stream(Stream, CN_CRYPTO_STREAM_BUF_SIZE, Context, CallBack);
+  // 回调取消时内部返回 False，不能把部分数据的摘要交给调用方
+  if not InternalBLAKE3Stream(Stream, CN_CRYPTO_STREAM_BUF_SIZE, Context, CallBack) then
+  begin
+    FillChar(Result, SizeOf(Result), 0);
+    MemorySafeZero(@Context, SizeOf(Context));
+    Exit;
+  end;
   BLAKE3Final(Context, Result);
 end;
 
@@ -1077,6 +1083,7 @@ function BLAKE3File(const FileName: string; Key: TBytes; CallBack: TCnBLAKE3Calc
 var
   Context: TCnBLAKE3Context;
   Stream: TStream;
+  StreamOK: Boolean;
   FileIsZeroSize: Boolean;
 {$IFDEF MSWINDOWS}
   FileHandle: THandle;
@@ -1093,9 +1100,15 @@ begin
   begin
     Stream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyWrite);
     try
-      InternalBLAKE3Stream(Stream, CN_CRYPTO_STREAM_BUF_SIZE, Context, CallBack);
+      StreamOK := InternalBLAKE3Stream(Stream, CN_CRYPTO_STREAM_BUF_SIZE, Context, CallBack);
     finally
       Stream.Free;
+    end;
+    if not StreamOK then
+    begin
+      FillChar(Result, SizeOf(Result), 0);
+      MemorySafeZero(@Context, SizeOf(Context));
+      Exit;
     end;
   end
   else

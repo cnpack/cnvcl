@@ -257,6 +257,7 @@ function TestBigNumberLcm: Boolean;
 function TestBigNumberFermatCheckComposite: Boolean;
 function TestBigNumberIsProbablyPrime: Boolean;
 function TestBigNumberIsPerfectPower: Boolean;
+function TestBigNumberRootNearPerfectPower: Boolean;
 function TestBigNumberIsPerfectSquare: Boolean;
 function TestBigNumberSqrt: Boolean;
 function TestBigNumberSquareRootModPrime: Boolean;
@@ -386,6 +387,7 @@ function TestFloatSqrt: Boolean;
 function TestFloatSqrtSmall: Boolean;
 function TestComplexNumberSqrtSmall: Boolean;
 function TestUInt64NonNegativeRoot: Boolean;
+function TestInt64NonNegativeRootNearPerfectPower: Boolean;
 function TestInt64LogN: Boolean;
 function TestFloatLogN: Boolean;
 function TestInt64Log10: Boolean;
@@ -456,6 +458,7 @@ function TestQROversizeTextRaises: Boolean;
 // ============================= Polynomial ====================================
 
 function TestBigNumberPolynomialGaloisPrimePowerModularInverse: Boolean;
+function TestPolynomialGaloisExtendedGcd: Boolean;
 function TestInt64Polynomial: Boolean;
 function TestInt64PolynomialGCD: Boolean;
 function TestBigNumberPolynomialGCD: Boolean;
@@ -2222,6 +2225,7 @@ begin
   MyAssert(TestBigNumberFermatCheckComposite, 'TestBigNumberFermatCheckComposite');
   MyAssert(TestBigNumberIsProbablyPrime, 'TestBigNumberIsProbablyPrime');
   MyAssert(TestBigNumberIsPerfectPower, 'TestBigNumberIsPerfectPower');
+  MyAssert(TestBigNumberRootNearPerfectPower, 'TestBigNumberRootNearPerfectPower');
   MyAssert(TestBigNumberIsPerfectSquare, 'TestBigNumberIsPerfectSquare');
   MyAssert(TestBigNumberSqrt, 'TestBigNumberSqrt');
   MyAssert(TestBigNumberSquareRootModPrime, 'TestBigNumberSquareRootModPrime');
@@ -2351,6 +2355,7 @@ begin
   MyAssert(TestFloatSqrtSmall, 'TestFloatSqrtSmall');
   MyAssert(TestComplexNumberSqrtSmall, 'TestComplexNumberSqrtSmall');
   MyAssert(TestUInt64NonNegativeRoot, 'TestUInt64NonNegativeRoot');
+  MyAssert(TestInt64NonNegativeRootNearPerfectPower, 'TestInt64NonNegativeRootNearPerfectPower');
   MyAssert(TestInt64LogN, 'TestInt64LogN');
   MyAssert(TestFloatLogN, 'TestFloatLogN');
   MyAssert(TestInt64Log10, 'TestInt64Log10');
@@ -2421,6 +2426,7 @@ begin
 // ============================= Polynomial ====================================
 
   MyAssert(TestBigNumberPolynomialGaloisPrimePowerModularInverse, 'TestBigNumberPolynomialGaloisPrimePowerModularInverse');
+  MyAssert(TestPolynomialGaloisExtendedGcd, 'TestPolynomialGaloisExtendedGcd');
   MyAssert(TestInt64Polynomial, 'TestInt64Polynomial');
   MyAssert(TestInt64PolynomialGCD, 'TestInt64PolynomialGCD');
   MyAssert(TestBigNumberPolynomialGCD, 'TestBigNumberPolynomialGCD');
@@ -9371,6 +9377,89 @@ begin
   BigNumberFree(A);
 end;
 
+function TestBigNumberRootNearPerfectPower: Boolean;
+const
+  Exps: array[0..3] of Integer = (3, 5, 7, 10);
+var
+  K, Pow, N, R, Expect, T: TCnBigNumber;
+  I, J, D, E: Integer;
+
+  function Check(ANum, AExpect: TCnBigNumber; AExp: Integer): Boolean;
+  begin
+    Result := False;
+    if not BigNumberRoot(R, ANum, AExp) then
+      Exit;
+    if BigNumberCompare(R, AExpect) <> 0 then
+      Exit;
+
+    // 返回值必须是 floor(N^(1/e))，即 r^e <= N < (r+1)^e
+    BigNumberPower(T, R, AExp);
+    if BigNumberCompare(T, ANum) > 0 then
+      Exit;
+    BigNumberCopy(T, R);
+    BigNumberAddWord(T, 1);
+    BigNumberPower(T, T, AExp);
+    if BigNumberCompare(T, ANum) <= 0 then
+      Exit;
+    Result := True;
+  end;
+
+begin
+  Result := False;
+  K := TCnBigNumber.Create;
+  Pow := TCnBigNumber.Create;
+  N := TCnBigNumber.Create;
+  R := TCnBigNumber.Create;
+  Expect := TCnBigNumber.Create;
+  T := TCnBigNumber.Create;
+  try
+    for I := 0 to 2 do
+    begin
+      case I of
+        0: D := 15;
+        1: D := 30;
+      else
+        D := 100;
+      end;
+      K.SetDec('1' + StringOfChar('0', D) + '1'); // 10^D + 1
+
+      for J := 0 to High(Exps) do
+      begin
+        E := Exps[J];
+        BigNumberPower(Pow, K, E);
+
+        BigNumberCopy(Expect, K);
+        Expect.SubWord(1);
+
+        BigNumberCopy(N, Pow);
+        BigNumberSubWord(N, 1);
+        if not Check(N, Expect, E) then Exit;
+
+        BigNumberCopy(N, Pow);
+        BigNumberSubWord(N, 2);
+        if not Check(N, Expect, E) then Exit;
+
+        BigNumberCopy(N, Pow);
+        BigNumberCopy(T, K);
+        T.ShiftRightOne;
+        BigNumberSub(N, N, T);
+        if not Check(N, Expect, E) then Exit;
+
+        if not Check(Pow, K, E) then Exit;
+      end;
+    end;
+
+    Result := True;
+  finally
+    T.Free;
+    Expect.Free;
+    R.Free;
+    N.Free;
+    Pow.Free;
+    K.Free;
+  end;
+end;
+
 function TestBigNumberIsPerfectSquare: Boolean;
 var
   A: TCnBigNumber;
@@ -15162,6 +15251,16 @@ begin
   Result := UInt64NonNegativeRoot(18446619462631425, 3) = 264224;
 end;
 
+function TestInt64NonNegativeRootNearPerfectPower: Boolean;
+begin
+  // (2^21 - 1)^3 - 1，floor 根应为 2^21 - 2
+  Result := Int64NonNegativeRoot(9223358842721533950, 3) = 2097150;
+  if not Result then Exit;
+
+  // 7^20 - 1 = 49^10 - 1，floor 根应为 48
+  Result := Int64NonNegativeRoot(79792266297612000, 10) = 48;
+end;
+
 function TestInt64LogN: Boolean;
 var
   R: Extended;
@@ -17874,6 +17973,103 @@ begin
   Fp.Free;
   G.Free;
   F.Free;
+end;
+
+function TestPolynomialGaloisExtendedGcd: Boolean;
+var
+  Prime: TCnBigNumber;
+  A, B, G, X, Y, T1, T2, L: TCnInt64Polynomial;
+  BA, BB, BG, BX, BY, BT1, BT2, BL: TCnBigNumberPolynomial;
+
+  function CheckInt64(const SA, SB: string; P: Int64): Boolean;
+  begin
+    Result := False;
+    A.SetString(SA);
+    B.SetString(SB);
+    Int64PolynomialGaloisGreatestCommonDivisor(G, A, B, P);
+    X.SetZero;
+    Y.SetZero;
+    Int64PolynomialGaloisExtendedEuclideanGcd(A, B, X, Y, P);
+    Int64PolynomialGaloisMul(T1, A, X, P);
+    Int64PolynomialGaloisMul(T2, B, Y, P);
+    Int64PolynomialGaloisAdd(L, T1, T2, P);
+    L.CorrectTop;
+    Result := Int64PolynomialEqual(L, G);
+  end;
+
+  function CheckBigNumber(const CA: array of const; const CB: array of const): Boolean;
+  begin
+    Result := False;
+    BA.SetCoefficients(CA);
+    BB.SetCoefficients(CB);
+    BigNumberPolynomialGaloisGreatestCommonDivisor(BG, BA, BB, Prime);
+    BX.SetZero;
+    BY.SetZero;
+    BigNumberPolynomialGaloisExtendedEuclideanGcd(BA, BB, BX, BY, Prime);
+    BigNumberPolynomialGaloisMul(BT1, BA, BX, Prime);
+    BigNumberPolynomialGaloisMul(BT2, BB, BY, Prime);
+    BigNumberPolynomialGaloisAdd(BL, BT1, BT2, Prime);
+    Result := BigNumberPolynomialEqual(BL, BG);
+  end;
+
+begin
+  Result := False;
+  Prime := TCnBigNumber.Create;
+  A := TCnInt64Polynomial.Create;
+  B := TCnInt64Polynomial.Create;
+  G := TCnInt64Polynomial.Create;
+  X := TCnInt64Polynomial.Create;
+  Y := TCnInt64Polynomial.Create;
+  T1 := TCnInt64Polynomial.Create;
+  T2 := TCnInt64Polynomial.Create;
+  L := TCnInt64Polynomial.Create;
+  BA := TCnBigNumberPolynomial.Create;
+  BB := TCnBigNumberPolynomial.Create;
+  BG := TCnBigNumberPolynomial.Create;
+  BX := TCnBigNumberPolynomial.Create;
+  BY := TCnBigNumberPolynomial.Create;
+  BT1 := TCnBigNumberPolynomial.Create;
+  BT2 := TCnBigNumberPolynomial.Create;
+  BL := TCnBigNumberPolynomial.Create;
+  try
+    Prime.SetWord(5);
+
+    // 最大公因式常数项为 0（gcd = X），旧实现会解出全零
+    Result := CheckInt64('X^2+X', 'X^2+2X', 5);
+    if not Result then Exit;
+    Result := CheckInt64('X^2+2X+1', 'X^2+3X+2', 5);
+    if not Result then Exit;
+    Result := CheckInt64('X+1', 'X+2', 5);
+    if not Result then Exit;
+
+    // gcd = X 且常数项为 0，Prime = 7 的复现用例
+    Result := CheckInt64('X^2+X', 'X^3+X', 7);
+    if not Result then Exit;
+
+    Result := CheckBigNumber([0, 1, 1], [0, 2, 1]);
+    if not Result then Exit;
+    Result := CheckBigNumber([1, 2, 1], [2, 3, 1]);
+    if not Result then Exit;
+    Result := CheckBigNumber([1, 1], [2, 1]);
+  finally
+    BL.Free;
+    BT2.Free;
+    BT1.Free;
+    BY.Free;
+    BX.Free;
+    BG.Free;
+    BB.Free;
+    BA.Free;
+    L.Free;
+    T2.Free;
+    T1.Free;
+    Y.Free;
+    X.Free;
+    G.Free;
+    B.Free;
+    A.Free;
+    Prime.Free;
+  end;
 end;
 
 function TestInt64Polynomial: Boolean;

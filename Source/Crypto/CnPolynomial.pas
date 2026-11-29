@@ -7571,7 +7571,7 @@ begin
   if B.IsZero then
   begin
     X.SetZero;
-    X[0] := CnInt64ModularInverse2(A[0], Prime);
+    X[0] := CnInt64ModularInverse2(A[A.MaxDegree], Prime);
     // X 得是 A 对于 P 的模逆元而不能像整数的辗转相除法那样是 1
     // 因为 A 可能是不等于 1 的整数
     Y.SetZero;
@@ -8009,6 +8009,29 @@ begin
   inherited;
 end;
 
+// 若整多项式结果的分母为 -1，翻分子并规范成 +1（保持 IsInt 机制不变）
+procedure InternalNormalizeInt64Rational(P: TCnInt64RationalPolynomial);
+begin
+  if P.Denominator.IsNegOne then
+  begin
+    Int64PolynomialNegate(P.Numerator);
+    P.Denominator.SetOne;
+  end;
+end;
+
+procedure InternalNormalizeInt64RationalGalois(P: TCnInt64RationalPolynomial;
+  Prime: Int64);
+begin
+  // 有限域里 -1 常存成 Prime-1，两者都按分母 -1 处理
+  if P.Denominator.IsNegOne or
+    ((Prime > 0) and (P.Denominator.MaxDegree = 0) and
+     (P.Denominator[0] = Prime - 1)) then
+  begin
+    Int64PolynomialGaloisNegate(P.Numerator, Prime);
+    P.Denominator.SetOne;
+  end;
+end;
+
 function TCnInt64RationalPolynomial.IsInt: Boolean;
 begin
   Result := FDenominator.IsOne or FDenominator.IsNegOne;
@@ -8108,7 +8131,20 @@ begin
 
   if R1.IsInt and R2.IsInt then
   begin
-    Result := Int64PolynomialEqual(R1.Numerator, R2.Numerator);
+    // 分母为 -1 时整多项式的值是分子的相反数
+    if R1.Denominator.IsNegOne = R2.Denominator.IsNegOne then
+      Result := Int64PolynomialEqual(R1.Numerator, R2.Numerator)
+    else
+    begin
+      T1 := FLocalInt64PolynomialPool.Obtain;
+      try
+        Int64PolynomialCopy(T1, R2.Numerator);
+        Int64PolynomialNegate(T1);
+        Result := Int64PolynomialEqual(R1.Numerator, T1);
+      finally
+        FLocalInt64PolynomialPool.Recycle(T1);
+      end;
+    end;
     Exit;
   end;
 
@@ -8140,11 +8176,25 @@ end;
 procedure Int64RationalPolynomialAdd(Res: TCnInt64RationalPolynomial;
   R1, R2: TCnInt64RationalPolynomial);
 var
-  M, R, F1, F2, D1, D2: TCnInt64Polynomial;
+  M, R, F1, F2, D1, D2, T1, T2: TCnInt64Polynomial;
 begin
   if R1.IsInt and R2.IsInt then
   begin
-    Int64PolynomialAdd(Res.Numerator, R1.Numerator, R2.Numerator);
+    // 带符号相加：分母 -1 的分子先取负
+    T1 := FLocalInt64PolynomialPool.Obtain;
+    T2 := FLocalInt64PolynomialPool.Obtain;
+    try
+      Int64PolynomialCopy(T1, R1.Numerator);
+      Int64PolynomialCopy(T2, R2.Numerator);
+      if R1.Denominator.IsNegOne then
+        Int64PolynomialNegate(T1);
+      if R2.Denominator.IsNegOne then
+        Int64PolynomialNegate(T2);
+      Int64PolynomialAdd(Res.Numerator, T1, T2);
+    finally
+      FLocalInt64PolynomialPool.Recycle(T2);
+      FLocalInt64PolynomialPool.Recycle(T1);
+    end;
     Res.Denominator.SetOne;
     Exit;
   end
@@ -8198,6 +8248,7 @@ begin
       FLocalInt64PolynomialPool.Recycle(D2);
     end;
   end;
+  InternalNormalizeInt64Rational(Res);
 end;
 
 procedure Int64RationalPolynomialSub(Res: TCnInt64RationalPolynomial;
@@ -8364,9 +8415,21 @@ function Int64RationalPolynomialCompose(Res: TCnInt64RationalPolynomial;
   F, P: TCnInt64RationalPolynomial): Boolean;
 var
   RN, RD: TCnInt64RationalPolynomial;
+  T: TCnInt64Polynomial;
 begin
   if P.IsInt then
-    Result := Int64RationalPolynomialCompose(Res, F, P.Numerator)
+  begin
+    // 分母 -1 时代入多项式是 -P.Numerator
+    T := FLocalInt64PolynomialPool.Obtain;
+    try
+      Int64PolynomialCopy(T, P.Numerator);
+      if P.Denominator.IsNegOne then
+        Int64PolynomialNegate(T);
+      Result := Int64RationalPolynomialCompose(Res, F, T);
+    finally
+      FLocalInt64PolynomialPool.Recycle(T);
+    end;
+  end
   else
   begin
     RD := FLocalInt64RationalPolynomialPool.Obtain;
@@ -8378,6 +8441,7 @@ begin
 
       Int64PolynomialMul(Res.Numerator, RN.Numerator, RD.Denominator);
       Int64PolynomialMul(Res.Denominator, RN.Denominator, RD.Numerator);
+      InternalNormalizeInt64Rational(Res);
       Result := True;
     finally
       FLocalInt64RationalPolynomialPool.Recycle(RN);
@@ -8391,6 +8455,7 @@ function Int64RationalPolynomialCompose(Res: TCnInt64RationalPolynomial;
 begin
   Int64PolynomialCompose(Res.Numerator, F.Numerator, P);
   Int64PolynomialCompose(Res.Denominator, F.Denominator, P);
+  InternalNormalizeInt64Rational(Res);
   Result := True;
 end;
 
@@ -8440,6 +8505,7 @@ begin
     FLocalInt64RationalPolynomialPool.Recycle(X);
     FLocalInt64RationalPolynomialPool.Recycle(T);
   end;
+  InternalNormalizeInt64Rational(Res);
   Result := True;
 end;
 
@@ -8487,12 +8553,24 @@ end;
 procedure Int64RationalPolynomialGaloisAdd(Res: TCnInt64RationalPolynomial;
   R1, R2: TCnInt64RationalPolynomial; Prime: Int64);
 var
-  M, R, F1, F2, D1, D2: TCnInt64Polynomial;
+  M, R, F1, F2, D1, D2, T1, T2: TCnInt64Polynomial;
 begin
   if R1.IsInt and R2.IsInt then
   begin
-    Int64PolynomialGaloisAdd(Res.Numerator, R1.Numerator,
-      R2.Numerator, Prime);
+    T1 := FLocalInt64PolynomialPool.Obtain;
+    T2 := FLocalInt64PolynomialPool.Obtain;
+    try
+      Int64PolynomialCopy(T1, R1.Numerator);
+      Int64PolynomialCopy(T2, R2.Numerator);
+      if R1.Denominator.IsNegOne then
+        Int64PolynomialGaloisNegate(T1, Prime);
+      if R2.Denominator.IsNegOne then
+        Int64PolynomialGaloisNegate(T2, Prime);
+      Int64PolynomialGaloisAdd(Res.Numerator, T1, T2, Prime);
+    finally
+      FLocalInt64PolynomialPool.Recycle(T2);
+      FLocalInt64PolynomialPool.Recycle(T1);
+    end;
     Res.Denominator.SetOne;
     Exit;
   end
@@ -8546,6 +8624,7 @@ begin
       FLocalInt64PolynomialPool.Recycle(D2);
     end;
   end;
+  InternalNormalizeInt64RationalGalois(Res, Prime);
 end;
 
 procedure Int64RationalPolynomialGaloisSub(Res: TCnInt64RationalPolynomial;
@@ -8716,9 +8795,20 @@ function Int64RationalPolynomialGaloisCompose(Res: TCnInt64RationalPolynomial;
   F, P: TCnInt64RationalPolynomial; Prime: Int64; Primitive: TCnInt64Polynomial): Boolean;
 var
   RN, RD: TCnInt64RationalPolynomial;
+  T: TCnInt64Polynomial;
 begin
   if P.IsInt then
-    Result := Int64RationalPolynomialGaloisCompose(Res, F, P.Numerator, Prime, Primitive)
+  begin
+    T := FLocalInt64PolynomialPool.Obtain;
+    try
+      Int64PolynomialCopy(T, P.Numerator);
+      if P.Denominator.IsNegOne then
+        Int64PolynomialGaloisNegate(T, Prime);
+      Result := Int64RationalPolynomialGaloisCompose(Res, F, T, Prime, Primitive);
+    finally
+      FLocalInt64PolynomialPool.Recycle(T);
+    end;
+  end
   else
   begin
     RD := FLocalInt64RationalPolynomialPool.Obtain;
@@ -8736,6 +8826,7 @@ begin
         Int64PolynomialGaloisMod(Res.Numerator, Res.Numerator, Primitive, Prime);
         Int64PolynomialGaloisMod(Res.Denominator, Res.Denominator, Primitive, Prime);
       end;
+      InternalNormalizeInt64RationalGalois(Res, Prime);
       Result := True;
     finally
       FLocalInt64RationalPolynomialPool.Recycle(RN);
@@ -8750,6 +8841,7 @@ function Int64RationalPolynomialGaloisCompose(Res: TCnInt64RationalPolynomial;
 begin
   Int64PolynomialGaloisCompose(Res.Numerator, F.Numerator, P, Prime, Primitive);
   Int64PolynomialGaloisCompose(Res.Denominator, F.Denominator, P, Prime, Primitive);
+  InternalNormalizeInt64RationalGalois(Res, Prime);
   Result := True;
 end;
 
@@ -8806,6 +8898,7 @@ begin
     FLocalInt64RationalPolynomialPool.Recycle(X);
     FLocalInt64RationalPolynomialPool.Recycle(T);
   end;
+  InternalNormalizeInt64RationalGalois(Res, Prime);
   Result := True;
 end;
 
@@ -11860,7 +11953,7 @@ begin
   if B.IsZero then
   begin
     X.SetZero;
-    BigNumberModularInverse(X[0], A[0], Prime);
+    BigNumberModularInverse(X[0], A[A.MaxDegree], Prime);
     // X 得是 A 对于 P 的模逆元而不能像整数的辗转相除法那样是 1
     // 因为 A 可能是不等于 1 的整数
     Y.SetZero;
@@ -12813,6 +12906,10 @@ begin
       Temp.Free;
     end;
   end;
+
+  // 交换前为对齐项数补的零项须削掉，否则交换后的对象不是规范形式
+  A.CorrectTop;
+  B.CorrectTop;
 end;
 
 function BigComplexPolynomialToString(P: TCnBigComplexPolynomial;
@@ -12869,8 +12966,22 @@ begin
 end;
 
 function BigComplexPolynomialIsZero(P: TCnBigComplexPolynomial): Boolean;
+var
+  I: Integer;
 begin
-  Result := (P.MaxDegree = 0) and P[0].IsZero;
+  Result := False;
+  if P = nil then
+    Exit;
+
+  Result := True;
+  for I := 0 to P.Count - 1 do
+  begin
+    if not P[I].IsZero then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
 end;
 
 procedure BigComplexPolynomialSetZero(P: TCnBigComplexPolynomial);
@@ -12964,17 +13075,26 @@ end;
 function BigComplexPolynomialEqual(A: TCnBigComplexPolynomial;
   B: TCnBigComplexPolynomial): Boolean;
 var
-  I: Integer;
+  I, J, K: Integer;
 begin
   Result := False;
-  if A.Count <> B.Count then
+  if (A = nil) or (B = nil) then
     Exit;
 
-  for I := 0 to A.Count - 1 do
-  begin
-    if not BigComplexEqual(A.Items[I], B.Items[I]) then
+  // 存有末尾零项时仍按数学值比较
+  I := 0;
+  while (I < A.Count) and A[I].IsZero do
+    Inc(I);
+  J := 0;
+  while (J < B.Count) and B[J].IsZero do
+    Inc(J);
+
+  if (A.Count - I) <> (B.Count - J) then
+    Exit;
+
+  for K := 0 to A.Count - I - 1 do
+    if not BigComplexEqual(A.Items[I + K], B.Items[J + K]) then
       Exit;
-  end;
 
   Result := True;
 end;
@@ -13246,6 +13366,49 @@ end;
 
 // ======================= 一元大整系数有理分式常规运算 ============================
 
+// 大数版分母 -1 出口规范化
+procedure InternalNormalizeBigNumberRational(P: TCnBigNumberRationalPolynomial);
+begin
+  if P.Denominator.IsNegOne then
+  begin
+    BigNumberPolynomialNegate(P.Numerator);
+    P.Denominator.SetOne;
+  end;
+end;
+
+procedure InternalNormalizeBigNumberRationalGalois(P: TCnBigNumberRationalPolynomial;
+  Prime: TCnBigNumber);
+var
+  T: TCnBigNumber;
+begin
+  // 有限域里 -1 常存成 Prime-1，两者都按分母 -1 处理
+  if (Prime = nil) or Prime.IsZero then
+    Exit;
+
+  if P.Denominator.IsNegOne then
+  begin
+    BigNumberPolynomialGaloisNegate(P.Numerator, Prime);
+    P.Denominator.SetOne;
+    Exit;
+  end;
+
+  if P.Denominator.MaxDegree <> 0 then
+    Exit;
+
+  T := FLocalBigNumberPool.Obtain;
+  try
+    BigNumberCopy(T, Prime);
+    T.SubWord(1);
+    if BigNumberCompare(P.Denominator[0], T) = 0 then
+    begin
+      BigNumberPolynomialGaloisNegate(P.Numerator, Prime);
+      P.Denominator.SetOne;
+    end;
+  finally
+    FLocalBigNumberPool.Recycle(T);
+  end;
+end;
+
 function BigNumberRationalPolynomialEqual(R1, R2: TCnBigNumberRationalPolynomial): Boolean;
 var
   T1, T2: TCnBigNumberPolynomial;
@@ -13258,7 +13421,19 @@ begin
 
   if R1.IsInt and R2.IsInt then
   begin
-    Result := BigNumberPolynomialEqual(R1.Numerator, R2.Numerator);
+    if R1.Denominator.IsNegOne = R2.Denominator.IsNegOne then
+      Result := BigNumberPolynomialEqual(R1.Numerator, R2.Numerator)
+    else
+    begin
+      T1 := FLocalBigNumberPolynomialPool.Obtain;
+      try
+        BigNumberPolynomialCopy(T1, R2.Numerator);
+        BigNumberPolynomialNegate(T1);
+        Result := BigNumberPolynomialEqual(R1.Numerator, T1);
+      finally
+        FLocalBigNumberPolynomialPool.Recycle(T1);
+      end;
+    end;
     Exit;
   end;
 
@@ -13290,11 +13465,24 @@ end;
 procedure BigNumberRationalPolynomialAdd(Res: TCnBigNumberRationalPolynomial;
   R1, R2: TCnBigNumberRationalPolynomial); overload;
 var
-  M, R, F1, F2, D1, D2: TCnBigNumberPolynomial;
+  M, R, F1, F2, D1, D2, T1, T2: TCnBigNumberPolynomial;
 begin
   if R1.IsInt and R2.IsInt then
   begin
-    BigNumberPolynomialAdd(Res.Numerator, R1.Numerator, R2.Numerator);
+    T1 := FLocalBigNumberPolynomialPool.Obtain;
+    T2 := FLocalBigNumberPolynomialPool.Obtain;
+    try
+      BigNumberPolynomialCopy(T1, R1.Numerator);
+      BigNumberPolynomialCopy(T2, R2.Numerator);
+      if R1.Denominator.IsNegOne then
+        BigNumberPolynomialNegate(T1);
+      if R2.Denominator.IsNegOne then
+        BigNumberPolynomialNegate(T2);
+      BigNumberPolynomialAdd(Res.Numerator, T1, T2);
+    finally
+      FLocalBigNumberPolynomialPool.Recycle(T2);
+      FLocalBigNumberPolynomialPool.Recycle(T1);
+    end;
     Res.Denominator.SetOne;
     Exit;
   end
@@ -13348,6 +13536,7 @@ begin
       FLocalBigNumberPolynomialPool.Recycle(D2);
     end;
   end;
+  InternalNormalizeBigNumberRational(Res);
 end;
 
 procedure BigNumberRationalPolynomialSub(Res: TCnBigNumberRationalPolynomial;
@@ -13518,9 +13707,20 @@ function BigNumberRationalPolynomialCompose(Res: TCnBigNumberRationalPolynomial;
   F, P: TCnBigNumberRationalPolynomial): Boolean;
 var
   RN, RD: TCnBigNumberRationalPolynomial;
+  T: TCnBigNumberPolynomial;
 begin
   if P.IsInt then
-    Result := BigNumberRationalPolynomialCompose(Res, F, P.Numerator)
+  begin
+    T := FLocalBigNumberPolynomialPool.Obtain;
+    try
+      BigNumberPolynomialCopy(T, P.Numerator);
+      if P.Denominator.IsNegOne then
+        BigNumberPolynomialNegate(T);
+      Result := BigNumberRationalPolynomialCompose(Res, F, T);
+    finally
+      FLocalBigNumberPolynomialPool.Recycle(T);
+    end;
+  end
   else
   begin
     RD := FLocalBigNumberRationalPolynomialPool.Obtain;
@@ -13532,6 +13732,7 @@ begin
 
       BigNumberPolynomialMul(Res.Numerator, RN.Numerator, RD.Denominator);
       BigNumberPolynomialMul(Res.Denominator, RN.Denominator, RD.Numerator);
+      InternalNormalizeBigNumberRational(Res);
       Result := True;
     finally
       FLocalBigNumberRationalPolynomialPool.Recycle(RN);
@@ -13545,6 +13746,7 @@ function BigNumberRationalPolynomialCompose(Res: TCnBigNumberRationalPolynomial;
 begin
   BigNumberPolynomialCompose(Res.Numerator, F.Numerator, P);
   BigNumberPolynomialCompose(Res.Denominator, F.Denominator, P);
+  InternalNormalizeBigNumberRational(Res);
   Result := True;
 end;
 
@@ -13595,6 +13797,7 @@ begin
     FLocalBigNumberRationalPolynomialPool.Recycle(X);
     FLocalBigNumberRationalPolynomialPool.Recycle(T);
   end;
+  InternalNormalizeBigNumberRational(Res);
   Result := True;
 end;
 
@@ -13642,12 +13845,24 @@ end;
 procedure BigNumberRationalPolynomialGaloisAdd(Res: TCnBigNumberRationalPolynomial;
   R1, R2: TCnBigNumberRationalPolynomial; Prime: TCnBigNumber); overload;
 var
-  M, R, F1, F2, D1, D2: TCnBigNumberPolynomial;
+  M, R, F1, F2, D1, D2, T1, T2: TCnBigNumberPolynomial;
 begin
   if R1.IsInt and R2.IsInt then
   begin
-    BigNumberPolynomialGaloisAdd(Res.Numerator, R1.Numerator,
-      R2.Numerator, Prime);
+    T1 := FLocalBigNumberPolynomialPool.Obtain;
+    T2 := FLocalBigNumberPolynomialPool.Obtain;
+    try
+      BigNumberPolynomialCopy(T1, R1.Numerator);
+      BigNumberPolynomialCopy(T2, R2.Numerator);
+      if R1.Denominator.IsNegOne then
+        BigNumberPolynomialGaloisNegate(T1, Prime);
+      if R2.Denominator.IsNegOne then
+        BigNumberPolynomialGaloisNegate(T2, Prime);
+      BigNumberPolynomialGaloisAdd(Res.Numerator, T1, T2, Prime);
+    finally
+      FLocalBigNumberPolynomialPool.Recycle(T2);
+      FLocalBigNumberPolynomialPool.Recycle(T1);
+    end;
     Res.Denominator.SetOne;
     Exit;
   end
@@ -13701,6 +13916,7 @@ begin
       FLocalBigNumberPolynomialPool.Recycle(D2);
     end;
   end;
+  InternalNormalizeBigNumberRationalGalois(Res, Prime);
 end;
 
 procedure BigNumberRationalPolynomialGaloisSub(Res: TCnBigNumberRationalPolynomial;
@@ -13871,9 +14087,20 @@ function BigNumberRationalPolynomialGaloisCompose(Res: TCnBigNumberRationalPolyn
   F, P: TCnBigNumberRationalPolynomial; Prime: TCnBigNumber; Primitive: TCnBigNumberPolynomial): Boolean;
 var
   RN, RD: TCnBigNumberRationalPolynomial;
+  T: TCnBigNumberPolynomial;
 begin
   if P.IsInt then
-    Result := BigNumberRationalPolynomialGaloisCompose(Res, F, P.Numerator, Prime, Primitive)
+  begin
+    T := FLocalBigNumberPolynomialPool.Obtain;
+    try
+      BigNumberPolynomialCopy(T, P.Numerator);
+      if P.Denominator.IsNegOne then
+        BigNumberPolynomialGaloisNegate(T, Prime);
+      Result := BigNumberRationalPolynomialGaloisCompose(Res, F, T, Prime, Primitive);
+    finally
+      FLocalBigNumberPolynomialPool.Recycle(T);
+    end;
+  end
   else
   begin
     RD := FLocalBigNumberRationalPolynomialPool.Obtain;
@@ -13891,6 +14118,7 @@ begin
         BigNumberPolynomialGaloisMod(Res.Numerator, Res.Numerator, Primitive, Prime);
         BigNumberPolynomialGaloisMod(Res.Denominator, Res.Denominator, Primitive, Prime);
       end;
+      InternalNormalizeBigNumberRationalGalois(Res, Prime);
       Result := True;
     finally
       FLocalBigNumberRationalPolynomialPool.Recycle(RN);
@@ -13905,6 +14133,7 @@ function BigNumberRationalPolynomialGaloisCompose(Res: TCnBigNumberRationalPolyn
 begin
   BigNumberPolynomialGaloisCompose(Res.Numerator, F.Numerator, P, Prime, Primitive);
   BigNumberPolynomialGaloisCompose(Res.Denominator, F.Denominator, P, Prime, Primitive);
+  InternalNormalizeBigNumberRationalGalois(Res, Prime);
   Result := True;
 end;
 
@@ -13961,6 +14190,7 @@ begin
     FLocalBigNumberRationalPolynomialPool.Recycle(X);
     FLocalBigNumberRationalPolynomialPool.Recycle(T);
   end;
+  InternalNormalizeBigNumberRationalGalois(Res, Prime);
   Result := True;
 end;
 
@@ -14015,6 +14245,13 @@ begin
       FXs.Delete(I);
       YL.Free;
     end;
+  end;
+
+  // 全部删除时保留规范的零多项式 [[0]]，否则 MaxXDegree 会变成 -1
+  if FXs.Count = 0 then
+  begin
+    FXs.Add(TCnInt64List.Create);
+    TCnInt64List(FXs[0]).Add(0);
   end;
 end;
 
@@ -14338,6 +14575,7 @@ begin
     P.SafeValue[E1, E2] := F;
   end;
 
+  P.CorrectTop;
   Result := True;
 end;
 
@@ -14457,7 +14695,39 @@ end;
 
 function Int64BiPolynomialEqual(A, B: TCnInt64BiPolynomial): Boolean;
 var
-  I, J: Integer;
+  EA, EB, I, J, K: Integer;
+
+  function EffectiveXDegree(P: TCnInt64BiPolynomial): Integer;
+  var
+    X, Y: Integer;
+  begin
+    Result := -1;
+    if P = nil then
+      Exit;
+    for X := P.FXs.Count - 1 downto 0 do
+      for Y := TCnInt64List(P.FXs[X]).Count - 1 downto 0 do
+        if TCnInt64List(P.FXs[X])[Y] <> 0 then
+        begin
+          Result := X;
+          Exit;
+        end;
+  end;
+
+  function EffectiveYDegree(P: TCnInt64BiPolynomial; XIndex: Integer): Integer;
+  var
+    Y: Integer;
+  begin
+    Result := -1;
+    if (P = nil) or (XIndex < 0) or (XIndex >= P.FXs.Count) then
+      Exit;
+    for Y := TCnInt64List(P.FXs[XIndex]).Count - 1 downto 0 do
+      if TCnInt64List(P.FXs[XIndex])[Y] <> 0 then
+      begin
+        Result := Y;
+        Exit;
+      end;
+  end;
+
 begin
   Result := False;
   if A = B then
@@ -14469,16 +14739,18 @@ begin
   if (A = nil) or (B = nil) then
     Exit;
 
-  if A.MaxXDegree <> B.MaxXDegree then
+  EA := EffectiveXDegree(A);
+  EB := EffectiveXDegree(B);
+  if EA <> EB then
     Exit;
 
-  for I := A.FXs.Count - 1 downto 0 do
+  for I := 0 to EA do
   begin
-    if A.YFactorsList[I].Count <> B.YFactorsList[I].Count then
+    J := EffectiveYDegree(A, I);
+    if J <> EffectiveYDegree(B, I) then
       Exit;
-
-    for J := A.YFactorsList[I].Count - 1 downto 0 do
-      if A.YFactorsList[I][J] <> B.YFactorsList[I][J] then
+    for K := 0 to J do
+      if A.YFactorsList[I][K] <> B.YFactorsList[I][K] then
         Exit;
   end;
   Result := True;
