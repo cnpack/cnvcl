@@ -574,7 +574,7 @@ var
   A1, A2: Extended;
 begin
   Result := False;
-  if (M = nil) or (N < 2) then
+  if (M = nil) or (N < 1) then
     Exit;
 
   M.RowCount := N;
@@ -619,7 +619,8 @@ begin
     if MIsNil then
     begin
       DCTM := TCnFloatMatrix.Create;
-      CnGenerateDCT2Matrix(DCTM, Data.RowCount);
+      if not CnGenerateDCT2Matrix(DCTM, Data.RowCount) then
+        Exit;
     end;
 
     if MTIsNil then
@@ -666,7 +667,8 @@ begin
     if MIsNil then
     begin
       DCTM := TCnFloatMatrix.Create;
-      CnGenerateDCT2Matrix(DCTM, Data.RowCount);
+      if not CnGenerateDCT2Matrix(DCTM, Data.RowCount) then
+        Exit;
     end;
 
     if MTIsNil then
