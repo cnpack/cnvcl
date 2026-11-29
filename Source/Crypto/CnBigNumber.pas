@@ -7869,6 +7869,7 @@ begin
     if not BigNumberDiv(Res, R, M, G) then
       Exit;
 
+    BigNumberSetNegative(Res, False);
     Result := True;
   finally
     FLocalBigNumberPool.Recycle(R);
@@ -9040,90 +9041,95 @@ begin
     Result := False;
 end;
 
+// 扩展欧几里得迭代核心，求 A * X + B * Y = gcd(A, B) 的整数解。
+// 用 OldR/R、OldS/S、OldT/T 三组系数前推，每层只更新一次，不占栈、
+// 每层池对象数固定为 10，与欧几里得步数无关。
+procedure InternalBigNumberExtendedEuclideanGcd(A, B: TCnBigNumber;
+  X, Y: TCnBigNumber);
+var
+  OldR, R, OldS, S, OldT, T: TCnBigNumber;
+  Q, Rem, Prod, Swap: TCnBigNumber;
+begin
+  OldR := nil;
+  R := nil;
+  OldS := nil;
+  S := nil;
+  OldT := nil;
+  T := nil;
+  Q := nil;
+  Rem := nil;
+  Prod := nil;
+  Swap := nil;
+
+  try
+    OldR := FLocalBigNumberPool.Obtain;
+    R := FLocalBigNumberPool.Obtain;
+    OldS := FLocalBigNumberPool.Obtain;
+    S := FLocalBigNumberPool.Obtain;
+    OldT := FLocalBigNumberPool.Obtain;
+    T := FLocalBigNumberPool.Obtain;
+    Q := FLocalBigNumberPool.Obtain;
+    Rem := FLocalBigNumberPool.Obtain;
+    Prod := FLocalBigNumberPool.Obtain;
+    Swap := FLocalBigNumberPool.Obtain;
+
+    BigNumberCopy(OldR, A);
+    BigNumberCopy(R, B);
+    OldS.SetOne;
+    S.SetZero;
+    OldT.SetZero;
+    T.SetOne;
+
+    while not R.IsZero do
+    begin
+      // (A, B) := (B, A mod B)
+      BigNumberDiv(Q, Rem, OldR, R);
+      BigNumberCopy(OldR, R);
+      BigNumberCopy(R, Rem);
+
+      // (X 系数) := (S, OldS - Q * S)
+      BigNumberMul(Prod, Q, S);
+      BigNumberSub(Swap, OldS, Prod);
+      BigNumberCopy(OldS, S);
+      BigNumberCopy(S, Swap);
+
+      // (Y 系数) := (T, OldT - Q * T)
+      BigNumberMul(Prod, Q, T);
+      BigNumberSub(Swap, OldT, Prod);
+      BigNumberCopy(OldT, T);
+      BigNumberCopy(T, Swap);
+    end;
+
+    BigNumberCorrectTop(OldS);
+    BigNumberCorrectTop(OldT);
+    BigNumberCopy(X, OldS);
+    BigNumberCopy(Y, OldT);
+  finally
+    FLocalBigNumberPool.Recycle(Swap);
+    FLocalBigNumberPool.Recycle(Prod);
+    FLocalBigNumberPool.Recycle(Rem);
+    FLocalBigNumberPool.Recycle(Q);
+    FLocalBigNumberPool.Recycle(T);
+    FLocalBigNumberPool.Recycle(OldT);
+    FLocalBigNumberPool.Recycle(S);
+    FLocalBigNumberPool.Recycle(OldS);
+    FLocalBigNumberPool.Recycle(R);
+    FLocalBigNumberPool.Recycle(OldR);
+  end;
+end;
+
 // 扩展欧几里得辗转相除法求二元一次不定方程 A * X + B * Y = 1 的整数解
 procedure BigNumberExtendedEuclideanGcd(A, B: TCnBigNumber; X: TCnBigNumber;
   Y: TCnBigNumber);
-var
-  T, P, M: TCnBigNumber;
 begin
-  if BigNumberIsZero(B) then
-  begin
-    BigNumberSetOne(X);
-    BigNumberSetZero(Y);
-  end
-  else
-  begin
-    T := nil;
-    P := nil;
-    M := nil;
-
-    try
-      T := FLocalBigNumberPool.Obtain;
-      P := FLocalBigNumberPool.Obtain;
-      M := FLocalBigNumberPool.Obtain;
-      BigNumberMod(P, A, B);
-
-      BigNumberExtendedEuclideanGcd(B, P, X, Y);
-      BigNumberCopy(T, X);
-      BigNumberCopy(X, Y);
-
-      // 须 CorrectTop 否则 Top 值会太大，原因不详
-      BigNumberCorrectTop(X);
-      BigNumberCorrectTop(Y);
-
-      // T := X;
-      // X := Y;
-      // Y := T - (A div B) * Y;
-      BigNumberDiv(P, M, A, B);
-      BigNumberMul(P, P, Y);
-      BigNumberSub(Y, T, P);
-    finally
-      FLocalBigNumberPool.Recycle(M);
-      FLocalBigNumberPool.Recycle(P);
-      FLocalBigNumberPool.Recycle(T);
-    end;
-  end;
+  InternalBigNumberExtendedEuclideanGcd(A, B, X, Y);
 end;
 
 // 扩展欧几里得辗转相除法求二元一次不定方程 A * X - B * Y = 1 的整数解
 procedure BigNumberExtendedEuclideanGcd2(A, B: TCnBigNumber; X: TCnBigNumber;
   Y: TCnBigNumber);
-var
-  T, P, M: TCnBigNumber;
 begin
-  if BigNumberIsZero(B) then
-  begin
-    BigNumberSetOne(X);
-    BigNumberSetZero(Y);
-  end
-  else
-  begin
-    T := nil;
-    P := nil;
-    M := nil;
-
-    try
-      T := FLocalBigNumberPool.Obtain;
-      P := FLocalBigNumberPool.Obtain;
-      M := FLocalBigNumberPool.Obtain;
-      BigNumberMod(P, A, B);
-
-      BigNumberExtendedEuclideanGcd2(B, P, Y, X);
-
-      // 须 CorrectTop 否则 Top 值会太大，原因不详
-      BigNumberCorrectTop(X);
-      BigNumberCorrectTop(Y);
-
-      // Y := Y - (A div B) * X;
-      BigNumberDiv(P, M, A, B);
-      BigNumberMul(P, P, X);
-      BigNumberSub(Y, Y, P);
-    finally
-      FLocalBigNumberPool.Recycle(M);
-      FLocalBigNumberPool.Recycle(P);
-      FLocalBigNumberPool.Recycle(T);
-    end;
-  end;
+  InternalBigNumberExtendedEuclideanGcd(A, B, X, Y);
 end;
 
 // 求 X 针对 Modulus 的模反或叫模逆元 Y，满足 (X * Y) mod M = 1，X 可为负值，Y 求出正值。调用者须自行保证 X、Modulus 互素
@@ -9322,11 +9328,13 @@ begin
   end;
 end;
 
-// 使用 Tonelli Shanks 算法进行模素数二次剩余求解，调用者需自行保证 P 为奇素数或奇素数的整数次方
+// 使用 Tonelli Shanks 算法进行模奇素数二次剩余求解。
+// P 为偶数、奇素数的次方等算法不适用的情形返回 False
 function BigNumberTonelliShanks(Res: TCnBigNumber; A, P: TCnBigNumber): Boolean;
 var
   Q, Z, C, R, T, N, L, U, B: TCnBigNumber;
   S, I, M: Integer;
+  Found: Boolean;
 begin
   Result := False;
   if (Res = nil) or A.IsZero or A.IsNegative or P.IsZero or P.IsNegative
@@ -9356,14 +9364,21 @@ begin
       Inc(S);
     end;
 
-    // 先找一个 Z 满足 针对 P 的勒让德符号为 -1
+    // 先找一个 Z 满足针对 P 的勒让德符号为 -1。
+    // 奇素数的次方等情形可能根本不存在这样的 Z，此时返回 False
     Z.SetWord(2);
+    Found := False;
     while BigNumberCompare(Z, P) < 0 do
     begin
       if BigNumberLegendre(Z, P) = -1 then
+      begin
+        Found := True;
         Break;
+      end;
       BigNumberAddWord(Z, 1);
     end;
+    if not Found then
+      Exit;
 
     BigNumberAdd(N, Q, CnBigNumberOne);
     BigNumberShiftRight(N, N, 1);

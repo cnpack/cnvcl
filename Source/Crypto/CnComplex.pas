@@ -1852,6 +1852,9 @@ end;
 procedure ComplexNumberDiv(var Res: TCnComplexNumber;
   var Complex: TCnComplexNumber; Value: Extended); overload;
 begin
+  if Value = 0 then
+    raise EZeroDivide.Create(SZeroDivide);
+
   Res.R := Complex.R / Value;
   Res.I := Complex.I / Value;
 end;
@@ -2906,6 +2909,7 @@ begin
   D := FBigDecimalPool.Obtain;
   TR := FBigDecimalPool.Obtain;
   TI := FBigDecimalPool.Obtain;
+
   try
     BigDecimalMul(T1, Complex2.FR, Complex2.FR);
     BigDecimalMul(T2, Complex2.FI, Complex2.FI);
@@ -2998,6 +3002,9 @@ end;
 procedure BigComplexDecimalRealDiv(Res, Num: TCnBigComplexDecimal;
   RealValue: TCnBigDecimal; DivPrecision: Integer);
 begin
+  if RealValue.IsZero then
+    raise EZeroDivide.Create(SZeroDivide);
+
   BigDecimalDiv(Res.FR, Num.FR, RealValue, DivPrecision);
   BigDecimalDiv(Res.FI, Num.FI, RealValue, DivPrecision);
 end;

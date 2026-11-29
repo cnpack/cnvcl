@@ -740,8 +740,8 @@ function CnCANewSelfSignedCertificate(PrivateKey: TCnRSAPrivateKey; PublicKey:
      const CommonName: string             - 域名
      const EmailAddress: string           - 电子邮件地址
      const IntSerialNum: string           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                  - 证书有效期结束的 UTC 日期时间
      CASignType: TCnCASignType            - 签名杂凑算法类型
 
    返回值：Boolean                        - 返回生成是否成功
@@ -768,8 +768,8 @@ function CnCANewSelfSignedCertificateStream(PrivateKey: TCnRSAPrivateKey; Public
      const CommonName: string             - 域名
      const EmailAddress: string           - 电子邮件地址
      const IntSerialNum: string           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                  - 证书有效期结束的 UTC 日期时间
      CASignType: TCnCASignType            - 签名杂凑算法类型
 
    返回值：Boolean                        - 返回生成是否成功
@@ -797,8 +797,8 @@ function CnCANewSelfSignedCertificate(PrivateKey: TCnEccPrivateKey; PublicKey:
      const CommonName: string             - 域名
      const EmailAddress: string           - 电子邮件地址
      const IntSerialNum: string           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                  - 证书有效期结束的 UTC 日期时间
      CASignType: TCnCASignType            - 签名杂凑算法类型
      const UserID: AnsiString             - SM2 用户标识，空串表示使用默认值 1234567812345678
 
@@ -827,8 +827,8 @@ function CnCANewSelfSignedCertificateStream(PrivateKey: TCnEccPrivateKey; Public
      const CommonName: string             - 域名
      const EmailAddress: string           - 电子邮件地址
      const IntSerialNum: string           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                  - 证书有效期结束的 UTC 日期时间
      CASignType: TCnCASignType            - 签名杂凑算法类型
      const UserID: AnsiString             - SM2 用户标识，空串表示使用默认值 1234567812345678
 
@@ -858,8 +858,8 @@ function CnCANewSelfSignedCertificate2(PrivateKey: TCnRSAPrivateKey; PublicKey:
      const CommonName: string                                             - 域名
      const EmailAddress: string                                           - 电子邮件地址
      const IntSerialNum: string                                           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                                                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                                                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                                                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                                                  - 证书有效期结束的 UTC 日期时间
      StandardExt: TCnCertificateStandardExtensions                        - 待写入证书的标准扩展内容
      PrivateInternetExt: TCnCertificatePrivateInternetExtensions          - 待写入证书的私有互联网扩展内容
      CASignType: TCnCASignType                                            - 签名杂凑算法类型
@@ -890,8 +890,8 @@ function CnCANewSelfSignedCertificate2Stream(PrivateKey: TCnRSAPrivateKey; Publi
      const CommonName: string                                             - 域名
      const EmailAddress: string                                           - 电子邮件地址
      const IntSerialNum: string                                           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                                                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                                                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                                                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                                                  - 证书有效期结束的 UTC 日期时间
      StandardExt: TCnCertificateStandardExtensions                        - 待写入证书的标准扩展内容
      PrivateInternetExt: TCnCertificatePrivateInternetExtensions          - 待写入证书的私有互联网扩展内容
      CASignType: TCnCASignType                                            - 签名杂凑算法类型
@@ -923,8 +923,8 @@ function CnCANewSelfSignedCertificate2(PrivateKey: TCnEccPrivateKey; PublicKey:
      const CommonName: string                                             - 域名
      const EmailAddress: string                                           - 电子邮件地址
      const IntSerialNum: string                                           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                                                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                                                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                                                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                                                  - 证书有效期结束的 UTC 日期时间
      StandardExt: TCnCertificateStandardExtensions                        - 待写入证书的标准扩展内容
      PrivateInternetExt: TCnCertificatePrivateInternetExtensions          - 待写入证书的私有互联网扩展内容
      CASignType: TCnCASignType                                            - 签名杂凑算法类型
@@ -957,8 +957,8 @@ function CnCANewSelfSignedCertificate2Stream(PrivateKey: TCnEccPrivateKey; Publi
      const CommonName: string                                             - 域名
      const EmailAddress: string                                           - 电子邮件地址
      const IntSerialNum: string                                           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                                                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                                                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                                                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                                                  - 证书有效期结束的 UTC 日期时间
      StandardExt: TCnCertificateStandardExtensions                        - 待写入证书的标准扩展内容
      PrivateInternetExt: TCnCertificatePrivateInternetExtensions          - 待写入证书的私有互联网扩展内容
      CASignType: TCnCASignType                                            - 签名杂凑算法类型
@@ -1224,8 +1224,8 @@ function CnCASignCertificate(PrivateKey: TCnRSAPrivateKey; const CRTFile: string
      const CSRFile: string                - 待签发的证书请求文件
      const OutCRTFile: string             - 输出的签发证书
      const IntSerialNum: string           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                  - 证书有效期结束的 UTC 日期时间
      CASignType: TCnCASignType            - 签名杂凑算法类型
 
    返回值：Boolean                        - 返回生成是否成功
@@ -1245,8 +1245,8 @@ function CnCASignCertificate(PrivateKey: TCnEccPrivateKey; CurveType:
      const CSRFile: string                - 待签发的证书请求文件
      const OutCRTFile: string             - 输出的签发证书
      const IntSerialNum: string           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                  - 证书有效期结束的 UTC 日期时间
      CASignType: TCnCASignType            - 签名杂凑算法类型
      const UserID: AnsiString        - SM2 用户标识，空串表示使用默认值 1234567812345678
 
@@ -1268,8 +1268,8 @@ function CnCASignCertificate2(PrivateKey: TCnRSAPrivateKey; const CRTFile:
      const CSRFile: string                                                - 待签发的证书请求文件
      const OutCRTFile: string                                             - 输出的签发证书
      const IntSerialNum: string                                           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                                                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                                                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                                                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                                                  - 证书有效期结束的 UTC 日期时间
      StandardExt: TCnCertificateStandardExtensions                        - 待写入证书的标准扩展内容
      PrivateInternetExt: TCnCertificatePrivateInternetExtensions          - 待写入证书的私有互联网扩展内容
      CASignType: TCnCASignType                                            - 签名杂凑算法类型
@@ -1293,8 +1293,8 @@ function CnCASignCertificate2(PrivateKey: TCnEccPrivateKey; CurveType:
      const CSRFile: string                                                - 待签发的证书请求文件
      const OutCRTFile: string                                             - 输出的签发证书
      const IntSerialNum: string                                           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                                                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                                                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                                                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                                                  - 证书有效期结束的 UTC 日期时间
      StandardExt: TCnCertificateStandardExtensions                        - 待写入证书的标准扩展内容
      PrivateInternetExt: TCnCertificatePrivateInternetExtensions          - 待写入证书的私有互联网扩展内容
      CASignType: TCnCASignType                                            - 签名杂凑算法类型
@@ -1316,8 +1316,8 @@ function CnCASignCertificateStream(PrivateKey: TCnRSAPrivateKey; CRTStream:
      CSRStream: TStream                   - 待签发的证书请求流
      OutCRTStream: TStream                - 输出的签发证书流
      const IntSerialNum: string           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                  - 证书有效期结束的 UTC 日期时间
      CASignType: TCnCASignType            - 签名杂凑算法类型
 
    返回值：Boolean                        - 返回生成是否成功
@@ -1337,8 +1337,8 @@ function CnCASignCertificateStream(PrivateKey: TCnEccPrivateKey; CurveType:
      CSRStream: TStream                   - 待签发的证书请求流
      OutCRTStream: TStream                - 输出的签发证书流
      const IntSerialNum: string           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                  - 证书有效期结束的 UTC 日期时间
      CASignType: TCnCASignType            - 签名杂凑算法类型
      const UserID: AnsiString             - SM2 用户标识，空串表示使用默认值 1234567812345678
 
@@ -1360,8 +1360,8 @@ function CnCASignCertificate2Stream(PrivateKey: TCnRSAPrivateKey; CRTStream:
      CSRStream: TStream                                                   - 待签发的证书请求流
      OutCRTStream: TStream                                                - 输出的签发证书流
      const IntSerialNum: string                                           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                                                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                                                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                                                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                                                  - 证书有效期结束的 UTC 日期时间
      StandardExt: TCnCertificateStandardExtensions                        - 待写入证书的标准扩展内容
      PrivateInternetExt: TCnCertificatePrivateInternetExtensions          - 待写入证书的私有互联网扩展内容
      CASignType: TCnCASignType                                            - 签名杂凑算法类型
@@ -1385,8 +1385,8 @@ function CnCASignCertificate2Stream(PrivateKey: TCnEccPrivateKey; CurveType:
      CSRStream: TStream                                                   - 待签发的证书请求流
      OutCRTStream: TStream                                                - 输出的签发证书流
      const IntSerialNum: string                                           - 序列号，须为大于 0 的十进制整数，非法时函数返回 False
-     NotBefore: TDateTime                                                 - 证书有效期开始的日期时间
-     NotAfter: TDateTime                                                  - 证书有效期结束的日期时间
+     NotBefore: TDateTime                                                 - 证书有效期开始的 UTC 日期时间
+     NotAfter: TDateTime                                                  - 证书有效期结束的 UTC 日期时间
      StandardExt: TCnCertificateStandardExtensions                        - 待写入证书的标准扩展内容
      PrivateInternetExt: TCnCertificatePrivateInternetExtensions          - 待写入证书的私有互联网扩展内容
      CASignType: TCnCASignType                                            - 签名杂凑算法类型
