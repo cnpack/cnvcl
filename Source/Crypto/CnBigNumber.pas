@@ -1586,7 +1586,8 @@ function BigNumberWriteBinaryToStream(Num: TCnBigNumber; Stream: TStream;
 }
 
 function BigNumberFromBytes(const Buf: TBytes): TCnBigNumber;
-{* 将一个字节数组内容转换成大数对象，字节顺序同 Binary，注意不处理正负号。其结果不用时必须用 BigNumberFree 释放。
+{* 将一个字节数组内容转换成大数对象，字节顺序同 Binary，注意符号始终为正。
+   空数组返回的对象值为 0。其结果不用时必须用 BigNumberFree 释放。
 
    参数：
      Buf: TBytes                          - 待转换的字节数组
@@ -3805,7 +3806,10 @@ begin
     Ftl := PCnBigNumberElement(TCnIntAddress(Ftl) - SizeOf(TCnBigNumberElement));
     Dec(FTop);
   end;
+
   Num.FTop := FTop;
+  if Num.FTop = 0 then
+    Num.FNeg := 0;
 end;
 
 function BigNumberToBinary(Num: TCnBigNumber; Buf: PAnsiChar; FixedLen: Integer): Integer;
@@ -3905,9 +3909,14 @@ end;
 
 function BigNumberFromBytes(const Buf: TBytes): TCnBigNumber;
 begin
-  Result := nil;
   if (Buf <> nil) and (Length(Buf) > 0) then
-    Result := BigNumberFromBinary(@Buf[0], Length(Buf));
+    Result := BigNumberFromBinary(@Buf[0], Length(Buf))
+  else
+  begin
+    Result := BigNumberNew;
+    if Result <> nil then
+      Result.SetZero;
+  end;
 end;
 
 function BigNumberToBytes(Num: TCnBigNumber; FixedLen: Integer): TBytes;
@@ -6142,7 +6151,11 @@ begin
     if PCnBigNumberElementArray(Num.FD)^[0] <> 0 then // 32/64 位以上的都是 0
       Num.FTop := 1
     else
+    begin
+      // 结果为零时须同时清符号，避免出现 FTop=0 且 FNeg=1 的“负零”
       Num.FTop := 0;
+      Num.FNeg := 0;
+    end;
   end;
 end;
 
@@ -6157,7 +6170,13 @@ end;
 procedure BigNumberXorWord(Num: TCnBigNumber; W: TCnBigNumberElement);
 begin
   if Num.FTop > 0 then // 32/64 位以上的 xor 0，都不变
-    PCnBigNumberElementArray(Num.FD)^[0] := PCnBigNumberElementArray(Num.FD)^[0] xor W
+  begin
+    PCnBigNumberElementArray(Num.FD)^[0] := PCnBigNumberElementArray(Num.FD)^[0] xor W;
+    // 最低字可能被异或成 0，须削掉高位零字；若整体为零还要清符号
+    BigNumberCorrectTop(Num);
+    if Num.FTop = 0 then
+      Num.FNeg := 0;
+  end
   else
     BigNumberSetElement(Num, W); // 0 异或 W 等于 W
 end;
@@ -6852,6 +6871,26 @@ begin
   end;
 end;
 
+// 牛顿迭代得到的 Floor(X1) 可能因小数精度不足而偏大 1（紧邻完全方幂下方时），
+// 用精确幂比较校正到最大的 r，使 r ^ Exponent <= Num。Work 由调用方提供，须与 Res、Num 不同。
+procedure InternalCorrectBigNumberRoot(Res, Num: TCnBigNumber; Exponent: Integer;
+  Work: TCnBigNumber);
+begin
+  BigNumberPower(Work, Res, Exponent);
+  while BigNumberCompare(Work, Num) > 0 do
+  begin
+    BigNumberSubWord(Res, 1);
+    BigNumberPower(Work, Res, Exponent);
+  end;
+
+  // 补偿偏小一位的情形
+  BigNumberCopy(Work, Res);
+  BigNumberAddWord(Work, 1);
+  BigNumberPower(Work, Work, Exponent);
+  if BigNumberCompare(Work, Num) <= 0 then
+    BigNumberAddWord(Res, 1);
+end;
+
 function BigNumberRoot(Res: TCnBigNumber; Num: TCnBigNumber;
   Exponent: Integer): Boolean;
 var
@@ -6989,8 +7028,9 @@ begin
               Exit;
             end;
 
-            // 都不匹配就近似返回 Floor(X1)
+            // 都不匹配：Floor(X1) 只是近似值，用精确幂校正到 floor(N^(1/e))
             BigNumberCopy(Res, C1);
+            InternalCorrectBigNumberRoot(Res, Num, Exponent, C0);
             Result := True;
             Exit;
           end;
@@ -6999,9 +7039,10 @@ begin
         BigBinaryCopy(X0, X1);
       until False;
 
-      // 从 Break 出来，只能返回近似值
+      // 从 Break 出来，只能返回近似值，同样用精确幂校正
       BigBinaryTruncTo(C1, X1);
       BigNumberCopy(Res, C1);
+      InternalCorrectBigNumberRoot(Res, Num, Exponent, C0);
       Result := True;
     finally
       FLocalBigBinaryPool.Recycle(X1);
@@ -7605,12 +7646,30 @@ end;
 
 function BigNumberDivFloat(Res: TCnBigNumber; Num: TCnBigNumber;
   F: Extended): Boolean;
+var
+  D: TCnBigNumber;
 begin
   Result := False;
-  if F = 0 then
-     Exit;
+  if (Res = nil) or (Num = nil) or (F = 0) or
+    ExtendedIsNan(F) or ExtendedIsInfinite(F) then
+    Exit;
 
-  Result := BigNumberMulFloat(Res, Num, 1 / F);
+  // 整数除数直接走大数除法，避免先算 1/F 再乘回带来的浮点误差
+  if F = Int(F) then
+  begin
+    D := FLocalBigNumberPool.Obtain;
+    try
+      if not BigNumberSetFloat(F, D) then
+        Exit;
+      if D.IsZero then
+        Exit;
+      Result := BigNumberDiv(Res, nil, Num, D);
+    finally
+      FLocalBigNumberPool.Recycle(D);
+    end;
+  end
+  else
+    Result := BigNumberMulFloat(Res, Num, 1 / F);
 end;
 
 function BigNumberPower(Res: TCnBigNumber; Num: TCnBigNumber;
@@ -9393,14 +9452,20 @@ begin
       if U.IsOne then
         Break;
 
+      Found := False;
       for I := 1 to M - 1 do
       begin
         U.SetOne;
         BigNumberShiftLeft(U, U, I);
         BigNumberPowerMod(N, T, U, P);
         if N.IsOne then
+        begin
+          Found := True;
           Break;
+        end;
       end;
+      if not Found then
+        Exit;
 
       U.SetOne;
       BigNumberShiftLeft(U, U, M - I - 1);

@@ -5900,41 +5900,14 @@ begin
 end;
 
 function Int64NonNegativeRoot(N: Int64; Exp: Integer): Int64;
-var
-  I: Integer;
-  X: Int64;
-  X0, X1: Extended;
 begin
   if (Exp < 0) or (N < 0) then
     raise ERangeError.Create(SRangeError)
   else if Exp = 0 then
     raise EDivByZero.Create(SDivByZero)
-  else if (N = 0) or (N = 1) then
-    Result := N
-  else if Exp = 2 then
-    Result := UInt64Sqrt(N)
   else
-  begin
-    // 牛顿迭代法求根
-    I := GetUInt64HighBits(N) + 1; // 得到大约 Log2 N 的值
-    I := (I div Exp) + 1;
-    X := 1 shl I;                  // 得到一个较大的 X0 值作为起始值
-
-    X0 := X;
-    X1 := X0 - (Power(X0, Exp) - N) / (Exp * Power(X0, Exp - 1));
-
-    while True do
-    begin
-      if (Trunc(X0) = Trunc(X1)) and (Abs(X0 - X1) < 0.001) then
-      begin
-        Result := Trunc(X1); // Trunc 只支持 Int64，超界了会出错
-        Exit;
-      end;
-
-      X0 := X1;
-      X1 := X0 - (Power(X0, Exp) - N) / (Exp * Power(X0, Exp - 1));
-    end;
-  end;
+    // 复用 UInt64 的整数二分实现，避免浮点牛顿迭代的精度误差
+    Result := Int64(UInt64NonNegativeRoot(TUInt64(N), Exp));
 end;
 
 function UInt64NonNegativePower(N: TUInt64; Exp: Integer): TUInt64;
