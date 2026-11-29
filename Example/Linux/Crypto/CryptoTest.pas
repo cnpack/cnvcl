@@ -202,6 +202,7 @@ function TestComplexNumberSqrt: Boolean;
 function TestComplexNumberSqrtPrincipal: Boolean;
 function TestComplexNumberDivSmith: Boolean;
 function TestComplexNumberString: Boolean;
+function TestComplexSetStringExponent: Boolean;
 function TestBigComplexBasic: Boolean;
 function TestBigComplexArithmetic: Boolean;
 function TestBigComplexProperties: Boolean;
@@ -691,6 +692,7 @@ function TestBase64: Boolean;
 function TestBase64URL: Boolean;
 function TestBase64StrictRejectInvalidChar: Boolean;
 function TestBase64StrictRejectInvalidPadding: Boolean;
+function TestBase64PaddingBits: Boolean;
 function TestBase64EmptyInput: Boolean;
 function TestBase32: Boolean;
 function TestBase32StrictRejectInvalidChar: Boolean;
@@ -2170,6 +2172,7 @@ begin
   MyAssert(TestComplexNumberSqrtPrincipal, 'TestComplexNumberSqrtPrincipal');
   MyAssert(TestComplexNumberDivSmith, 'TestComplexNumberDivSmith');
   MyAssert(TestComplexNumberString, 'TestComplexNumberString');
+  MyAssert(TestComplexSetStringExponent, 'TestComplexSetStringExponent');
   MyAssert(TestBigComplexBasic, 'TestBigComplexBasic');
   MyAssert(TestBigComplexArithmetic, 'TestBigComplexArithmetic');
   MyAssert(TestBigComplexProperties, 'TestBigComplexProperties');
@@ -2659,6 +2662,7 @@ begin
   MyAssert(TestBase64URL, 'TestBase64URL');
   MyAssert(TestBase64StrictRejectInvalidChar, 'TestBase64StrictRejectInvalidChar');
   MyAssert(TestBase64StrictRejectInvalidPadding, 'TestBase64StrictRejectInvalidPadding');
+  MyAssert(TestBase64PaddingBits, 'TestBase64PaddingBits');
   MyAssert(TestBase64EmptyInput, 'TestBase64EmptyInput');
   MyAssert(TestBase32, 'TestBase32');
   MyAssert(TestBase32StrictRejectInvalidChar, 'TestBase32StrictRejectInvalidChar');
@@ -7485,6 +7489,79 @@ begin
   // 测试复数：5-2.8i
   ComplexNumberSetString(C1, '5-2.8i');
   Result := FloatEqual(C1.R, 5) and FloatEqual(C1.I, -2.8);
+end;
+
+function TestComplexSetStringExponent: Boolean;
+const
+  Inputs: array[0..3] of string = ('1e-5-2i', '-1e-5-2i', '1.5e+3i', '-2e-1-3e-2i');
+  ExpectedR: array[0..3] of Extended = (0.00001, -0.00001, 0, -0.2);
+  ExpectedI: array[0..3] of Extended = (-2, -2, 1500, -0.03);
+  ExpectedStr: array[0..3] of string = ('0.00001-2i', '-0.00001-2i', '1500i', '-0.2-0.03i');
+var
+  C: TCnComplexNumber;
+  BC: TCnBigComplexDecimal;
+  I: Integer;
+  Raised: Boolean;
+begin
+  Result := False;
+  C.R := 0;
+  C.I := 0;
+  BC := TCnBigComplexDecimal.Create;
+  try
+    for I := 0 to High(Inputs) do
+    begin
+      try
+        ComplexNumberSetString(C, Inputs[I]);
+      except
+        on E: Exception do Exit;
+      end;
+      if not FloatAlmostZero(C.R - ExpectedR[I]) then Exit;
+      if not FloatAlmostZero(C.I - ExpectedI[I]) then Exit;
+
+      try
+        BC.SetString(Inputs[I]);
+      except
+        on E: Exception do Exit;
+      end;
+      if BC.ToString <> ExpectedStr[I] then Exit;
+    end;
+
+    // 普通写法不受影响
+    try
+      ComplexNumberSetString(C, '2.5E-4+1E-4i');
+    except
+      on E: Exception do Exit;
+    end;
+    if not FloatAlmostZero(C.R - 0.00025) then Exit;
+    if not FloatAlmostZero(C.I - 0.0001) then Exit;
+    try
+      BC.SetString('2.5E-4+1E-4i');
+    except
+      on E: Exception do Exit;
+    end;
+    if BC.ToString <> '0.00025+0.0001i' then Exit;
+
+    // 大数版对非法字面量须抛异常，不能静默得到 0
+    Raised := False;
+    try
+      BC.SetString('abc');
+    except
+      on E: ECnBigDecimalException do Raised := True;
+    end;
+    if not Raised then Exit;
+
+    Raised := False;
+    try
+      BC.SetString('1..5+2i');
+    except
+      on E: ECnBigDecimalException do Raised := True;
+    end;
+    if not Raised then Exit;
+
+    Result := True;
+  finally
+    BC.Free;
+  end;
 end;
 
 function TestBigComplexBasic: Boolean;
@@ -25579,6 +25656,50 @@ begin
   if not Result then Exit;
 
   Result := not Base64IsStrictText('A===');
+end;
+
+function TestBase64PaddingBits: Boolean;
+const
+  BadCases: array[0..4] of string = ('AB==', 'AAB=', 'QR==', 'zh==', 'Ze==');
+  BadExpected: array[0..4] of string = ('00', '0000', '41', 'CE', '65');
+  GoodCases: array[0..2] of string = ('AA==', 'AAA=', 'AAAA');
+  GoodExpected: array[0..2] of string = ('00', '0000', '000000');
+var
+  B: TBytes;
+  I, J: Integer;
+  S: string;
+begin
+  Result := False;
+
+  // 填充位非零的文本：解出的字节要与其他实现一致，且不再算严格合法
+  for I := 0 to High(BadCases) do
+  begin
+    if Base64Decode(BadCases[I], B) <> ECN_BASE64_OK then
+      Exit;
+    S := '';
+    for J := 0 to High(B) do
+      S := S + IntToHex(B[J], 2);
+    if S <> BadExpected[I] then
+      Exit;
+    if Base64IsStrictText(BadCases[I], False) then
+      Exit;
+  end;
+
+  // 合法填充以及合法的零字节不能被误删
+  for I := 0 to High(GoodCases) do
+  begin
+    if Base64Decode(GoodCases[I], B) <> ECN_BASE64_OK then
+      Exit;
+    S := '';
+    for J := 0 to High(B) do
+      S := S + IntToHex(B[J], 2);
+    if S <> GoodExpected[I] then
+      Exit;
+    if not Base64IsStrictText(GoodCases[I], False) then
+      Exit;
+  end;
+
+  Result := True;
 end;
 
 // RFC 4648 第 10 节：BASE64("") = ""。空输入编码必须成功返回空串，

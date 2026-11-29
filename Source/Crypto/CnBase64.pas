@@ -341,7 +341,7 @@ var
     Byte('='), 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00,
     00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00,
     00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 00, 62, 00, 62, 00, 63,  // 这里的第一个 62、和 63 是 + 和 /，因而 - 补上 62
-    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 00, 00, 00, 00, 00, 00,
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 00, 00, 00, 64, 00, 00,
     00, 00, 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14,
     15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 00, 00, 00, 00, 63,  // _ 补上 63
     00, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
@@ -537,7 +537,7 @@ function Base64Decode(const InputData: string; out OutputData: TBytes;
 var
   SrcLen, DstLen, Times, I: Integer;
   X1, X2, X3, X4, XT: Byte;
-  C, ToDec: Integer;
+  C: Integer;
   Data: AnsiString;
 
   function FilterLine(const Source: AnsiString): AnsiString;
@@ -613,16 +613,6 @@ begin
 
   SrcLen := Length(Data);
   DstLen := SrcLen * 3 div 4;
-  ToDec := 0;
-
-  // 尾部有一个等号意味着原始数据补了个 #0，两个等号意味着补了两个 #0，需要去掉也就是缩短长度
-  // 注意这不等同于原始数据的尾部是 #0 的情况，后者无须去掉
-  if Data[SrcLen] = '=' then
-  begin
-    Inc(ToDec);
-    if (SrcLen > 1) and (Data[SrcLen - 1] = '=') then
-      Inc(ToDec);
-  end;
 
   SetLength(OutputData, DstLen);  // 一次分配整块内存,避免一次次字符串相加,一次次释放分配内存
   Times := SrcLen div 4;
@@ -654,12 +644,8 @@ begin
     Inc(C);
   end;
 
-  // 根据补的等号数目决定是否删除尾部 #0（补 DstLen > 0 条件防止空输出数组时的负下标访问）
-  while (ToDec > 0) and (DstLen > 0) and (OutputData[DstLen - 1] = 0) do
-  begin
-    Dec(ToDec);
-    Dec(DstLen);
-  end;
+  // Break 已保证只写出有效数据，直接采用实际长度
+  DstLen := C;
   SetLength(OutputData, DstLen);
 
   // 再根据外部要求删除尾部的 #0，其实无太大的实质性作用
@@ -712,7 +698,7 @@ end;
 
 function Base64IsStrictText(const InputData: string; AllowURLSafe: Boolean): Boolean;
 var
-  I, EqPos: Integer;
+  I, EqPos, PadCount: Integer;
   Ch: Char;
 begin
   Result := False;
@@ -748,8 +734,23 @@ begin
       if InputData[I] <> '=' then
         Exit;
 
-    if (Length(InputData) - EqPos + 1) > 2 then
+    PadCount := Length(InputData) - EqPos + 1;
+    if PadCount > 2 then
       Exit;
+
+    // 等号前的最后一个数据字符，被填充位占用的低位必须为 0
+    if PadCount = 2 then
+    begin
+      if EqPos < 3 then
+        Exit;
+      if (DecodeTable64[Byte(InputData[EqPos - 1])] and $0F) <> 0 then
+        Exit;
+    end
+    else if PadCount = 1 then
+    begin
+      if (DecodeTable64[Byte(InputData[EqPos - 1])] and $03) <> 0 then
+        Exit;
+    end;
   end;
 
   Result := True;

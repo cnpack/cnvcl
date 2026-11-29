@@ -1612,6 +1612,9 @@ uses
 
 const
   SCnErrorBigComplexMemSize = 'Memory Size Error';
+  SCnErrorBigComplexDecimalRealPart = 'Invalid Real Part of Complex Decimal';
+  SCnErrorBigComplexDecimalImagPart = 'Invalid Imaginary Part of Complex Decimal';
+  SCnErrorBigComplexDecimalString = 'Invalid Complex Decimal String';
 
   // 序列化块的最小长度（BigNumber 块 10 字节、BigDecimal 块 18 字节）
   CN_MIN_BIGNUMBER_MEM_SIZE = SizeOf(Byte) + SizeOf(Byte) +
@@ -1666,10 +1669,23 @@ begin
     ComplexNumberSetValue(Complex, StrToExtended(AR), StrToExtended(AI));
 end;
 
-procedure ComplexNumberSetString(var Complex: TCnComplexNumber; const Str: string);
+// 从右向左找实部与虚部的分界符，跳过科学计数法指数里的 e+ / e-
+function InternalFindComplexSeparator(const S: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := Length(S) downto 2 do
+    if ((S[I] = '+') or (S[I] = '-')) and
+      (S[I - 1] <> 'e') and (S[I - 1] <> 'E') then
+    begin
+      Result := I;
+      Exit;
+    end;
+end;procedure ComplexNumberSetString(var Complex: TCnComplexNumber; const Str: string);
 var
   S: string;
-  PlusPos, MinusPos, IPos: Integer;
+  SepPos, IPos: Integer;
   RealPart, ImagPart: string;
   HasI: Boolean;
 begin
@@ -1691,31 +1707,16 @@ begin
     Delete(S, IPos, 1);
   S := Trim(S);
 
-  PlusPos := 0;
-  MinusPos := 0;
-  if Length(S) > 1 then
-  begin
-    PlusPos := Pos('+', Copy(S, 2, Length(S)));
-    if PlusPos > 0 then
-      Inc(PlusPos);
+  SepPos := InternalFindComplexSeparator(S);
 
-    MinusPos := Pos('-', Copy(S, 2, Length(S)));
-    if MinusPos > 0 then
-      Inc(MinusPos);
-  end;
-
-  if (PlusPos > 0) or (MinusPos > 0) then
+  if SepPos > 0 then
   begin
-    if PlusPos > 0 then
-    begin
-      RealPart := Trim(Copy(S, 1, PlusPos - 1));
-      ImagPart := Trim(Copy(S, PlusPos + 1, Length(S)));
-    end
+    RealPart := Trim(Copy(S, 1, SepPos - 1));
+    // 负号属于虚部本身，正号不属于
+    if S[SepPos] = '-' then
+      ImagPart := Trim(Copy(S, SepPos, MaxInt))
     else
-    begin
-      RealPart := Trim(Copy(S, 1, MinusPos - 1));
-      ImagPart := Trim(Copy(S, MinusPos, Length(S)));
-    end;
+      ImagPart := Trim(Copy(S, SepPos + 1, MaxInt));
 
     if RealPart <> '' then
       Complex.R := StrToExtended(RealPart);
@@ -2010,7 +2011,7 @@ end;
 procedure BigComplexSetString(Complex: TCnBigComplex; const Str: string);
 var
   S: string;
-  PlusPos, MinusPos, IPos: Integer;
+  SepPos, IPos: Integer;
   RealPart, ImagPart: string;
   HasI: Boolean;
 begin
@@ -2032,31 +2033,16 @@ begin
     Delete(S, IPos, 1);
   S := Trim(S);
 
-  PlusPos := 0;
-  MinusPos := 0;
-  if Length(S) > 1 then
-  begin
-    PlusPos := Pos('+', Copy(S, 2, Length(S)));
-    if PlusPos > 0 then
-      Inc(PlusPos);
+  SepPos := InternalFindComplexSeparator(S);
 
-    MinusPos := Pos('-', Copy(S, 2, Length(S)));
-    if MinusPos > 0 then
-      Inc(MinusPos);
-  end;
-
-  if (PlusPos > 0) or (MinusPos > 0) then
+  if SepPos > 0 then
   begin
-    if PlusPos > 0 then
-    begin
-      RealPart := Trim(Copy(S, 1, PlusPos - 1));
-      ImagPart := Trim(Copy(S, PlusPos + 1, Length(S)));
-    end
+    RealPart := Trim(Copy(S, 1, SepPos - 1));
+    // 负号属于虚部本身，正号不属于
+    if S[SepPos] = '-' then
+      ImagPart := Trim(Copy(S, SepPos, MaxInt))
     else
-    begin
-      RealPart := Trim(Copy(S, 1, MinusPos - 1));
-      ImagPart := Trim(Copy(S, MinusPos, Length(S)));
-    end;
+      ImagPart := Trim(Copy(S, SepPos + 1, MaxInt));
 
     if RealPart <> '' then
       Complex.FR.SetDec(AnsiString(RealPart));
@@ -2718,14 +2704,16 @@ end;
 procedure BigComplexDecimalSetValue(Complex: TCnBigComplexDecimal;
   const AR: string; const AI: string);
 begin
-  Complex.FR.SetDec(AR);
-  Complex.FI.SetDec(AI);
+  if not Complex.FR.SetDec(AR) then
+    raise ECnBigDecimalException.Create(SCnErrorBigComplexDecimalRealPart);
+  if not Complex.FI.SetDec(AI) then
+    raise ECnBigDecimalException.Create(SCnErrorBigComplexDecimalImagPart);
 end;
 
 procedure BigComplexDecimalSetString(Complex: TCnBigComplexDecimal; const Str: string);
 var
   S: string;
-  PlusPos, MinusPos, IPos: Integer;
+  SepPos, IPos: Integer;
   RealPart, ImagPart: string;
   HasI: Boolean;
 begin
@@ -2739,7 +2727,8 @@ begin
 
   if not HasI then
   begin
-    Complex.FR.SetDec(S);
+    if not Complex.FR.SetDec(S) then
+      raise ECnBigDecimalException.Create(SCnErrorBigComplexDecimalString);
     Exit;
   end;
 
@@ -2747,41 +2736,30 @@ begin
     Delete(S, IPos, 1);
   S := Trim(S);
 
-  PlusPos := 0;
-  MinusPos := 0;
-  if Length(S) > 1 then
-  begin
-    PlusPos := Pos('+', Copy(S, 2, Length(S)));
-    if PlusPos > 0 then
-      Inc(PlusPos);
+  SepPos := InternalFindComplexSeparator(S);
 
-    MinusPos := Pos('-', Copy(S, 2, Length(S)));
-    if MinusPos > 0 then
-      Inc(MinusPos);
-  end;
-
-  if (PlusPos > 0) or (MinusPos > 0) then
+  if SepPos > 0 then
   begin
-    if PlusPos > 0 then
-    begin
-      RealPart := Trim(Copy(S, 1, PlusPos - 1));
-      ImagPart := Trim(Copy(S, PlusPos + 1, Length(S)));
-    end
+    RealPart := Trim(Copy(S, 1, SepPos - 1));
+    // 负号属于虚部本身，正号不属于
+    if S[SepPos] = '-' then
+      ImagPart := Trim(Copy(S, SepPos, MaxInt))
     else
-    begin
-      RealPart := Trim(Copy(S, 1, MinusPos - 1));
-      ImagPart := Trim(Copy(S, MinusPos, Length(S)));
-    end;
+      ImagPart := Trim(Copy(S, SepPos + 1, MaxInt));
 
     if RealPart <> '' then
-      Complex.FR.SetDec(RealPart);
+      if not Complex.FR.SetDec(RealPart) then
+        raise ECnBigDecimalException.Create(SCnErrorBigComplexDecimalRealPart);
     if ImagPart = '-' then
     begin
       Complex.FI.SetOne;
       Complex.FI.Negate;
     end
     else if ImagPart <> '' then
-      Complex.FI.SetDec(ImagPart)
+    begin
+      if not Complex.FI.SetDec(ImagPart) then
+        raise ECnBigDecimalException.Create(SCnErrorBigComplexDecimalImagPart);
+    end
     else
       Complex.FI.SetOne;
   end
@@ -2796,8 +2774,8 @@ begin
     end
     else if S = '+' then
       Complex.FI.SetOne
-    else
-      Complex.FI.SetDec(S);
+    else if not Complex.FI.SetDec(S) then
+      raise ECnBigDecimalException.Create(SCnErrorBigComplexDecimalImagPart);
   end;
 end;
 
