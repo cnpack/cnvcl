@@ -3292,8 +3292,8 @@ begin
 //      OutputDebugString(PChar(Format('RS: chien i=%d val=%d', [I, TempVal])));
   end;
 
-  // 检查错误数量是否在纠错能力范围内
-  if ErrCount > TwoS div 2 then
+  // 检查错误定位多项式：次数超过纠错能力，或 Chien 根数与次数不一致，均不可纠错
+  if (DegSigma > TwoS div 2) or (ErrCount <> DegSigma) then
   begin
     Result := False;
     Exit;
@@ -3343,6 +3343,26 @@ begin
     K := ErrorLocations[I];
       if (K >= 0) and (K < N) then
         Data[N - 1 - K] := Data[N - 1 - K] xor ErrorValues[I];
+  end;
+
+  // Step 6: 复核纠错结果——重算伴随式必须全零，
+  // 防止超出纠错能力的损坏符号被"纠"出一段乱码后仍按成功返回
+  AllSyndromeZero := True;
+  for I := 0 to TwoS - 1 do
+  begin
+    TempVal := Data[0];
+    for J := 1 to N - 1 do
+      TempVal := GFMul(TempVal, GFExp(I)) xor Data[J];
+    if TempVal <> 0 then
+    begin
+      AllSyndromeZero := False;
+      Break;
+    end;
+  end;
+  if not AllSyndromeZero then
+  begin
+    Result := False;
+    Exit;
   end;
 
   Result := True;
@@ -4102,9 +4122,10 @@ var
   BestI, BestJ, BestK: Integer;
   Patterns: array[0..2] of TCnQRFinderPattern;
   D01, D02, D12: Double;
-  A, B, C: Double;
+  A, B, C, MS3: Double;
   Score, BestScore: Double;
   PointOrder: array[0..2] of Integer;
+  MinConf: Integer;
 begin
   CandidateCount := 0;
   Y := 0;
@@ -4213,13 +4234,34 @@ begin
                     end;
                   end;
 
-                  if not Found and (CandidateCount < MAX_CANDIDATES) then
+                  if not Found then
                   begin
-                    Candidates[CandidateCount].X := CenterX;
-                    Candidates[CandidateCount].Y := CenterY;
-                    Candidates[CandidateCount].EstimatedModuleSize := ModuleSize;
-                    Candidates[CandidateCount].ConfirmedCount := 1;
-                    Inc(CandidateCount);
+                    if CandidateCount < MAX_CANDIDATES then
+                    begin
+                      Candidates[CandidateCount].X := CenterX;
+                      Candidates[CandidateCount].Y := CenterY;
+                      Candidates[CandidateCount].EstimatedModuleSize := ModuleSize;
+                      Candidates[CandidateCount].ConfirmedCount := 1;
+                      Inc(CandidateCount);
+                    end
+                    else
+                    begin
+                      // 列表已满：淘汰一个确认次数为 1 的最弱候选腾位。
+                      // 大幅面上数据区会持续产生假候选占满列表，导致位于
+                      // 下半区的真实寻像图案再也没有机会登记
+                      MinConf := 0;
+                      for J := 1 to CandidateCount - 1 do
+                        if Candidates[J].ConfirmedCount <
+                          Candidates[MinConf].ConfirmedCount then
+                          MinConf := J;
+                      if Candidates[MinConf].ConfirmedCount <= 1 then
+                      begin
+                        Candidates[MinConf].X := CenterX;
+                        Candidates[MinConf].Y := CenterY;
+                        Candidates[MinConf].EstimatedModuleSize := ModuleSize;
+                        Candidates[MinConf].ConfirmedCount := 1;
+                      end;
+                    end;
                   end;
                 end;
               end;
@@ -4294,8 +4336,33 @@ begin
           else begin B := D02; C := D01; end;
         end;
 
+        // 先过滤明显不成立的组合，防止数据区偶合出的假三角形压过真寻像三角：
+        // 1) 三个图案的模块尺寸须一致（与后面的 40% 校验同一标准，不过滤注定失败）；
+        // 2) 较短边不得小于约 7 个模块——真实符号的寻像中心距最小为 14 个模块（V1），
+        //    而数据区偶合出的等腰直角假三角形常只有 5~6 个模块，且形状分可能恰为 0
+        MS3 := (Candidates[I].EstimatedModuleSize + Candidates[J].EstimatedModuleSize +
+          Candidates[K].EstimatedModuleSize) / 3.0;
+        if (Abs(Candidates[I].EstimatedModuleSize - MS3) > MS3 * 0.4) or
+           (Abs(Candidates[J].EstimatedModuleSize - MS3) > MS3 * 0.4) or
+           (Abs(Candidates[K].EstimatedModuleSize - MS3) > MS3 * 0.4) then
+          Continue;
+        if A < MS3 * 7 then
+          Continue;
+
         // 评估等腰直角三角形程度
         if C > 0 then Score := (Abs(C*C-2*B*B)+Abs(C*C-2*A*A))/(C*C) else Score := 1E30;
+
+        // 叠加确认次数加权：真实寻像图案在多条扫描线上被反复确认（次数通常 ≥ 8），
+        // 数据区假图案多数只命中一两次。用加法惩罚压过假三角形的"恰好等腰直角"
+        // 得分（其形状分可能恰为 0，乘法加权压不住）
+        if Candidates[I].ConfirmedCount < Candidates[J].ConfirmedCount then
+          MinConf := Candidates[I].ConfirmedCount
+        else
+          MinConf := Candidates[J].ConfirmedCount;
+        if Candidates[K].ConfirmedCount < MinConf then
+          MinConf := Candidates[K].ConfirmedCount;
+        Score := Score + 0.2 / MinConf;
+
         if Score < BestScore then
         begin
           BestScore := Score;
@@ -4412,8 +4479,13 @@ var
 begin
   Result := False;
 
-  // 估算版本号
-  ModuleSize := (CnQRDistance(TopLeft, TopRight) + CnQRDistance(TopLeft, BottomLeft)) / 28.0;
+  // 用寻像图案游程估算模块尺寸，再按中心距估算版本号。
+  // 注意不能用中心距自行推 ModuleSize（dist/(dist+dist) 循环相除恒得 14，
+  // 版本号恒估算为 1 而提前退出，对齐图案将永远找不到）
+  ModuleSize := (TopLeft.EstimatedModuleSize + TopRight.EstimatedModuleSize +
+    BottomLeft.EstimatedModuleSize) / 3.0;
+  if ModuleSize <= 0 then
+    Exit;
   EstimatedVersion := Round((CnQRDistance(TopLeft, TopRight) / ModuleSize + 7 - 17) / 4);
 
   if EstimatedVersion <= 1 then
@@ -4719,12 +4791,13 @@ begin
   end;
 end;
 
-// 估算模块尺寸（像素）
+// 估算模块尺寸（像素）：取三个寻像图案各自按 1:1:3:1:1 游程估出的模块尺寸的平均。
+// 注意不能用寻像中心距除以 14——那是维度 21 时才成立的距离，大版本会整体偏大。
 function CnQRCalcModuleSize(const TopLeft, TopRight,
   BottomLeft: TCnQRFinderPattern): Double;
 begin
-  Result := (CnQRDistance(TopLeft, TopRight) / 14.0 +
-    CnQRDistance(TopLeft, BottomLeft) / 14.0) / 2.0;
+  Result := (TopLeft.EstimatedModuleSize + TopRight.EstimatedModuleSize +
+    BottomLeft.EstimatedModuleSize) / 3.0;
 end;
 
 // 估算二维码矩阵维度
@@ -4740,6 +4813,8 @@ begin
   Result := ((Result - 1) div 4) * 4 + 1;
   if Result < 21 then
     Result := 21;
+  if Result > 177 then
+    Result := 177;
 end;
 
 function CnQRTryDecodeFromBinarized(const ABinarized: TCnQRData;
@@ -4753,56 +4828,63 @@ var
   Transform: TCnQRPerspectiveTransform;
   QRData: TCnQRData;
   HasAlignment: Boolean;
-  I, DimCand, LetterCount, J: Integer;
+  I, J, DimCand, BaseDim: Integer;
 begin
   Result := '';
 
   if not CnQRFindFinderPatterns(ABinarized, TopLeft, TopRight, BottomLeft) then
     Exit;
 
-  for I := 0 to 4 do
+  // 用寻像图案游程估算模块尺寸与维度，在其附近 ±2 档尝试，
+  // 覆盖 21..177 全部合法维度（此前只试 21..37，版本 8 以上的符号永远采不到正确网格）
+  ModuleSize := CnQRCalcModuleSize(TopLeft, TopRight, BottomLeft);
+  if ModuleSize < 1.0 then
+    Exit;
+  BaseDim := CnQRCalcDimension(TopLeft, TopRight, BottomLeft, ModuleSize);
+
+  for I := -2 to 2 do
   begin
-    DimCand := 21 + I * 4;
-    ModuleSize := CnQRDistance(TopLeft, TopRight) / (DimCand - 7);
-    if ModuleSize < 1.0 then
+    DimCand := BaseDim + I * 4;
+    if (DimCand < 21) or (DimCand > 177) then
       Continue;
 
     HasAlignment := CnQRFindAlignmentPattern(ABinarized, AWidth, AHeight,
       TopLeft, TopRight, BottomLeft, AlignmentPattern);
-    SrcPoints[0].X := TopLeft.X; SrcPoints[0].Y := TopLeft.Y;
-    SrcPoints[1].X := TopRight.X; SrcPoints[1].Y := TopRight.Y;
-    SrcPoints[2].X := BottomLeft.X; SrcPoints[2].Y := BottomLeft.Y;
-    if HasAlignment then
+
+    // 每档维度两种锚定方式：J=0 优先用校正图形（若找到），J=1 退回对角外推
+    for J := 0 to 1 do
     begin
-      SrcPoints[3].X := AlignmentPattern.X;
-      SrcPoints[3].Y := AlignmentPattern.Y;
-    end
-    else
-    begin
-      SrcPoints[3].X := TopRight.X - TopLeft.X + BottomLeft.X;
-      SrcPoints[3].Y := TopRight.Y - TopLeft.Y + BottomLeft.Y;
-    end;
-    DstPoints[0].X := 3.5; DstPoints[0].Y := 3.5;
-    DstPoints[1].X := DimCand - 3.5; DstPoints[1].Y := 3.5;
-    DstPoints[2].X := 3.5; DstPoints[2].Y := DimCand - 3.5;
-    DstPoints[3].X := DimCand - 3.5; DstPoints[3].Y := DimCand - 3.5;
-    Transform := CnQRCalcPerspectiveTransform(DstPoints, SrcPoints);
-    QRData := CnQRSampleGrid(ABinarized, Transform, DimCand);
-    try
-      Result := CnQRDecodeFromMatrix(QRData);
-      if Result <> '' then
+      if (J = 0) and not HasAlignment then
+        Continue;
+
+      SrcPoints[0].X := TopLeft.X; SrcPoints[0].Y := TopLeft.Y;
+      SrcPoints[1].X := TopRight.X; SrcPoints[1].Y := TopRight.Y;
+      SrcPoints[2].X := BottomLeft.X; SrcPoints[2].Y := BottomLeft.Y;
+      if J = 0 then
       begin
-        LetterCount := 0;
-        for J := 1 to Length(Result) do
-          if ((Result[J] >= #65) and (Result[J] <= #90)) or
-             ((Result[J] >= #97) and (Result[J] <= #122)) then
-            Inc(LetterCount);
-        if LetterCount >= 3 then
+        SrcPoints[3].X := AlignmentPattern.X;
+        SrcPoints[3].Y := AlignmentPattern.Y;
+        // 校正图形中心位于 (DimCand-6.5, DimCand-6.5)，不是右下角的 (DimCand-3.5)
+        DstPoints[3].X := DimCand - 6.5; DstPoints[3].Y := DimCand - 6.5;
+      end
+      else
+      begin
+        SrcPoints[3].X := TopRight.X - TopLeft.X + BottomLeft.X;
+        SrcPoints[3].Y := TopRight.Y - TopLeft.Y + BottomLeft.Y;
+        DstPoints[3].X := DimCand - 3.5; DstPoints[3].Y := DimCand - 3.5;
+      end;
+      DstPoints[0].X := 3.5; DstPoints[0].Y := 3.5;
+      DstPoints[1].X := DimCand - 3.5; DstPoints[1].Y := 3.5;
+      DstPoints[2].X := 3.5; DstPoints[2].Y := DimCand - 3.5;
+      Transform := CnQRCalcPerspectiveTransform(DstPoints, SrcPoints);
+      QRData := CnQRSampleGrid(ABinarized, Transform, DimCand);
+      try
+        Result := CnQRDecodeFromMatrix(QRData);
+        if Result <> '' then
           Exit;
+      except
         Result := '';
       end;
-    except
-      Result := '';
     end;
   end;
 end;
