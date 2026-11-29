@@ -7383,6 +7383,9 @@ begin
   begin
     if Res <> P then
       Int64PolynomialCopy(Res, P);
+    Int64PolynomialNonNegativeModWord(Res, Prime);
+    if (Primitive <> nil) and (not Primitive.IsZero) then
+      Int64PolynomialGaloisMod(Res, Res, Primitive, Prime, Primitive, nil);
     Result := True;
     Exit;
   end;
@@ -10004,6 +10007,8 @@ var
 begin
   Result := False;
   if (Res = nil) or (P = nil) or (Exponent = nil) then Exit;
+  if Exponent.IsNegative then
+    raise ECnPolynomialException.CreateFmt(SCnErrorPolynomialInvalidExponent, [Exponent]);
 
   if Exponent.IsZero then
   begin
@@ -10990,6 +10995,9 @@ begin
   begin
     if Res <> P then
       BigNumberPolynomialCopy(Res, P);
+    BigNumberPolynomialNonNegativeModBigNumber(Res, Prime);
+    if (Primitive <> nil) and (not Primitive.IsZero) then
+      BigNumberPolynomialGaloisMod(Res, Res, Primitive, Prime, Primitive, nil);
     Result := True;
     Exit;
   end
@@ -11134,7 +11142,10 @@ var
 begin
   Result := False;
   if (Res = nil) or (P = nil) or (Exponent = nil) or (Prime = nil) or (Modulus = nil) then Exit;
-  if Modulus.MaxDegree < 1 then Exit;
+  if Exponent.IsNegative then
+    raise ECnPolynomialException.CreateFmt(SCnErrorPolynomialInvalidExponent, [Exponent]);
+  if (Modulus.MaxDegree < 1) or (not BigNumberPolynomialIsMonic(Modulus)) then
+    Exit;
 
   N := Modulus.MaxDegree;
   UseBarrett := (N >= CN_POLYMUL_KARATSUBA_TRIGGER_THRESHOLD);
@@ -15481,6 +15492,9 @@ begin
   begin
     if Res <> P then
       Int64BiPolynomialCopy(Res, P);
+    Int64BiPolynomialNonNegativeModWord(Res, Prime);
+    if (Primitive <> nil) and (not Primitive.IsZero) then
+      Int64BiPolynomialGaloisModX(Res, Res, Primitive, Prime, Primitive);
     Result := True;
     Exit;
   end;
@@ -17151,6 +17165,9 @@ begin
   begin
     if Res <> P then
       BigNumberBiPolynomialCopy(Res, P);
+    BigNumberBiPolynomialNonNegativeModBigNumber(Res, Prime);
+    if (Primitive <> nil) and (not Primitive.IsZero) then
+      BigNumberBiPolynomialGaloisModX(Res, Res, Primitive, Prime, Primitive);
     Result := True;
     Exit;
   end
@@ -18574,9 +18591,11 @@ var
   I: Integer;
   T, M: TCnBigComplexDecimal;
 begin
-  BigComplexDecimalCopy(Res, F[0]);
-  if X.IsZero or (F.MaxDegree = 0) then    // 只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or X.IsZero then    // X 为 0，或只有常数项的情况下，得常数项
+  begin
+    BigComplexDecimalCopy(Res, F[0]);
     Exit;
+  end;
 
   T := FLocalBigComplexDecimalPool.Obtain;
   M := FLocalBigComplexDecimalPool.Obtain;
