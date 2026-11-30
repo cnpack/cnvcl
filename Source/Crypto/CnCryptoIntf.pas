@@ -280,7 +280,7 @@ function cn_endian_is_be: TBool32; cdecl;
 
 function cn_data_to_hex(in_ptr: Pointer; in_len: TCnSize; out_hex: PByte; cap:
   TCnSize; var out_len: TCnSize): TCnResult; cdecl;
-{* 将二进制数据编码为十六进制字符串（小写，无分隔）。
+{* 将二进制数据编码为十六进制字符串（大写，无分隔）。
 
    参数：
      in_ptr: Pointer                        - 输入数据指针

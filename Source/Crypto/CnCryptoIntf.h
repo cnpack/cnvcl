@@ -249,7 +249,7 @@ CNCRYPTO_API TBool32   CNCRYPTO_CALL cn_endian_is_be(void);
 */
 
 CNCRYPTO_API TCnResult CNCRYPTO_CALL cn_data_to_hex(void* in_ptr, TCnSize in_len, uint8_t* out_hex, TCnSize cap, TCnSize* out_len);
-/* 将二进制数据编码为十六进制字符串（小写，无分隔）。
+/* 将二进制数据编码为十六进制字符串（大写，无分隔）。
 
    参数：
      in_ptr: void*                          - 输入数据指针
