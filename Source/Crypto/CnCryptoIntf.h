@@ -1053,9 +1053,13 @@ CNCRYPTO_API TBool32   CNCRYPTO_CALL cn_ed25519_verify(TCnCryptoHandle pub, uint
 CNCRYPTO_API TCnResult CNCRYPTO_CALL cn_ed25519_sign_ex(uint8_t* ctx, TCnSize ctx_len, TBool32 ph_flag, TCnCryptoHandle priv, TCnCryptoHandle pub, uint8_t* data, TCnSize len, uint8_t* out_sig, TCnSize cap, TCnSize* out_len);
 /* Ed25519 扩展签名（带上下文/预杂凑选择）。
 
+   ph_flag 为 1 时为 RFC 8032 Ed25519ph（先对原文做 SHA-512 再签），
+   为 0 且 ctx_len > 0 时为 RFC 8032 Ed25519ctx，二者均按 RFC 8032 sec 5.1
+   的 dom2 域分隔；ph_flag 为 0 且 ctx_len 为 0 时为纯 Ed25519（无 dom2）。
+
    参数：
      ctx: uint8_t*                          - 上下文字符串指针（可选）
-     ctx_len: TCnSize                       - 上下文字节长度
+     ctx_len: TCnSize                       - 上下文字节长度（最长 255）
      ph_flag: TBool32                       - 预杂凑标记（1 表示使用）
      priv: TCnCryptoHandle                  - 私钥对象标识
      pub: TCnCryptoHandle                   - 公钥对象标识
@@ -1069,7 +1073,8 @@ CNCRYPTO_API TCnResult CNCRYPTO_CALL cn_ed25519_sign_ex(uint8_t* ctx, TCnSize ct
 */
 
 CNCRYPTO_API TBool32   CNCRYPTO_CALL cn_ed25519_verify_ex(uint8_t* ctx, TCnSize ctx_len, TBool32 ph_flag, TCnCryptoHandle pub, uint8_t* data, TCnSize len, uint8_t* sig, TCnSize sig_len);
-/* Ed25519 扩展验签（带上下文/预杂凑）。
+/* Ed25519 扩展验签（带上下文/预杂凑），模式语义与 cn_ed25519_sign_ex 相同，
+   需与签名时使用相同的 ctx 与 ph_flag。
 
    参数：
      ctx: uint8_t*                          - 上下文字符串指针（可选）

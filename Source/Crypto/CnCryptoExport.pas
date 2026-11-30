@@ -1734,6 +1734,10 @@ begin
   end;
 end;
 
+const
+  // RFC 8032 sec 5.1：Ed25519ctx/ph 的 dom2 前缀固定串（32 字节 ASCII）
+  CN_ED25519_DOM2_TEXT: AnsiString = 'SigEd25519 no Ed25519 collisions';
+
 function cn_ed25519_sign_ex(ctx: PByte; ctx_len: TCnSize; ph_flag: TBool32; priv:
   TCnCryptoHandle; pub: TCnCryptoHandle; data: PByte; len: TCnSize; out_sig:
   PByte; cap: TCnSize; var out_len: TCnSize): TCnResult; cdecl;
@@ -1745,6 +1749,7 @@ var
   SigData: TCnEd25519SignatureData;
   PubData, RData: TCnEd25519Data;
   Dig: TCnSHA512Digest;
+  PhDig: TCnSHA512Digest;
   MsgPtr: Pointer;
   MsgLen: Integer;
   DomNeeded: Boolean;
@@ -1787,28 +1792,9 @@ begin
       DomNeeded := (ph_flag <> 0) or (ctx_len <> 0);
       if DomNeeded then
       begin
-        B := Ord('S');
-        Dom.Write(B, 1);
-        B := Ord('i');
-        Dom.Write(B, 1);
-        B := Ord('g');
-        Dom.Write(B, 1);
-        B := Ord('E');
-        Dom.Write(B, 1);
-        B := Ord('d');
-        Dom.Write(B, 1);
-        B := Ord('2');
-        Dom.Write(B, 1);
-        B := Ord('5');
-        Dom.Write(B, 1);
-        B := Ord('5');
-        Dom.Write(B, 1);
-        B := Ord('1');
-        Dom.Write(B, 1);
-        B := Ord('9');
-        Dom.Write(B, 1);
-        B := $01;
-        Dom.Write(B, 1);
+        // RFC 8032 sec 5.1：dom2(f, c) = "SigEd25519 no Ed25519 collisions" ||
+        // octet(f) || octet(len(c)) || c。f：ph 模式为 1，ctx 模式为 0
+        Dom.Write(CN_ED25519_DOM2_TEXT[1], Length(CN_ED25519_DOM2_TEXT));
         if ph_flag <> 0 then
           B := $01
         else
@@ -1822,8 +1808,10 @@ begin
       CnCalcKeysFromEd25519PrivateKey(TCnEd25519PrivateKey(priv), S, HP);
       if ph_flag <> 0 then
       begin
-        Dig := SHA512Buffer(data^, len);
-        MsgPtr := @Dig[0];
+        // PH(M) 必须存独立缓冲：下面两遍哈希都会覆写 Dig，而 MsgPtr 要重复使用，
+        // 若指向 Dig 会把"翻转后的随机数哈希"当成消息签进去（COORD-184）
+        PhDig := SHA512Buffer(data^, len);
+        MsgPtr := @PhDig[0];
         MsgLen := SizeOf(TCnSHA512Digest);
       end
       else
@@ -1950,28 +1938,8 @@ begin
       DomNeeded := (ph_flag <> 0) or (ctx_len <> 0);
       if DomNeeded then
       begin
-        B := Ord('S');
-        Dom.Write(B, 1);
-        B := Ord('i');
-        Dom.Write(B, 1);
-        B := Ord('g');
-        Dom.Write(B, 1);
-        B := Ord('E');
-        Dom.Write(B, 1);
-        B := Ord('d');
-        Dom.Write(B, 1);
-        B := Ord('2');
-        Dom.Write(B, 1);
-        B := Ord('5');
-        Dom.Write(B, 1);
-        B := Ord('5');
-        Dom.Write(B, 1);
-        B := Ord('1');
-        Dom.Write(B, 1);
-        B := Ord('9');
-        Dom.Write(B, 1);
-        B := $01;
-        Dom.Write(B, 1);
+        // RFC 8032 sec 5.1：dom2(f, c)，与签名侧一致
+        Dom.Write(CN_ED25519_DOM2_TEXT[1], Length(CN_ED25519_DOM2_TEXT));
         if ph_flag <> 0 then
           B := $01
         else
