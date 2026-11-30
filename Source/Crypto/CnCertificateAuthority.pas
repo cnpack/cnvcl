@@ -1114,7 +1114,6 @@ function CnCAVerifyCertificateFile(const FileName: string; ParentPublicKey:
      ParentPublicKey: TCnEccPublicKey     - 用于验证的 ECC 签发者公钥
      ParentCurveType: TCnEccCurveType     - 签发者使用的椭圆曲线类型
      AValidationTimeUTC: TDateTime        - 用于有效期判断的 UTC 日期时间，不得传本地时间
-
      const UserID: AnsiString             - SM2 用户标识，空串表示使用默认值 1234567812345678
 
    返回值：Boolean                        - 返回签名和所选有效期检查是否通过
@@ -1154,7 +1153,6 @@ function CnCAVerifyCertificateStream(Stream: TStream; ParentPublicKey:
      ParentPublicKey: TCnEccPublicKey     - 用于验证的 ECC 签发者公钥
      ParentCurveType: TCnEccCurveType     - 用于验证的签发者的椭圆曲线类型
      ACheckTime: Boolean                  - 是否检查证书有效期，默认检查
-
      const UserID: AnsiString             - SM2 用户标识，空串表示使用默认值 1234567812345678
 
    返回值：Boolean                        - 返回是否合乎签名
