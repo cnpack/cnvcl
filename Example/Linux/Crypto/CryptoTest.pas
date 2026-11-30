@@ -332,6 +332,7 @@ function TestBERInvalidLengthField: Boolean;
 function TestBERTruncatedInput: Boolean;
 function TestBERConstructedChildTruncated: Boolean;
 function TestBERIndefiniteLengthZeroConsumeLoop: Boolean;
+function TestBERNestedIndefiniteBadTail: Boolean;
 function TestBERShortIntegerConvert: Boolean;
 function TestPEMInvalidHeaderFooter: Boolean;
 function TestPEMCorruptedBase64: Boolean;
@@ -2302,6 +2303,7 @@ begin
   MyAssert(TestBERTruncatedInput, 'TestBERTruncatedInput');
   MyAssert(TestBERConstructedChildTruncated, 'TestBERConstructedChildTruncated');
   MyAssert(TestBERIndefiniteLengthZeroConsumeLoop, 'TestBERIndefiniteLengthZeroConsumeLoop');
+  MyAssert(TestBERNestedIndefiniteBadTail, 'TestBERNestedIndefiniteBadTail');
   MyAssert(TestBERShortIntegerConvert, 'TestBERShortIntegerConvert');
   MyAssert(TestPEMInvalidHeaderFooter, 'TestPEMInvalidHeaderFooter');
   MyAssert(TestPEMCorruptedBase64, 'TestPEMCorruptedBase64');
@@ -13055,6 +13057,44 @@ begin
     end;
   end;
   Result := True;
+end;
+
+function TestBERNestedIndefiniteBadTail: Boolean;
+var
+  B: TBytes;
+  R: TCnBerReader;
+  I, P: Integer;
+  Raised: Boolean;
+begin
+  // 回归保护：N 层嵌套不定长 SEQUENCE（30 80）后接被截断的原语尾巴 05 81。
+  // 子解析抛 ECnBerException 被吞后 SubLen 保持 0，不定长节点 Inc(Run, SubLen)
+  // 不前进，同一内容在本层与各层反复解析，耗时随层数指数增长（N=18 曾需约 20 秒）。
+  // 期望：快速完成且不抛异常，N 个外层节点均被解析。
+  Result := False;
+  SetLength(B, 16 * 2 + 2);
+  P := 0;
+  for I := 1 to 16 do
+  begin
+    B[P] := $30;
+    B[P + 1] := $80;
+    Inc(P, 2);
+  end;
+  B[P] := $05;
+  B[P + 1] := $81;
+
+  R := TCnBerReader.Create(@B[0], Length(B));
+  try
+    Raised := False;
+    try
+      R.ParseToTree;
+    except
+      on E: ECnBerException do
+        Raised := True;
+    end;
+    Result := (not Raised) and (R.TotalCount = 16);
+  finally
+    R.Free;
+  end;
 end;
 
 function TestBERShortIntegerConvert: Boolean;

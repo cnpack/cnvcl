@@ -1065,7 +1065,7 @@ var
   MaxRun: Cardinal;
   Tag, DataLen, DataOffset, LenLen, Delta, SubLen: Integer;
   B: Byte;
-  IsStruct, OutLenIsZero, MyEnd, LenSingle: Boolean;
+  IsStruct, OutLenIsZero, MyEnd, LenSingle, SubParseFailed: Boolean;
   ALeaf: TCnBerReadNode;
   TagClass: Integer;
 {$IFDEF DEBUG}
@@ -1242,6 +1242,7 @@ begin
 {$ENDIF}
 
     SubLen := 0;
+    SubParseFailed := False;
     // 有子节点时对长度的要求：(DataLen > 0) 或 (DataLen = 0 且 LenSingle 为 False)
     // 也就是说，单纯一个字节表示 DataLen 是 0，确实就表示没数据
     // 组合表示 0，才说明是无固定长度数据，有子节点且最后一个字节点以 00 00 结尾
@@ -1285,14 +1286,27 @@ begin
         on E: ECnBerDepthOverflowError do
           raise; // 深度超限属于致命错误，必须终止整个解析，不得被吞掉
         on E: ECnBerException do
-          ;      // 如果内嵌解析失败，不终止，当做普通节点（仅限 BER 解析类异常）
+          begin
+            SubLen := 0;
+            SubParseFailed := True; // 子解析失败：标记本节点，避免不定长节点在本层被反复重试
+          end;
         else
           raise; // 内存访问违例等其他异常必须上抛，不得吞掉
       end;
     end;
 
     if DataLen = 0 then // 本轮的本块（不是外头总块）长度不确定时，步进时要走子解析返回的长度
-      Inc(Run, SubLen)
+    begin
+      if SubParseFailed then
+      begin
+        // 子解析失败时跳到本层数据末尾，并把跳过部分计入返回值，
+        // 使上层也一并跳过，避免同一内容在各层被反复解析
+        Result := MaxRun;
+        Run := MaxRun;
+      end
+      else
+        Inc(Run, SubLen);
+    end
     else
       Inc(Run, DataLen);
 
