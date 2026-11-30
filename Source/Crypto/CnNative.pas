@@ -5906,8 +5906,14 @@ begin
   else if Exp = 0 then
     raise EDivByZero.Create(SDivByZero)
   else
+  begin
     // 复用 UInt64 的整数二分实现，避免浮点牛顿迭代的精度误差
+{$IFDEF COMPILER5}
+    Result := UInt64NonNegativeRoot(TUInt64(N), Exp);
+{$ELSE}
     Result := Int64(UInt64NonNegativeRoot(TUInt64(N), Exp));
+{$ENDIF}
+  end;
 end;
 
 function UInt64NonNegativePower(N: TUInt64; Exp: Integer): TUInt64;

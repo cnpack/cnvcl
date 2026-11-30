@@ -7066,7 +7066,7 @@ var
   C: Int64;
   R, X, T: TCnInt64Polynomial;
 begin
-  if P.IsZero or (F.MaxDegree = 0) then    // 0 代入，或只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or P.IsZero then    // 0 代入，或只有常数项的情况下，得常数项
   begin
     C := F[0];  // 先取出常数项，Res 可能与 F 为同一对象，SetOne 会将其覆盖
     Res.SetOne;
@@ -7116,7 +7116,7 @@ var
   T: Int64;
 begin
   Result := F[0];
-  if (X = 0) or (F.MaxDegree = 0) then    // 只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or (X = 0) then    // X 为 0，或只有常数项的情况下，得常数项
     Exit;
 
   T := X;
@@ -7704,7 +7704,7 @@ var
   C: Int64;
   R, X, T: TCnInt64Polynomial;
 begin
-  if P.IsZero or (F.MaxDegree = 0) then    // 0 代入，或只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or P.IsZero then    // 0 代入，或只有常数项的情况下，得常数项
   begin
     C := Int64NonNegativeMod(F[0], Prime);  // 先取出常数项，Res 可能与 F 为同一对象，SetOne 会将其覆盖
     Res.SetOne;
@@ -7757,7 +7757,7 @@ var
   T: Int64;
 begin
   Result := Int64NonNegativeMod(F[0], Prime);
-  if (X = 0) or (F.MaxDegree = 0) then    // 只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or (X = 0) then    // X 为 0，或只有常数项的情况下，得常数项
     Exit;
 
   T := X;
@@ -8468,7 +8468,7 @@ var
   I: Integer;
   R, X, T: TCnInt64RationalPolynomial;
 begin
-  if P.IsZero or (F.MaxDegree = 0) then    // 0 代入，或只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or P.IsZero then    // 0 代入，或只有常数项的情况下，得常数项
   begin
     Res.SetOne;
     Res.Numerator[0] := F[0];
@@ -8855,7 +8855,7 @@ var
   I: Integer;
   R, X, T: TCnInt64RationalPolynomial;
 begin
-  if P.IsZero or (F.MaxDegree = 0) then    // 0 代入，或只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or P.IsZero then    // 0 代入，或只有常数项的情况下，得常数项
   begin
     Res.SetOne;
     Res.Numerator[0] := Int64NonNegativeMod(F[0], Prime);
@@ -10359,7 +10359,7 @@ var
   C: TCnBigNumber;
   R, X, T: TCnBigNumberPolynomial;
 begin
-  if P.IsZero or (F.MaxDegree = 0) then    // 0 代入，或只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or P.IsZero then    // 0 代入，或只有常数项的情况下，得常数项
   begin
     C := FLocalBigNumberPool.Obtain;
     try
@@ -10415,7 +10415,7 @@ var
   T, M: TCnBigNumber;
 begin
   BigNumberCopy(Res, F[0]);
-  if X.IsZero or (F.MaxDegree = 0) then    // 只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or X.IsZero then    // X 为 0，或只有常数项的情况下，得常数项
     Exit;
 
   T := FLocalBigNumberPool.Obtain;
@@ -12099,7 +12099,7 @@ var
   C: TCnBigNumber;
   R, X, T: TCnBigNumberPolynomial;
 begin
-  if P.IsZero or (F.MaxDegree = 0) then    // 0 代入，或只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or P.IsZero then    // 0 代入，或只有常数项的情况下，得常数项
   begin
     C := FLocalBigNumberPool.Obtain;
     try
@@ -12159,7 +12159,7 @@ var
 begin
   Result := True;
   BigNumberNonNegativeMod(Res, F[0], Prime);
-  if X.IsZero or (F.MaxDegree = 0) then    // 只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or X.IsZero then    // X 为 0，或只有常数项的情况下，得常数项
     Exit;
 
   T := nil;
@@ -13351,7 +13351,7 @@ var
   T, M: TCnBigComplex;
 begin
   BigComplexCopy(Res, F[0]);
-  if X.IsZero or (F.MaxDegree = 0) then    // 只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or X.IsZero then    // X 为 0，或只有常数项的情况下，得常数项
     Exit;
 
   T := FLocalBigComplexPool.Obtain;
@@ -13767,7 +13767,7 @@ var
   I: Integer;
   R, X, T: TCnBigNumberRationalPolynomial;
 begin
-  if P.IsZero or (F.MaxDegree = 0) then    // 0 代入，或只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or P.IsZero then    // 0 代入，或只有常数项的情况下，得常数项
   begin
     Res.SetOne;
     BigNumberCopy(Res.Numerator[0], F[0]);
@@ -14155,7 +14155,7 @@ var
   I: Integer;
   R, X, T: TCnBigNumberRationalPolynomial;
 begin
-  if P.IsZero or (F.MaxDegree = 0) then    // 0 代入，或只有常数项的情况下，得常数项
+  if (F.MaxDegree = 0) or P.IsZero then    // 0 代入，或只有常数项的情况下，得常数项
   begin
     Res.SetOne;
     BigNumberNonNegativeMod(Res.Numerator[0], F[0], Prime);
@@ -18591,11 +18591,10 @@ var
   I: Integer;
   T, M: TCnBigComplexDecimal;
 begin
+  // 与 BigNumber/BigComplex 版一致：先把常数项放入 Res，再累加高次项
+  BigComplexDecimalCopy(Res, F[0]);
   if (F.MaxDegree = 0) or X.IsZero then    // X 为 0，或只有常数项的情况下，得常数项
-  begin
-    BigComplexDecimalCopy(Res, F[0]);
     Exit;
-  end;
 
   T := FLocalBigComplexDecimalPool.Obtain;
   M := FLocalBigComplexDecimalPool.Obtain;
