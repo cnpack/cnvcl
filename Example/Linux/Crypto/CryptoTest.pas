@@ -316,6 +316,7 @@ function TestMatrixZigZagRowCol: Boolean;
 function TestMatrixAdjointInverse1x1: Boolean;
 function TestMatrixDeleteLastRowCol: Boolean;
 function TestMatrixRationalAssignNilCell: Boolean;
+function TestMatrixResultAliasAndAtomic: Boolean;
 
 // ================================ Bits =======================================
 
@@ -2021,7 +2022,13 @@ begin
 end;
 
 procedure TestCrypto;
+var
+  Start: TDateTime;
+  Elapsed: Int64;
 begin
+  // 记录入口时刻，结束时打印总耗时
+  Start := Now;
+
 {$IFDEF CPU64BITS}
   // Delphi 的 64 位 CPU 定义
   MyWriteln('*** CPU 64 Bits with CPU64BITS ***');
@@ -2287,6 +2294,7 @@ begin
   MyAssert(TestMatrixAdjointInverse1x1, 'TestMatrixAdjointInverse1x1');
   MyAssert(TestMatrixDeleteLastRowCol, 'TestMatrixDeleteLastRowCol');
   MyAssert(TestMatrixRationalAssignNilCell, 'TestMatrixRationalAssignNilCell');
+  MyAssert(TestMatrixResultAliasAndAtomic, 'TestMatrixResultAliasAndAtomic');
 
 // ================================ Bits =======================================
 
@@ -2916,6 +2924,10 @@ begin
   MyWriteln(FormatDateTime('yyyy-MM-dd:hh:nn:ss.zzz | ', Now) +
     'Crypto Test End. OK: ' + IntToStr(CryptoTestOKCount) +
     ', Fail: ' + IntToStr(CryptoTestFailCount));
+  // 总耗时：自本过程入口起算，含各用例之间的开销
+  Elapsed := Trunc((Now - Start) * MSecsPerDay);
+  MyWriteln('*** Total Time: ' + IntToStr(Elapsed) + 'ms, ' +
+    FormatDateTime('hh:nn:ss', Elapsed / MSecsPerDay) + ' ***');
 end;
 
 // ============================== Native =======================================
@@ -12172,6 +12184,7 @@ end;
 function TestRationalNumberNegOneDenominator: Boolean;
 var
   A, B, R: TCnRationalNumber;
+  OK: Boolean;
 begin
   Result := False;
   A := TCnRationalNumber.Create;
@@ -12218,6 +12231,45 @@ begin
     A.SetValue(3, -1); B.SetValue(5, 1);
     CnRationalNumberAdd3(R, A, B, B);
     if R.ToString <> '7' then Exit;         // -3 + 5 + 5
+
+    // 三数连加/连乘：Res 可以是 Number1 或 Number2，但不能是 Number3
+    //（第二步读到的 Number3 已被第一步覆盖），否则抛 ECnMatrixException
+    A.SetValue(1, 1); B.SetValue(2, 1); R.SetValue(4, 1);
+    CnRationalNumberAdd3(A, A, B, R);        // Res = Number1
+    if A.ToString <> '7' then Exit;          // 1 + 2 + 4
+
+    A.SetValue(1, 1);
+    CnRationalNumberAdd3(B, A, B, R);        // Res = Number2
+    if B.ToString <> '7' then Exit;
+
+    A.SetValue(1, 1); B.SetValue(2, 1); R.SetValue(4, 1);
+    CnRationalNumberMul3(A, A, B, R);        // Res = Number1
+    if A.ToString <> '8' then Exit;          // 1 * 2 * 4
+
+    A.SetValue(1, 1);
+    CnRationalNumberMul3(B, A, B, R);        // Res = Number2
+    if B.ToString <> '8' then Exit;
+
+    A.SetValue(1, 1); B.SetValue(2, 1); R.SetValue(4, 1);
+    OK := False;
+    try
+      CnRationalNumberAdd3(R, A, B, R);      // Res = Number3，必须拒绝
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Number3', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (R.ToString <> '4') or (A.ToString <> '1') or (B.ToString <> '2') then Exit;
+
+    OK := False;
+    try
+      CnRationalNumberMul3(R, A, B, R);      // Res = Number3，必须拒绝
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Number3', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (R.ToString <> '4') or (A.ToString <> '1') or (B.ToString <> '2') then Exit;
 
     // 规约形式回归
     A.SetValue(2, 1); B.SetValue(3, 1);
@@ -12753,6 +12805,196 @@ begin
     P.Free;
     N.Free;
     M.Free;
+  end;
+end;
+
+function TestMatrixResultAliasAndAtomic: Boolean;
+{
+  回归用例：
+  1. TCnRationalMatrix.Determinant/Trace 的结果参数不能是本矩阵的元素，否则结果算错
+     且矩阵被改写，现在抛 ECnMatrixException；
+  2. TCnRationalNumber.Neg 遇 Low(Int64) 抛异常，不再静默回绕；
+  3. 标量 Add/Mul/Divide 与 CnMatrixPower 中途抛异常时，被运算的矩阵和结果矩阵
+     保持调用前的状态，不留半改写的结果。
+}
+var
+  IntM, IntR: TCnIntMatrix;
+  RatM: TCnRationalMatrix;
+  A: TCnRationalNumber;
+  I, J: Integer;
+  OK: Boolean;
+begin
+  Result := False;
+  IntM := TCnIntMatrix.Create(2, 2);
+  IntR := TCnIntMatrix.Create(3, 4);
+  RatM := TCnRationalMatrix.Create(2, 2);
+  A := TCnRationalNumber.Create;
+  try
+    // ---- 1. Determinant/Trace 的结果参数为矩阵元素 ----
+    RatM.Value[0, 0].SetValue(1, 2); RatM.Value[0, 1].SetValue(3, 4);
+    RatM.Value[1, 0].SetValue(5, 6); RatM.Value[1, 1].SetValue(7, 8);
+    RatM.Determinant(A);
+    if A.ToString <> '-3/16' then Exit;
+    RatM.Trace(A);
+    if A.ToString <> '11/8' then Exit;
+
+    // 修复前不抛异常，得到的行列式是错的，且元素 [1, 1] 被改写
+    OK := False;
+    try
+      RatM.Determinant(RatM.Value[1, 1]);
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Result can NOT', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if RatM.Value[1, 1].ToString <> '7/8' then Exit;
+
+    // 修复前得到的迹少一项（7/8 而非 11/8），且元素 [0, 0] 被改写
+    OK := False;
+    try
+      RatM.Trace(RatM.Value[0, 0]);
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Result can NOT', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if RatM.Value[0, 0].ToString <> '1/2' then Exit;
+
+    // ---- 2. Neg 遇 Low(Int64) ----
+    A.SetValue(3, 5);
+    A.Neg;
+    if A.ToString <> '-3/5' then Exit;
+    A.Numerator := Low(Int64); A.Denominator := 1;
+    OK := False;
+    try
+      A.Neg;
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Overflow', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (A.Numerator <> Low(Int64)) or (A.Denominator <> 1) then Exit;
+
+    // ---- 3a. Int 标量 Add/Mul 溢出后矩阵不变 ----
+    IntM[0, 0] := 1; IntM[0, 1] := 2; IntM[1, 0] := 3; IntM[1, 1] := High(Int64);
+    OK := False;
+    try
+      IntM.Add(1);
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Overflow', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (IntM[0, 0] <> 1) or (IntM[0, 1] <> 2) or (IntM[1, 0] <> 3) or
+      (IntM[1, 1] <> High(Int64)) then Exit;
+
+    OK := False;
+    try
+      IntM.Mul(2);
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Overflow', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (IntM[0, 0] <> 1) or (IntM[0, 1] <> 2) or (IntM[1, 0] <> 3) or
+      (IntM[1, 1] <> High(Int64)) then Exit;
+
+    // ---- 3b. Rational 标量 Add/Mul/Divide 溢出后整体回滚 ----
+    RatM.Value[0, 0].SetValue(1, 2); RatM.Value[0, 1].SetValue(1, 3);
+    RatM.Value[1, 0].SetValue(1, 4); RatM.Value[1, 1].SetValue(High(Int64), 1);
+    OK := False;
+    try
+      RatM.Add(1);
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Overflow', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (RatM.Value[0, 0].ToString <> '1/2') or (RatM.Value[0, 1].ToString <> '1/3') or
+      (RatM.Value[1, 0].ToString <> '1/4') or
+      (RatM.Value[1, 1].ToString <> '9223372036854775807') then Exit;
+
+    A.SetIntValue(2);
+    OK := False;
+    try
+      RatM.Mul(A);
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Overflow', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (RatM.Value[0, 0].ToString <> '1/2') or
+      (RatM.Value[1, 1].ToString <> '9223372036854775807') then Exit;
+
+    OK := False;
+    try
+      RatM.Mul(2);
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Overflow', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (RatM.Value[0, 0].ToString <> '1/2') or
+      (RatM.Value[1, 1].ToString <> '9223372036854775807') then Exit;
+
+    // Divide(Int64)：分母 2^62 乘 4 溢出
+    RatM.Value[0, 0].SetValue(1, 2); RatM.Value[1, 1].SetValue(1, 4611686018427387904);
+    OK := False;
+    try
+      RatM.Divide(4);
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Overflow', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (RatM.Value[0, 0].ToString <> '1/2') or
+      (RatM.Value[1, 1].ToString <> '1/4611686018427387904') then Exit;
+
+    // Divide(有理数)：分子 High(Int64) 乘 2 溢出
+    A.SetValue(1, 2); RatM.Value[1, 1].SetValue(High(Int64), 3);
+    OK := False;
+    try
+      RatM.Divide(A);
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Overflow', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (RatM.Value[0, 0].ToString <> '1/2') or
+      (RatM.Value[1, 1].ToString <> '9223372036854775807/3') then Exit;
+
+    // ---- 3c. CnMatrixPower 溢出后 PowerResult 不变 ----
+    IntM[0, 0] := 2; IntM[0, 1] := 1; IntM[1, 0] := 1; IntM[1, 1] := 3;
+    IntR.RowCount := 3; IntR.ColCount := 4;
+    for I := 0 to 2 do
+      for J := 0 to 3 do
+        IntR[I, J] := 7;
+    OK := False;
+    try
+      CnMatrixPower(IntM, 200, IntR);
+    except
+      on E: ECnMatrixException do
+        OK := Pos('Overflow', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (IntR.RowCount <> 3) or (IntR.ColCount <> 4) then Exit;
+    for I := 0 to 2 do
+      for J := 0 to 3 do
+        if IntR[I, J] <> 7 then Exit;
+
+    // 正常结果回归
+    CnMatrixPower(IntM, 3, IntR);
+    if (IntR[0, 0] <> 15) or (IntR[0, 1] <> 20) or (IntR[1, 0] <> 20) or
+      (IntR[1, 1] <> 35) then Exit;
+    CnMatrixPower(IntM, 0, IntR);
+    if not IntR.IsE then Exit;
+
+    Result := True;
+  finally
+    A.Free;
+    RatM.Free;
+    IntR.Free;
+    IntM.Free;
   end;
 end;
 
