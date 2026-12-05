@@ -29,7 +29,7 @@ unit CnMatrix;
 
 *           高阶行列式的代数余子式计算方法初步验证通过，矩阵求逆结果可能不是整数。
 * 开发平台：PWin7 + Delphi 5.0
-* 兼容测试：暂未进行。另外 Hadamard 相关乘法，积矩阵可否是原矩阵待考察
+* 兼容测试：暂未进行。
 * 本 地 化：该单元无需本地化处理
 * 修改记录：2026.11.07 V1.6
 *               DeleteRow/DeleteCol 在仅剩一行/一列时抛出 ECnMatrixException，避免矩阵退化为 0 行/列
@@ -873,7 +873,7 @@ type
     {* 求方阵行列式值。
 
        参数：
-         D: TCnRationalNumber             - 用来容纳结果的有理数
+         D: TCnRationalNumber             - 用来容纳结果的有理数，不能是本矩阵的元素
 
        返回值：（无）
     }
@@ -882,7 +882,7 @@ type
     {* 求方阵的迹，也就是对角线元素的和。
 
        参数：
-         T: TCnRationalNumber             - 用来容纳结果的有理数
+         T: TCnRationalNumber             - 用来容纳结果的有理数，不能是本矩阵对角线上的元素
 
        返回值：（无）
     }
@@ -979,7 +979,7 @@ procedure CnMatrixPower(Matrix: TCnIntMatrix; K: Integer; PowerResult: TCnIntMat
 }
 
 procedure CnMatrixAdd(Matrix1: TCnIntMatrix; Matrix2: TCnIntMatrix; AddResult: TCnIntMatrix); overload;
-{* 两个矩阵相加，结果放 AddResult 矩阵中，要求 Matrix1 尺寸与 Matrix2 行数相等。
+{* 两个矩阵相加，结果放 AddResult 矩阵中，要求 Matrix1 尺寸与 Matrix2 相等。
    AddResult 可以是 Matrix1 或 Matrix2。
 
    参数：
@@ -1262,7 +1262,7 @@ procedure CnRationalNumberAdd(Res: TCnRationalNumber;
 procedure CnRationalNumberAdd3(Res: TCnRationalNumber;
   Number1: TCnRationalNumber; Number2: TCnRationalNumber;
   Number3: TCnRationalNumber);
-{* 有理数三个数加法，RationalResult 不能是 Number1 或 Number2 或 Number3。
+{* 有理数三个数加法，Res 可以是 Number1 或 Number2，但不能是 Number3。
 
    参数：
      Res: TCnRationalNumber               - 用来容纳结果的有理数
@@ -1300,7 +1300,7 @@ procedure CnRationalNumberMul(Res: TCnRationalNumber;
 procedure CnRationalNumberMul3(Res: TCnRationalNumber;
   Number1: TCnRationalNumber; Number2: TCnRationalNumber;
   Number3: TCnRationalNumber);
-{* 有理数三个数乘法，RationalResult 不能是 Number1 或 Number2。
+{* 有理数三个数乘法，Res 可以是 Number1 或 Number2，但不能是 Number 3。
 
    参数：
      Res: TCnRationalNumber               - 用来容纳结果的有理数
@@ -1334,7 +1334,7 @@ function CnRationalNumberCompare(Number1: TCnRationalNumber; Number2: TCnRationa
 }
 
 procedure CnReduceInt64(var X: Int64; var Y: Int64);
-{* 尽量按比例缩小，也就是约分。
+{* 尽量按比例缩小，也就是约分。注意 0 不约。
 
    参数：
      var X: Int64                         - 待约分的分子
@@ -1393,6 +1393,7 @@ resourcestring
   SCnErrorMatrixDivideByZero = 'Divided by Zero.';
   SCnErrorInvalidRationalString = 'Invalid Rational String: %s';
   SCnErrorRationalStringDenZero = 'Denominator can NOT be Zero in Rational String: %s';
+  SCnErrorRationalResultIsNumber3 = 'Rational Result can NOT Be Number3.';
 
 const
   // 浮点矩阵判断奇异的相对阈值：|行列式| <= 缩放因子 * 该值 时视为奇异。
@@ -1679,7 +1680,7 @@ end;
 procedure CnMatrixPower(Matrix: TCnIntMatrix; K: Integer; PowerResult: TCnIntMatrix);
 var
   I: Integer;
-  T: TCnIntMatrix;
+  T, R: TCnIntMatrix;
 begin
   if PowerResult = Matrix then
     raise ECnMatrixException.Create(SCnErrorResultFactors);
@@ -1701,15 +1702,22 @@ begin
     Exit;
   end;
 
-  T := TCnIntMatrix.Create(Matrix.RowCount, Matrix.ColCount);
+  // 中间结果先放在临时矩阵里，全部算完再一次性赋给 PowerResult：
+  // 中途抛异常时，PowerResult 保持调用前的状态
+  T := nil;
+  R := nil;
   try
+    T := TCnIntMatrix.Create(Matrix.RowCount, Matrix.ColCount);
+    R := TCnIntMatrix.Create(1, 1);
     T.Assign(Matrix);
     for I := 0 to K - 2 do
     begin
-      CnMatrixMul(Matrix, T, PowerResult);
-      T.Assign(PowerResult);
+      CnMatrixMul(Matrix, T, R);
+      T.Assign(R);
     end;
+    PowerResult.Assign(R);
   finally
+    R.Free;
     T.Free;
   end;
 end;
@@ -1717,7 +1725,7 @@ end;
 procedure CnMatrixPower(Matrix: TCnFloatMatrix; K: Integer; PowerResult: TCnFloatMatrix);
 var
   I: Integer;
-  T: TCnFloatMatrix;
+  T, R: TCnFloatMatrix;
 begin
   if PowerResult = Matrix then
     raise ECnMatrixException.Create(SCnErrorResultFactors);
@@ -1739,15 +1747,22 @@ begin
     Exit;
   end;
 
-  T := TCnFloatMatrix.Create(Matrix.RowCount, Matrix.ColCount);
+  // 中间结果先放在临时矩阵里，全部算完再一次性赋给 PowerResult：
+  // 中途抛异常时，PowerResult 保持调用前的状态
+  T := nil;
+  R := nil;
   try
+    T := TCnFloatMatrix.Create(Matrix.RowCount, Matrix.ColCount);
+    R := TCnFloatMatrix.Create(1, 1);
     T.Assign(Matrix);
     for I := 0 to K - 2 do
     begin
-      CnMatrixMul(Matrix, T, PowerResult);
-      T.Assign(PowerResult);
+      CnMatrixMul(Matrix, T, R);
+      T.Assign(R);
     end;
+    PowerResult.Assign(R);
   finally
+    R.Free;
     T.Free;
   end;
 end;
@@ -1755,7 +1770,7 @@ end;
 procedure CnMatrixPower(Matrix: TCnRationalMatrix; K: Integer; PowerResult: TCnRationalMatrix);
 var
   I: Integer;
-  T: TCnRationalMatrix;
+  T, R: TCnRationalMatrix;
 begin
   if PowerResult = Matrix then
     raise ECnMatrixException.Create(SCnErrorResultFactors);
@@ -1777,15 +1792,22 @@ begin
     Exit;
   end;
 
-  T := TCnRationalMatrix.Create(Matrix.RowCount, Matrix.ColCount);
+  // 中间结果先放在临时矩阵里，全部算完再一次性赋给 PowerResult：
+  // 中途抛异常时，PowerResult 保持调用前的状态
+  T := nil;
+  R := nil;
   try
+    T := TCnRationalMatrix.Create(Matrix.RowCount, Matrix.ColCount);
+    R := TCnRationalMatrix.Create(1, 1);
     T.Assign(Matrix);
     for I := 0 to K - 2 do
     begin
-      CnMatrixMul(Matrix, T, PowerResult);
-      T.Assign(PowerResult);
+      CnMatrixMul(Matrix, T, R);
+      T.Assign(R);
     end;
+    PowerResult.Assign(R);
   finally
+    R.Free;
     T.Free;
   end;
 end;
@@ -2294,10 +2316,17 @@ end;
 procedure TCnIntMatrix.Add(Factor: Int64);
 var
   I, J: Integer;
+  T: array of array of Int64;
 begin
+  // 先算完全部结果再一次性写回：中途溢出抛异常时，矩阵保持运算前的状态
+  SetLength(T, FRowCount, FColCount);
   for I := 0 to FRowCount - 1 do
     for J := 0 to FColCount - 1 do
-      FMatrix[I, J] := OperationAdd(FMatrix[I, J], Factor);
+      T[I, J] := OperationAdd(FMatrix[I, J], Factor);
+
+  for I := 0 to FRowCount - 1 do
+    for J := 0 to FColCount - 1 do
+      FMatrix[I, J] := T[I, J];
 end;
 
 function TCnIntMatrix.Add3(X, Y, Z: Int64): Int64;
@@ -2581,10 +2610,17 @@ end;
 procedure TCnIntMatrix.Mul(Factor: Int64);
 var
   I, J: Integer;
+  T: array of array of Int64;
 begin
+  // 先算完全部结果再一次性写回：中途溢出抛异常时，矩阵保持运算前的状态
+  SetLength(T, FRowCount, FColCount);
   for I := 0 to FRowCount - 1 do
     for J := 0 to FColCount - 1 do
-      FMatrix[I, J] := OperationMul(FMatrix[I, J], Factor);
+      T[I, J] := OperationMul(FMatrix[I, J], Factor);
+
+  for I := 0 to FRowCount - 1 do
+    for J := 0 to FColCount - 1 do
+      FMatrix[I, J] := T[I, J];
 end;
 
 function TCnIntMatrix.Mul3(X, Y, Z: Int64): Int64;
@@ -3249,6 +3285,10 @@ end;
 
 procedure TCnRationalNumber.Neg;
 begin
+  // Low(Int64) 取负回绕后仍是 Low(Int64)，值就错了，无法表示，抛异常
+  if FNumerator = Low(Int64) then
+    raise ECnMatrixException.Create(SCnErrorInt64Overflow);
+
   FNumerator := - FNumerator;
 end;
 
@@ -3539,6 +3579,11 @@ end;
 
 procedure CnRationalNumberAdd3(Res: TCnRationalNumber; Number1, Number2, Number3: TCnRationalNumber);
 begin
+  // Res 可以是 Number1 或 Number2：CnRationalNumberAdd 先把两个参数读进局部变量再写 Res。
+  // 但不能是 Number3：第二步读到的 Number3 已被第一步覆盖，结果会错，因此直接拒绝
+  if Res = Number3 then
+    raise ECnMatrixException.Create(SCnErrorRationalResultIsNumber3);
+
   CnRationalNumberAdd(Res, Number1, Number2);
   CnRationalNumberAdd(Res, Res, Number3);
 end;
@@ -3690,6 +3735,10 @@ end;
 
 procedure CnRationalNumberMul3(Res: TCnRationalNumber; Number1, Number2, Number3: TCnRationalNumber);
 begin
+  // 同 CnRationalNumberAdd3：Res 可以是 Number1 或 Number2，但不能是 Number3
+  if Res = Number3 then
+    raise ECnMatrixException.Create(SCnErrorRationalResultIsNumber3);
+
   CnRationalNumberMul(Res, Number1, Number2);
   CnRationalNumberMul(Res, Res, Number3);
 end;
@@ -3755,11 +3804,20 @@ procedure CnReduceInt64(var X, Y: Int64);
 var
   D: Int64;
 begin
+  if (X = Low(Int64)) and (Y = Low(Int64)) then
+  begin
+    X := 1;
+    Y := 1;
+    Exit;
+  end
+  else if (X = 0) or (Y = 0) then
+    Exit;
+
   D := Int64Gcd(X, Y);
   if D < 0 then
     D := -D;
   if D = Low(Int64) then
-    raise EIntOverflow.Create(SCnErrorInt64Overflow);
+    raise ECnMatrixException.Create(SCnErrorInt64Overflow);
 
   if D > 1 then
   begin
@@ -3914,24 +3972,80 @@ begin
     TObjectList(FRows[Row])[Col] := Value;
 end;
 
+type
+  // 有理数矩阵元素的分子分母快照，供标量运算中途抛异常时回滚用
+  TCnRationalElementState = record
+    Numerator: Int64;
+    Denominator: Int64;
+  end;
+
+  TCnRationalElementStates = array of TCnRationalElementState;
+
+// 保存有理数矩阵全部元素的分子分母
+procedure SaveRationalStates(M: TCnRationalMatrix; var States: TCnRationalElementStates);
+var
+  I, J, K: Integer;
+begin
+  K := 0;
+  SetLength(States, M.RowCount * M.ColCount);
+  for I := 0 to M.RowCount - 1 do
+    for J := 0 to M.ColCount - 1 do
+    begin
+      States[K].Numerator := M.Value[I, J].Numerator;
+      States[K].Denominator := M.Value[I, J].Denominator;
+      Inc(K);
+    end;
+end;
+
+// 按快照恢复有理数矩阵的全部元素
+procedure RestoreRationalStates(M: TCnRationalMatrix; var States: TCnRationalElementStates);
+var
+  I, J, K: Integer;
+begin
+  K := 0;
+  for I := 0 to M.RowCount - 1 do
+    for J := 0 to M.ColCount - 1 do
+    begin
+      M.Value[I, J].Numerator := States[K].Numerator;
+      M.Value[I, J].Denominator := States[K].Denominator;
+      Inc(K);
+    end;
+end;
+
 { TCnRationalMatrix }
 
 procedure TCnRationalMatrix.Add(Factor: TCnRationalNumber);
 var
   I, J: Integer;
+  States: TCnRationalElementStates;
 begin
-  for I := 0 to RowCount - 1 do
-    for J := 0 to ColCount - 1 do
-      Value[I, J].Add(Factor);
+  // 中途某元素溢出抛异常时整体回滚，矩阵保持运算前的状态
+  SaveRationalStates(Self, States);
+  try
+    for I := 0 to RowCount - 1 do
+      for J := 0 to ColCount - 1 do
+        Value[I, J].Add(Factor);
+  except
+    RestoreRationalStates(Self, States);
+    raise;
+  end;
 end;
 
 procedure TCnRationalMatrix.Add(Factor: Int64);
 var
   I, J: Integer;
+  States: TCnRationalElementStates;
 begin
-  for I := 0 to RowCount - 1 do
-    for J := 0 to ColCount - 1 do
-      Value[I, J].Add(Factor);
+  // 中途某元素溢出抛异常时整体回滚，矩阵保持运算前的状态
+  SaveRationalStates(Self, States);
+  try
+    for I := 0 to RowCount - 1 do
+      for J := 0 to ColCount - 1 do
+        Value[I, J].Add(Factor);
+  except
+    RestoreRationalStates(Self, States);
+    raise;
+  end;
 end;
 
 procedure TCnRationalMatrix.AssignTo(Dest: TPersistent);
@@ -3991,12 +4105,19 @@ end;
 
 procedure TCnRationalMatrix.Determinant(D: TCnRationalNumber);
 var
-  I: Integer;
+  I, J: Integer;
   Minor: TCnRationalMatrix;
   T: TCnRationalNumber;
 begin
   if not IsSquare then
     raise ECnMatrixException.Create(SCnErrorDeterminantSquare);
+
+  // 结果不能是本矩阵的元素：计算过程要读取全部元素，而 D 在高阶分支开头就会被
+  // SetZero 清掉、其余分支也会中途改写，否则行列式算错且矩阵被破坏
+  for I := 0 to RowCount - 1 do
+    for J := 0 to ColCount - 1 do
+      if D = Value[I, J] then
+        raise ECnMatrixException.Create(SCnErrorResultFactors);
 
   if RowCount = 1 then
     D.Assign(Value[0, 0])
@@ -4066,19 +4187,35 @@ end;
 procedure TCnRationalMatrix.Divide(Factor: Int64);
 var
   I, J: Integer;
+  States: TCnRationalElementStates;
 begin
-  for I := 0 to RowCount - 1 do
-    for J := 0 to ColCount - 1 do
-      Value[I, J].Divide(Factor);
+  // 中途某元素溢出抛异常时整体回滚，矩阵保持运算前的状态
+  SaveRationalStates(Self, States);
+  try
+    for I := 0 to RowCount - 1 do
+      for J := 0 to ColCount - 1 do
+        Value[I, J].Divide(Factor);
+  except
+    RestoreRationalStates(Self, States);
+    raise;
+  end;
 end;
 
 procedure TCnRationalMatrix.Divide(Factor: TCnRationalNumber);
 var
   I, J: Integer;
+  States: TCnRationalElementStates;
 begin
-  for I := 0 to RowCount - 1 do
-    for J := 0 to ColCount - 1 do
-      Value[I, J].Divide(Factor);
+  // 中途某元素溢出抛异常时整体回滚，矩阵保持运算前的状态
+  SaveRationalStates(Self, States);
+  try
+    for I := 0 to RowCount - 1 do
+      for J := 0 to ColCount - 1 do
+        Value[I, J].Divide(Factor);
+  except
+    RestoreRationalStates(Self, States);
+    raise;
+  end;
 end;
 
 procedure TCnRationalMatrix.DumpToStrings(List: TStrings; Sep: Char);
@@ -4231,19 +4368,35 @@ end;
 procedure TCnRationalMatrix.Mul(Factor: TCnRationalNumber);
 var
   I, J: Integer;
+  States: TCnRationalElementStates;
 begin
-  for I := 0 to RowCount - 1 do
-    for J := 0 to ColCount - 1 do
-      Value[I, J].Mul(Factor);
+  // 中途某元素溢出抛异常时整体回滚，矩阵保持运算前的状态
+  SaveRationalStates(Self, States);
+  try
+    for I := 0 to RowCount - 1 do
+      for J := 0 to ColCount - 1 do
+        Value[I, J].Mul(Factor);
+  except
+    RestoreRationalStates(Self, States);
+    raise;
+  end;
 end;
 
 procedure TCnRationalMatrix.Mul(Factor: Int64);
 var
   I, J: Integer;
+  States: TCnRationalElementStates;
 begin
-  for I := 0 to RowCount - 1 do
-    for J := 0 to ColCount - 1 do
-      Value[I, J].Mul(Factor);
+  // 中途某元素溢出抛异常时整体回滚，矩阵保持运算前的状态
+  SaveRationalStates(Self, States);
+  try
+    for I := 0 to RowCount - 1 do
+      for J := 0 to ColCount - 1 do
+        Value[I, J].Mul(Factor);
+  except
+    RestoreRationalStates(Self, States);
+    raise;
+  end;
 end;
 
 procedure TCnRationalMatrix.SetColCount(const Value: Integer);
@@ -4315,6 +4468,12 @@ var
 begin
   if not IsSquare then
     raise ECnMatrixException.Create(SCnErrorTraceSquare);
+
+  // 结果不能是本矩阵对角线上的元素：下面先 SetZero 再累加，T 若是其中一项，
+  // 会先被清掉再参与累加，得到的迹少一项，矩阵元素也被改写
+  for I := 0 to RowCount - 1 do
+    if T = Value[I, I] then
+      raise ECnMatrixException.Create(SCnErrorResultFactors);
 
   T.SetZero;
   for I := 0 to RowCount - 1 do
