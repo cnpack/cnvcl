@@ -334,6 +334,7 @@ function HexToFloat(const Hex: string): Extended;
 
 function CnIntAbs(N: Integer): Integer;
 {* 计算整数的绝对值。
+   注意：N 为 Low(Integer) 时无法在 Integer 内表示其绝对值，抛出 ERangeError 异常
 
    参数：
      N: Integer                           - 待计算绝对值的整数
@@ -343,6 +344,7 @@ function CnIntAbs(N: Integer): Integer;
 
 function CnInt64Abs(N: Int64): Int64;
 {* 计算 Int64 的绝对值。
+   注意：N 为 Low(Int64) 时无法在 Integer 内表示其绝对值，抛出 ERangeError 异常
 
    参数：
      N: Int64                             - 待计算绝对值的整数
@@ -591,6 +593,8 @@ resourcestring
   SCnErrorSinTaylorSeriesDidNotConverge = 'Sin: Taylor Series did Not Converge';
   SCnErrorCosTaylorSeriesDidNotConverge = 'Cos: Taylor Series did Not Converge';
   SCnErrorNormalizeAngleRange = 'Normalize Angle Range Error.';
+  SCnErrorMathAbsRange = 'Abs Range Error.';
+  SCnErrorArcTanTaylorSeriesNotConverge = 'ArcTan: Taylor Series Not Converge';
 
 var
   FLocalBigDecimalPool: TCnBigDecimalPool = nil;
@@ -967,7 +971,7 @@ var
   X1, X2: TCnBigDecimal;
 begin
   Result := False;
-  if (Res = nil) or (RoundCount < 0) then
+  if (Res = nil) or (RoundCount < 1) then
     Exit;
 
   A0 := nil;
@@ -1209,7 +1213,7 @@ begin
 
   C := 0;
   S := '.';
-  while (CnAbs(B) >= SCN_EXTEND_GAP) and (C <= MaxDigit) do
+  while (CnAbs(B) >= SCN_EXTEND_GAP) and (C < MaxDigit) do
   begin
     B := B * 16;               // 乘以 16 取整数部分
     R := Trunc(B);
@@ -1308,7 +1312,9 @@ end;
 
 function CnIntAbs(N: Integer): Integer;
 begin
-  if N < 0 then
+  if N = Low(Integer) then
+    raise ERangeError.Create(SCnErrorMathAbsRange)
+  else if N < 0 then
     Result := -N
   else
     Result := N;
@@ -1316,7 +1322,9 @@ end;
 
 function CnInt64Abs(N: Int64): Int64;
 begin
-  if N < 0 then
+  if N = Low(Int64) then
+    raise ERangeError.Create(SCnErrorMathAbsRange)
+  else if N < 0 then
     Result := -N
   else
     Result := N;
@@ -1662,7 +1670,7 @@ begin
   end;
 end;
 
-function GaussLegendrePrecistionToRoundCount(Precision: Integer): Integer;
+function GaussLegendrePrecisionToRoundCount(Precision: Integer): Integer;
 begin
   if Precision <= 0 then
     Result := 1
@@ -1767,7 +1775,7 @@ begin
     if D < CN_BIG_DECIMAL_DEFAULT_PRECISION then
       D := CN_BIG_DECIMAL_DEFAULT_PRECISION;
 
-    if not GaussLegendrePi(TwoPi, GaussLegendrePrecistionToRoundCount(D)) then
+    if not GaussLegendrePi(TwoPi, GaussLegendrePrecisionToRoundCount(D)) then
       Exit;
 
     TwoPi.MulWord(2);
@@ -1828,7 +1836,7 @@ begin
 
     // π 的位数必须覆盖 |Num| 的整数位数，否则大参数归约后的余数会失真
     PiPrecision := BigDecimalTrigPiPrecision(Num, TargetPrecision);
-    GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(PiPrecision));
+    GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(PiPrecision));
 
     BigDecimalCopy(TwoPi, Pi);
     TwoPi.MulWord(2);
@@ -1947,7 +1955,7 @@ begin
 
     // π 的位数必须覆盖 |Num| 的整数位数，否则大参数归约后的余数会失真
     PiPrecision := BigDecimalTrigPiPrecision(Num, TargetPrecision);
-    GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(PiPrecision));
+    GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(PiPrecision));
     BigDecimalCopy(TwoPi, Pi);
     TwoPi.MulWord(2);
 
@@ -2067,7 +2075,7 @@ begin
   begin
     Pi := FLocalBigDecimalPool.Obtain;
     try
-      GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(TargetPrecision));
+      GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(TargetPrecision));
       Pi.DivWord(2, TargetPrecision);
       BigDecimalCopy(Res, Pi);
       Res.RoundTo(Precision);
@@ -2081,7 +2089,7 @@ begin
   begin
     Pi := FLocalBigDecimalPool.Obtain;
     try
-      GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(TargetPrecision));
+      GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(TargetPrecision));
       Pi.DivWord(2, TargetPrecision);
       Pi.Negate;
       BigDecimalCopy(Res, Pi);
@@ -2127,7 +2135,7 @@ begin
 
       ArcSinSmall.MulWord(2);
 
-      GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(TargetPrecision));
+      GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(TargetPrecision));
       Pi.DivWord(2, TargetPrecision);
       BigDecimalSub(ArcSinSmall, Pi, ArcSinSmall);
       if NegArg then
@@ -2263,7 +2271,7 @@ begin
       if NegArg then
       begin
         // arccos(-a) = π - arccos(a)
-        GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(TargetPrecision));
+        GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(TargetPrecision));
         BigDecimalSub(Res, Pi, ArcSinRes);
       end
       else
@@ -2277,7 +2285,7 @@ begin
         Exit;
       end;
 
-      GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(TargetPrecision));
+      GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(TargetPrecision));
       Pi.DivWord(2, TargetPrecision);
       BigDecimalSub(Res, Pi, ArcSinRes);
     end;
@@ -2307,7 +2315,8 @@ var
   I, K, TargetPrecision: Integer;
   X, X2, Term, Sum, Denominator, Reciprocal, Pi: TCnBigDecimal;
   HalfOne, SqrtTerm, Denominator2, AbsX, Two: TCnBigDecimal;
-  IsGreaterThanOne, IsNegArg: Boolean;
+  Gap: TCnBigDecimal;
+  IsGreaterThanOne, IsNegArg, Converged: Boolean;
 begin
   if Precision <= 0 then
     Precision := CN_BIG_DECIMAL_DEFAULT_PRECISION;
@@ -2325,6 +2334,7 @@ begin
   Sum := FLocalBigDecimalPool.Obtain;
   Denominator := FLocalBigDecimalPool.Obtain;
   Reciprocal := FLocalBigDecimalPool.Obtain;
+  Gap := FLocalBigDecimalPool.Obtain;
 
   try
     TargetPrecision := Precision + 10;
@@ -2422,7 +2432,12 @@ begin
     BigDecimalCopy(Term, X);
     Denominator.SetOne;
 
+    // 收敛判据：项绝对值小于 10^(-TargetPrecision) 即停（与 Sin/Cos 的 Gap 判据同款）
+    Gap.SetOne;
+    Gap.Scale := TargetPrecision;
+
     // 泰勒级数求和
+    Converged := False;
     for I := 1 to CN_TAYLOR_MAX_ITERATIONS do
     begin
       // term = term * x^2 * (-1)
@@ -2442,16 +2457,22 @@ begin
       // 累加
       BigDecimalAdd(Sum, Sum, Reciprocal);
 
-      // 检查收敛性 - 当项足够小时停止
-      if Reciprocal.IsZero then
+      // 终止条件：级数项正负交替，取绝对值后与 Gap 比较
+      // （原 Scale < -TargetPrecision 判据方向相反：Scale 语义为 值 = 尾数/10^Scale，
+      //   项极小时 Scale 是大正数，原条件只在项 >= 10^TargetPrecision 的巨值时触发，
+      //   实为死代码）
+      if Reciprocal.IsNegative then
+        Reciprocal.Negate;
+      if BigDecimalCompare(Reciprocal, Gap) < 0 then
+      begin
+        Converged := True;
         Break;
-
-      // 比较 |Reciprocal| 与 10^(-TargetPrecision)
-      // 如果项的绝对值小于所需精度，停止迭代
-      // 如果 Scale < -TargetPrecision，说明数字已经非常小
-      if Reciprocal.Scale < -TargetPrecision then
-        Break;
+      end;
     end;
+
+    // 超过迭代上限仍未收敛：抛异常，与 Exp/Sin/Cos 行为对齐
+    if not Converged then
+      raise ECnBigDecimalException.Create(SCnErrorArcTanTaylorSeriesDidNotConverge);
 
     // 恢复加速结果：乘以 2^K
     if K > 0 then
@@ -2472,7 +2493,7 @@ begin
       // 计算 π/2
       Pi := FLocalBigDecimalPool.Obtain;
       try
-        GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(TargetPrecision));
+        GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(TargetPrecision));
         Pi.DivWord(2, TargetPrecision);
 
         // arctan(x) = ±π/2 - arctan(1/x)，正负号取决于原始参数 x 的符号：
@@ -2501,6 +2522,7 @@ begin
     FLocalBigDecimalPool.Recycle(Sum);
     FLocalBigDecimalPool.Recycle(Denominator);
     FLocalBigDecimalPool.Recycle(Reciprocal);
+    FLocalBigDecimalPool.Recycle(Gap);
   end;
 end;
 
@@ -2700,7 +2722,7 @@ begin
         // b < 0: arg(z) = -π/2
         Pi := FLocalBigDecimalPool.Obtain;
         try
-          GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(TargetPrecision));
+          GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(TargetPrecision));
           Pi.DivWord(2, TargetPrecision);
           BigDecimalCopy(ArgZ, Pi);
           ArgZ.Negate;
@@ -2718,7 +2740,7 @@ begin
         // b > 0: arg(z) = π/2
         Pi := FLocalBigDecimalPool.Obtain;
         try
-          GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(TargetPrecision));
+          GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(TargetPrecision));
           Pi.DivWord(2, TargetPrecision);
           BigDecimalCopy(ArgZ, Pi);
         finally
@@ -2741,7 +2763,7 @@ begin
       begin
         Pi := FLocalBigDecimalPool.Obtain;
         try
-          GaussLegendrePi(Pi, GaussLegendrePrecistionToRoundCount(TargetPrecision));
+          GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(TargetPrecision));
           if Num.I.IsNegative then
             // 第三象限：arg(z) = atan(b/a) - π
             BigDecimalSub(ArgZ, ArgZ, Pi)
