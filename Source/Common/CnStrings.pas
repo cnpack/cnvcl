@@ -1253,7 +1253,7 @@ end;
 
 procedure TCnAnsiStrings.Assign(Source: TPersistent);
 begin
-  if Source is TCnAnsiStrings then
+  if (Source <> Self) and (Source is TCnAnsiStrings) then
   begin
     BeginUpdate;
     try
@@ -1262,6 +1262,7 @@ begin
       FNameValueSeparator := TCnAnsiStrings(Source).FNameValueSeparator;
       FQuoteChar := TCnAnsiStrings(Source).FQuoteChar;
       FDelimiter := TCnAnsiStrings(Source).FDelimiter;
+      FUseSingleLF := TCnAnsiStrings(Source).FUseSingleLF;
       AddStrings(TCnAnsiStrings(Source));
     finally
       EndUpdate;

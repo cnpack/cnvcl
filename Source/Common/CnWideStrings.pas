@@ -911,8 +911,8 @@ var
   P: PCnWideStringItem;
 begin
   New(P);
-  P^.FString := S;
   try
+    P^.FString := S;
     FList.Insert(Index, P);
   except
     Dispose(P);
@@ -961,7 +961,8 @@ begin
     if (Bytes[0] = $EF) and (Bytes[1] = $BB) and (Bytes[2] = $BF) then
     begin
       SetLength(SA, Size - 3);
-      Move(Bytes[3], SA[1], Size - 3);
+      if Size > 3 then
+        Move(Bytes[3], SA[1], Size - 3);
       S := CnUtf8DecodeToWideString(SA);
       SetTextStr(S);
       FLoadFormat := wlfUtf8;
@@ -1866,10 +1867,9 @@ begin
     begin
       if GetByteWidthFromUtf16(Text) = 4 then
       begin
-        // 代理对是同一个字符，转 Ansi 后仍只占一个字符位（两字节）
-        Inc(Result, 4);
-        Inc(Text, 2);
-        Inc(Idx, 2);
+        Inc(Result, 4);  // 代理对转 UTF-8 是四字节长
+        Inc(Text, 2);    // 代理对本身是两个双字节字符
+        Inc(Idx, 1);     // 注意四字节代理对转 Ansi 必然失败，变成一个问号，所以此处 1
       end
       else
       begin
@@ -1984,11 +1984,20 @@ begin
 
   while Text^ <> #0 do
   begin
-    if Ord(Text^) > $FF then
-      Inc(Result, SizeOf(WideChar))
-    else
+    if GetByteWidthFromUtf16(Text) = 4 then
+    begin
+      // 代理对整体转 Ansi 为单个替换字符 '?'，占 1 字节
       Inc(Result, SizeOf(AnsiChar));
-    Inc(Text);
+      Inc(Text, 2);
+    end
+    else
+    begin
+      if Ord(Text^) > $FF then
+        Inc(Result, SizeOf(WideChar))
+      else
+        Inc(Result, SizeOf(AnsiChar));
+      Inc(Text);
+    end;
   end;
 end;
 
@@ -2024,12 +2033,22 @@ begin
   Idx := 0;
   while (Text^ <> #0) and (Idx < WideOffset) do // Idx 0 开始，WideOffset 1 开始，所以用 <
   begin
-    if Ord(Text^) > $FF then
-      Inc(Result, SizeOf(WideChar))
-    else
+    if GetByteWidthFromUtf16(Text) = 4 then
+    begin
+      // 代理对整体转 Ansi 为单个替换字符 '?'，占 1 字节
       Inc(Result, SizeOf(AnsiChar));
-    Inc(Text);
-    Inc(Idx);
+      Inc(Text, 2);
+      Inc(Idx, 2); // UTF-16 中占两个 WideChar
+    end
+    else
+    begin
+      if Ord(Text^) > $FF then
+        Inc(Result, SizeOf(WideChar))
+      else
+        Inc(Result, SizeOf(AnsiChar));
+      Inc(Text);
+      Inc(Idx);
+    end;
   end;
 end;
 
@@ -2069,12 +2088,22 @@ begin
     Idx := 0;
     while (Text^ <> #0) and (Idx < AnsiOffset) do
     begin
-      if Ord(Text^) > $FF then
-        Inc(Idx, SizeOf(WideChar))
-      else
+      if GetByteWidthFromUtf16(Text) = 4 then
+      begin
+        // 代理对整体转 Ansi 后必然失败，为单个替换字符 '?'，仅占 1 字节，回转后为 1 个字符
         Inc(Idx, SizeOf(AnsiChar));
-      Inc(Text);
-      Inc(Result);
+        Inc(Text, 2);
+        Inc(Result);
+      end
+      else
+      begin
+        if Ord(Text^) > $FF then
+          Inc(Idx, SizeOf(WideChar))
+        else
+          Inc(Idx, SizeOf(AnsiChar));
+        Inc(Text);
+        Inc(Result);
+      end;
     end;
 
     if AllowExceedEnd and (Text^ = #0) and (Idx < AnsiOffset) then
