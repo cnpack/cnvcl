@@ -1171,11 +1171,15 @@ begin
       if CaseSensitive then
       begin
         ExtractStrings(SepChars, [], PChar(Pattern), SepContainer);
+        if SepContainer.Count = 0 then
+          Exit;
         ToFind := Str;
       end
       else
       begin
         ExtractStrings(SepChars, [], PChar(UpperCase(Pattern)), SepContainer);
+        if SepContainer.Count = 0 then
+          Exit;
         ToFind := UpperCase(Str);
       end;
 
