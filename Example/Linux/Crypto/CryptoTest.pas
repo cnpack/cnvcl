@@ -17014,6 +17014,32 @@ begin
     ImagPart := BigDecimalToExtended(Res.I);
     // ln(i) 的实部应该是 0，虚部应该是 π/2 ≈ 1.5708
     Result := FloatAlmostZero(RealPart) and FloatAlmostZero(ImagPart - 1.5707963268);
+    if not Result then Exit;
+
+    // ln(-1) = iπ：负实数走复数域分支
+    Num.R.SetInt64(-1);
+    Num.I.SetZero;
+    if not BigComplexDecimalLn(Res, Num) then
+    begin
+      Result := False;
+      Exit;
+    end;
+    RealPart := BigDecimalToExtended(Res.R);
+    ImagPart := BigDecimalToExtended(Res.I);
+    Result := FloatAlmostZero(RealPart) and FloatAlmostZero(ImagPart - CN_PI);
+    if not Result then Exit;
+
+    // ln(-2) = ln(2) + iπ
+    Num.R.SetInt64(-2);
+    Num.I.SetZero;
+    if not BigComplexDecimalLn(Res, Num) then
+    begin
+      Result := False;
+      Exit;
+    end;
+    RealPart := BigDecimalToExtended(Res.R);
+    ImagPart := BigDecimalToExtended(Res.I);
+    Result := FloatAlmostZero(RealPart - 0.693147) and FloatAlmostZero(ImagPart - CN_PI);
   finally
     Res.Free;
     Num.Free;

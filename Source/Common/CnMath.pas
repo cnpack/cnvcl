@@ -2676,6 +2676,29 @@ begin
   // 特殊情况：纯实数
   if Num.IsPureReal then
   begin
+    // 负实数：实数域无定义，复数域 ln(x) = ln|x| + iπ；x = 0 仍由 BigDecimalLn 抛异常
+    if Num.R.IsNegative then
+    begin
+      ModZ := FLocalBigDecimalPool.Obtain;
+      Pi := FLocalBigDecimalPool.Obtain;
+      try
+        BigDecimalCopy(ModZ, Num.R);
+        ModZ.Negate;
+        if not BigDecimalLn(Res.R, ModZ, Precision) then
+        begin
+          Result := False;
+          Exit;
+        end;
+        GaussLegendrePi(Pi, GaussLegendrePrecisionToRoundCount(TargetPrecision));
+        BigDecimalCopy(Res.I, Pi);
+        Res.I.RoundTo(Precision);
+        Result := True;
+      finally
+        FLocalBigDecimalPool.Recycle(ModZ);
+        FLocalBigDecimalPool.Recycle(Pi);
+      end;
+      Exit;
+    end;
     if BigDecimalLn(Res.R, Num.R, Precision) then
     begin
       Res.I.SetZero;
@@ -2779,6 +2802,10 @@ begin
     // 结果 = ln(|z|) + i*arg(z)
     BigDecimalCopy(Res.R, LnModZ);
     BigDecimalCopy(Res.I, ArgZ);
+
+    // 按精度契约将实部与虚部舍入到 Precision 位小数（内部计算为 Precision + 10 位）
+    Res.R.RoundTo(Precision);
+    Res.I.RoundTo(Precision);
 
     Result := True;
   finally
