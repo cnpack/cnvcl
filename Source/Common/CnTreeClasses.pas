@@ -70,6 +70,9 @@ type
     function GetRightLeaf: TCnBinaryLeaf;
     procedure SetLeftLeaf(const Value: TCnBinaryLeaf);
     procedure SetRightLeaf(const Value: TCnBinaryLeaf);
+    procedure SetChild(AIndex: Integer; const Value: TCnBinaryLeaf);
+    {* 按二叉树的槽位语义写入一个子节点（0 为左、1 为右）。允许 nil；
+      节点在父节点之间移动时，原槽位置空而不是把后面的槽位往前移}
     function GetTree: TCnBinaryTree;
     function GetParent: TCnBinaryLeaf;
     procedure SetParent(const Value: TCnBinaryLeaf);
@@ -453,6 +456,11 @@ type
   end;
 
 implementation
+
+const
+  // 二叉树叶节点的直属子节点固定占两个槽位，左边一个右边一个
+  CN_BINARY_LEFT_INDEX  = 0;
+  CN_BINARY_RIGHT_INDEX = 1;
 
 //==============================================================================
 // TCnBinaryTree
@@ -898,7 +906,7 @@ function TCnBinaryLeaf.GetLeftLeaf: TCnBinaryLeaf;
 begin
   Result := nil;
   if Count > 0 then
-    Result := TCnBinaryLeaf(Items[0]);
+    Result := TCnBinaryLeaf(Items[CN_BINARY_LEFT_INDEX]);
 end;
 
 function TCnBinaryLeaf.GetMostLeftLeaf: TCnBinaryLeaf;
@@ -954,7 +962,7 @@ function TCnBinaryLeaf.GetRightLeaf: TCnBinaryLeaf;
 begin
   Result := nil;
   if Count > 1 then
-    Result := TCnBinaryLeaf(Items[1]);
+    Result := TCnBinaryLeaf(Items[CN_BINARY_RIGHT_INDEX]);
 end;
 
 function TCnBinaryLeaf.GetSubTreeHeight: Integer;
@@ -1019,6 +1027,47 @@ begin
   Result := LB and RB and ((L - R) <= 1) and ((L - R) >= -1);
 end;
 
+procedure TCnBinaryLeaf.SetChild(AIndex: Integer; const Value: TCnBinaryLeaf);
+var
+  OldParent, OldChild: TCnBinaryLeaf;
+  OldIndex: Integer;
+begin
+  // 左右两个槽位是固定的；若被基类的删除操作减少了，先补齐
+  while FList.Count < 2 do
+    FList.Add(nil);
+
+  if (Value = Self) or HasAsParent(Value) then
+    raise ECnTreeException.Create('Child Leaf can NOT be Self or Ancestor.');
+
+  OldChild := TCnBinaryLeaf(FList.Items[AIndex]);
+
+  // Value 若挂在别的节点下，先让它原来的槽位置空。不能像基类那样把它从原父节点的
+  // 列表里删掉，那样原父节点的另一个槽位会前移一位
+  if (Value <> nil) and (Value.FParent <> nil) and (Value.FParent <> Self) then
+  begin
+    OldParent := TCnBinaryLeaf(Value.FParent);
+    OldIndex := OldParent.FList.IndexOf(Value);
+    if OldIndex >= 0 then
+      OldParent.FList.Items[OldIndex] := nil;
+  end;
+
+  // Value 原是本节点的另一个槽位，原槽位同样置空
+  if Value <> nil then
+  begin
+    OldIndex := FList.IndexOf(Value);
+    if (OldIndex >= 0) and (OldIndex <> AIndex) then
+      FList.Items[OldIndex] := nil;
+  end;
+
+  FList.Items[AIndex] := Value;
+  if Value <> nil then
+    Value.FParent := Self;
+  // 原槽位的节点被替换，摘除它的父指针。只对确实还是本节点子节点的对象做：
+  // 本槽位里可能留着一个早已挪到别处的节点的过期引用，不能把它的父指针清掉
+  if (OldChild <> nil) and (OldChild <> Value) and (OldChild.FParent = Self) then
+    OldChild.FParent := nil;
+end;
+
 procedure TCnBinaryLeaf.SetLeftLeaf(const Value: TCnBinaryLeaf);
 begin
   if Value <> nil then
@@ -1035,9 +1084,7 @@ begin
 //      Items[0].Free; // 释放旧节点
 //  end;
 
-  Items[0] := Value;
-  if Value <> nil then
-    Value.FParent := Self;
+  SetChild(CN_BINARY_LEFT_INDEX, Value);
 end;
 
 procedure TCnBinaryLeaf.SetParent(const Value: TCnBinaryLeaf);
@@ -1062,9 +1109,7 @@ begin
 //      Items[1].Free; // 释放旧节点
 //  end;
 
-  Items[1] := Value;
-  if Value <> nil then
-    Value.FParent := Self;
+  SetChild(CN_BINARY_RIGHT_INDEX, Value);
 end;
 
 //==============================================================================
@@ -1451,17 +1496,18 @@ begin
       if AParent <> nil then
       begin
         if AParent.LeftLeaf = Leaf then
-          AParent.DeleteLeftChild
+          AParent.LeftLeaf := nil
         else if AParent.RightLeaf = Leaf then
-          AParent.DeleteRightChild;
+          AParent.RightLeaf := nil;
+        Leaf.Free;
       end
       else
       begin
-        // Leaf 是 Root 且只有 Root，删（可能代码进不了此处）
+        // Leaf 是 Root 且只有 Root，根节点保留，只设一个未初始化标记
         FRootInserted := False;
       end;
     end
-    else if Leaf.LeftLeaf = nil then // Left 空，将右子树代替自身，自己取下右子树并释放自己
+    else if Leaf.LeftLeaf = nil then // 只有右子树，用右子树顶替自身
     begin
       if AParent <> nil then
       begin
@@ -1479,7 +1525,7 @@ begin
       Leaf.RightLeaf := nil;
       Leaf.Free;
     end
-    else if Leaf.RightLeaf = nil then // Right 空，将左子树代替自身，自己取下左子树并释放自己
+    else if Leaf.RightLeaf = nil then // 只有左子树，用左子树顶替自身
     begin
       if AParent <> nil then
       begin
@@ -1497,109 +1543,49 @@ begin
       Leaf.LeftLeaf := nil;
       Leaf.Free;
     end
-    else // 左右都不空，处理起来比较麻烦
+    else // 左右都有：用中序前驱顶替 Leaf 的位置。移动节点而不拷贝数据，节点与数据的对应关系不变
     begin
-      ALeaf := Leaf.GetMostRightLeafFromLeft;
-      if ALeaf <> nil then
+      ALeaf := Leaf.GetMostRightLeafFromLeft; // 左子树最右的节点，它没有右孩子
+      IsParent := ALeaf.Parent = Leaf;
+
+      if not IsParent then
       begin
-        IsParent := ALeaf.Parent = Leaf;
-
-        // 找到 Leaf 的中序遍历的前驱节点，取代 Leaf，注意前驱节点不可能有右子树，且不是 Leaf 的右节点
-        if ALeaf.LeftLeaf <> nil then
-        begin
-          if ALeaf.Parent.LeftLeaf = ALeaf then
-          begin
-            // 前驱节点要删，前驱节点是其父的左子树时，把前驱节点的左子树挂到前驱节点的父节点左上
-            ALeaf.Parent.LeftLeaf := ALeaf.LeftLeaf;
-            ALeaf.LeftLeaf := nil;
-          end
-          else if ALeaf.Parent.RightLeaf = ALeaf then
-          begin
-            // 前驱节点要删，前驱节点是其父的右子树时，把前驱节点的左子树挂到前驱节点的父节点右上
-            ALeaf.Parent.RightLeaf := ALeaf.LeftLeaf;
-            ALeaf.LeftLeaf := nil;
-          end;
-        end;
-
-        // 剥离 ALeaf 前驱节点后替换 Leaf 所在的位置
-        if AParent <> nil then
-        begin
-          if AParent.LeftLeaf = Leaf then
-            AParent.LeftLeaf := ALeaf
-          else if AParent.RightLeaf = Leaf then
-            AParent.RightLeaf := ALeaf;
-        end
+        // 前驱在更深处：让它的左孩子顶替它，把它从原来的位置摘下来。
+        // 前驱是 Leaf 的直接左孩子时不动它，它自己的左子树跟着它一起顶替 Leaf
+        if ALeaf.Parent.LeftLeaf = ALeaf then
+          ALeaf.Parent.LeftLeaf := ALeaf.LeftLeaf
         else
-        begin
-          // 原有 Leaf 是 Root，设为 ALeaf
-          Root := ALeaf;
-        end;
-
-        // 把原来 Leaf 的子树挂到 ALeaf 下，如果 ALeaf 不是 Leaf 的左子树的话
-        if not IsParent then
-          ALeaf.LeftLeaf := Leaf.LeftLeaf;
-        ALeaf.RightLeaf := Leaf.RightLeaf;
-
-        // 释放此被删除的 Leaf 节点
-        Leaf.LeftLeaf := nil;
-        Leaf.RightLeaf := nil;
-        Leaf.Free;
-      end
-      else // 用后驱节点替换 Leaf
-      begin
-        ALeaf := Leaf.GetMostLeftLeafFromRight;
-        if ALeaf <> nil then
-        begin
-          IsParent := ALeaf.Parent = Leaf;
-
-          // 找到 Leaf 的中序遍历的后驱节点，取代 Leaf，注意后驱节点不可能有左子树，且不是 Leaf 的左节点
-          if ALeaf.RightLeaf <> nil then
-          begin
-            if ALeaf.Parent.LeftLeaf = ALeaf then
-            begin
-              // 后驱节点要删，后驱节点是其父的左子树时，把后驱节点的右子树挂到前驱节点的父节点左上
-              ALeaf.Parent.LeftLeaf := ALeaf.RightLeaf;
-              ALeaf.RightLeaf := nil;
-            end
-            else if ALeaf.Parent.RightLeaf = ALeaf then
-            begin
-              // 后驱节点要删，后驱节点是其父的右子树时，把后驱节点的右子树挂到前驱节点的父节点右上
-              ALeaf.Parent.RightLeaf := ALeaf.RightLeaf;
-              ALeaf.RightLeaf := nil;
-            end;
-          end;
-
-          // 剥离 ALeaf 前驱节点后替换 Leaf 所在的位置
-          if AParent <> nil then
-          begin
-            if AParent.LeftLeaf = Leaf then
-              AParent.LeftLeaf := ALeaf
-            else if AParent.RightLeaf = Leaf then
-              AParent.RightLeaf := ALeaf;
-          end
-          else
-          begin
-            // 原有 Leaf 是 Root，设为 ALeaf
-            Root := ALeaf;
-          end;
-
-          // 把原来 Leaf 的子树挂到 ALeaf 下，如果 ALeaf 不是 Leaf 的直接子树的话
-          ALeaf.LeftLeaf := Leaf.LeftLeaf;
-          if not IsParent then
-            ALeaf.RightLeaf := Leaf.RightLeaf;
-
-          // 释放此被删除的 Leaf 节点
-          Leaf.LeftLeaf := nil;
-          Leaf.RightLeaf := nil;
-          Leaf.Free;
-        end
+          ALeaf.Parent.RightLeaf := ALeaf.LeftLeaf;
+        ALeaf.LeftLeaf := nil;
       end;
+
+      // 前驱顶替 Leaf 所在的位置
+      if AParent <> nil then
+      begin
+        if AParent.LeftLeaf = Leaf then
+          AParent.LeftLeaf := ALeaf
+        else if AParent.RightLeaf = Leaf then
+          AParent.RightLeaf := ALeaf;
+      end
+      else
+        Root := ALeaf;
+
+      // 接过 Leaf 的左右子树
+      if not IsParent then
+        ALeaf.LeftLeaf := Leaf.LeftLeaf;
+      ALeaf.RightLeaf := Leaf.RightLeaf;
+
+      // Leaf 的两个槽位清空后释放。IsParent 且 Leaf 是根时，Leaf 的左槽位里还留着
+      // ALeaf 的过期引用，但 ALeaf 的 Parent 已是 nil，清槽位不会动它
+      Leaf.LeftLeaf := nil;
+      Leaf.RightLeaf := nil;
+      Leaf.Free;
     end;
   end
-  else if Cmp < 0 then
+  else if Cmp < 0 then // Value < Leaf
   begin
-    if Leaf.LeftLeaf = nil then
-      Result := False // 找不到
+    if Leaf.LeftLeaf = nil then // 找不到
+      Result := False
     else
       Result := InternalDelete(Leaf.LeftLeaf, Value);
   end

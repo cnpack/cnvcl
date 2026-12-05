@@ -25,7 +25,7 @@ unit CnTree;
 * 软件名称：CnPack 公共单元
 * 单元名称：实现单根无序树的基类单元
 * 单元作者：CnPack 开发组 (master@cnpack.org)
-* 备    注：本单元为 TCnTree 和 TCnLeaf 的单根无序树的实现单元。
+* 备    注：本单元为 TCnTree 和 TCnLeaf 的单根有序树的实现单元。
 *           TCnTree/Leaf 类似于 TTreeNodes/Node 的关系，支持深度和广度优先遍历，
 *           支持按深度优先的顺序以索引值的形式直接访问各个节点。
 *
@@ -474,6 +474,9 @@ var
 begin
   if (FTree <> nil) and not FTree.BatchUpdating then
   begin
+    // 先把自己从父节点的子节点表中摘除，直接 Free 一个已挂载的节点时父节点才不会留下悬挂指针
+    if FParent <> nil then
+      FParent.FList.Remove(Self);
     for I := FList.Count - 1 downto 0 do
       DeleteChild(I);
     FTree.UnregisterLeaf(Self);
@@ -484,7 +487,9 @@ end;
 
 function TCnLeaf.AddChild(ALeaf: TCnLeaf): TCnLeaf;
 begin
-  Assert(ALeaf.Tree = Self.FTree);
+  if ALeaf.Tree <> Self.FTree then
+    raise ECnTreeException.Create(SCnErrorTreeNotSame);
+
   FTree.ValidateComingLeaf(Self, ALeaf);
   Result := ALeaf;
   if ALeaf.FParent <> nil then
@@ -495,7 +500,9 @@ end;
 
 function TCnLeaf.AddChildFirst(ALeaf: TCnLeaf): TCnLeaf;
 begin
-  Assert(ALeaf.Tree = Self.FTree);
+  if ALeaf.Tree <> Self.FTree then
+    raise ECnTreeException.Create(SCnErrorTreeNotSame);
+
   FTree.ValidateComingLeaf(Self, ALeaf);
   Result := ALeaf;
   if ALeaf.FParent <> nil then
@@ -505,22 +512,23 @@ begin
 end;
 
 procedure TCnLeaf.Clear;
-var
-  I: Integer;
 begin
-  for I := FList.Count - 1 downto 0 do
-  begin
-    TCnLeaf(FList.Items[I]).Free;
-    FList.Delete(I);
-  end;
+  while FList.Count > 0 do
+    DeleteChild(FList.Count - 1);
 end;
 
 procedure TCnLeaf.DeleteChild(AIndex: Integer);
+var
+  AChild: TCnLeaf;
 begin
   if (AIndex >= 0) and (AIndex < Count) then
   begin
-    TCnLeaf(FList.Items[AIndex]).Free;
-    FList.Delete(AIndex);
+    AChild := TCnLeaf(FList.Items[AIndex]);
+    AChild.Free;
+    // 非批量更新时 AChild 的析构已把自己从 FList 摘除，这里不能再按下标删；
+    // 批量更新时析构不摘除，仍占用着原下标，由这里补删
+    if (AIndex < FList.Count) and (FList.Items[AIndex] = AChild) then
+      FList.Delete(AIndex);
   end;
 end;
 
@@ -841,11 +849,16 @@ begin
   Result := nil;
   if (ALeaf <> nil) and (AIndex >= 0) and (AIndex <= Count) then
   begin
-    Assert(ALeaf.Tree = Self.FTree);
+    if ALeaf.Tree <> Self.FTree then
+      raise ECnTreeException.Create(SCnErrorTreeNotSame);
+
     FTree.ValidateComingLeaf(Self, ALeaf);
     if ALeaf.FParent <> nil then
       ALeaf.FParent.FList.Remove(ALeaf); // 先从旧父节点摘除，避免双所有权
     Result := ALeaf;
+
+    if AIndex > FList.Count then
+      AIndex := FList.Count;
     FList.Insert(AIndex, ALeaf);
     ALeaf.FParent := Self;
   end;
@@ -946,7 +959,7 @@ end;
 
 procedure TCnLeaf.AssignTo(Dest: TPersistent);
 begin
-  if Dest is TCnLeaf then
+  if (Self <> Dest) and (Dest is TCnLeaf) then
   begin
     TCnLeaf(Dest).Data := FData;
     TCnLeaf(Dest).Text := FText;
@@ -1014,6 +1027,7 @@ begin
     Result.Create(ATree);
   except
     Result := nil;
+    raise;
   end;
 end;
 
@@ -1680,7 +1694,7 @@ end;
 
 procedure TCnTree.AssignTo(Dest: TPersistent);
 begin
-  if Dest is TCnTree then
+  if (Self <> Dest) and (Dest is TCnTree) then
   begin
     TCnTree(Dest).Clear;
     // 完全克隆树节点的结构
