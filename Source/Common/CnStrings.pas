@@ -1172,14 +1172,22 @@ begin
       begin
         ExtractStrings(SepChars, [], PChar(Pattern), SepContainer);
         if SepContainer.Count = 0 then
+        begin
+          if MatchedIndexes <> nil then
+            MatchedIndexes.Clear;
           Exit;
+        end;
         ToFind := Str;
       end
       else
       begin
         ExtractStrings(SepChars, [], PChar(UpperCase(Pattern)), SepContainer);
         if SepContainer.Count = 0 then
+        begin
+          if MatchedIndexes <> nil then
+            MatchedIndexes.Clear;
           Exit;
+        end;
         ToFind := UpperCase(Str);
       end;
 
