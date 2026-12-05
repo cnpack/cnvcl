@@ -484,6 +484,7 @@ procedure StepToNextDay(var AYear, AMonth, ADay: Integer;
 function IsDayBetweenEqual(AYear, AMonth, ADay: Integer; StartYear, StartMonth, StartDay: Integer;
   EndYear, EndMonth, EndDay: Integer): Boolean;
 {* 判断公历年月日是否处于两个公历日期闭区间之间，也就是包含相等的情形。日期非法时抛出异常。
+   起始日期需小于等于结束日期否则恒返回 False。
 
    参数：
      AYear, AMonth, ADay: Integer                         - 待判断的公历年、月、日
@@ -6805,7 +6806,7 @@ end;
 function GetYinYangFromZhi(const Zhi: Integer): Integer;
 begin
   Result := -1;
-  if Zhi in [0..11] then // 子阴丑阳寅阴卯阳，以此类推
+  if Zhi in [0..11] then // 子阳丑阴寅阳卯阴，以此类推
     Result := 1 - (Zhi mod 2);
 end;
 
@@ -9154,6 +9155,8 @@ begin
 
   Yuan := Get3YuanFromYear(AYear, AMonth, ADay);
   AYear := GetYearSeperatedByLiChun(AYear, AMonth, ADay);
+  if AYear < 0 then  // 处理无公元 0 年的情况
+    Inc(AYear);
 
   AYear := (AYear - 1864) mod 60;
   if AYear < 0 then
@@ -9686,8 +9689,9 @@ begin
   Result := AYear;
   Days := GetDayFromYearBeginWith1582(AYear, AMonth, ADay);
 
-  // 如本日是立春日前，则是属于前一年
-  if Days < GetJieQiDayTimeFromYear(AYear, CN_JIEQI_LICHUN) then
+  // 如本日是立春日前，则是属于前一年。与 AdjustYearToGanZhi 一致，立春当天算这一年，
+  // 因此交节日序要先取 Floor 再比较
+  if Days < Floor(GetJieQiDayTimeFromYear(AYear, CN_JIEQI_LICHUN)) then
   begin
     // 年调整为前一年
     Dec(Result);
