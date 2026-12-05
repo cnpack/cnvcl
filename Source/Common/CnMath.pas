@@ -2472,7 +2472,7 @@ begin
 
     // 超过迭代上限仍未收敛：抛异常，与 Exp/Sin/Cos 行为对齐
     if not Converged then
-      raise ECnBigDecimalException.Create(SCnErrorArcTanTaylorSeriesDidNotConverge);
+      raise ECnBigDecimalException.Create(SCnErrorArcTanTaylorSeriesNotConverge);
 
     // 恢复加速结果：乘以 2^K
     if K > 0 then
