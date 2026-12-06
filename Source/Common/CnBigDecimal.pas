@@ -91,7 +91,7 @@ type
   }
 
 
-  TCnBigDecimal = class
+  TCnBigDecimal = class(TPersistent)
   {* 大十进制浮点数实现类，用 CnBigNumber 保存有效数字，用 Integer 保存指数也就是小数点位置
      FScale 代表小数点离有效数字最右边的位置，往左为正，往右为负，
      正时简而言之就是小数点后有 FScale 位，负时简而言之还要加 -FScale 个 0}
@@ -100,6 +100,9 @@ type
     FScale: Integer;                 // 精确值为 FValue / (10^FScale)
     function GetDecString: string;
     function GetDebugDump: string;
+  protected
+    procedure AssignTo(Dest: TPersistent); override;
+    {* 内部赋值}
   public
     constructor Create; virtual;
     {* 构造函数}
@@ -458,7 +461,7 @@ type
   ECnBigBinaryException = class(Exception);
   {* 大二进制浮点数相关异常}
 
-  TCnBigBinary = class
+  TCnBigBinary = class(TPersistent)
   {* 大二进制浮点数实现类，用 CnBigNumber 保存有效数字，用 Integer 保存基于 2 的指数
      FScale 代表二进制模式下小数点离有效数字最右边的位置，往左为正，往右为负，
      正时简而言之就是二进制模式下小数点后有 FScale 位，负时简而言之还要加 -FScale 个 0}
@@ -467,6 +470,9 @@ type
     FScale: Integer;                      // 精确值为 FValue / (2^FScale)，默认 FScale 为 0，也就是除以 1，等于不除
     function GetDebugDump: string;
     function GetDecString: string;
+  protected
+    procedure AssignTo(Dest: TPersistent); override;
+    {* 内部赋值}
   public
     constructor Create; virtual;
     {* 构造函数}
@@ -1394,7 +1400,8 @@ function BigBinaryDiv(Res: TCnBigBinary; Num1: TCnBigBinary;
 }
 
 procedure BigBinaryShiftLeft(Res: TCnBigBinary; N: Integer);
-{* 大二进制浮点数左移，内部直接调整 FScale
+{* 大二进制浮点数左移，内部直接调整 FScale。N 为负时相当于右移；
+   Scale 因此超出 Integer 范围时抛 ECnBigDecimalException。
 
    参数：
      Res: TCnBigBinary                    - 待左移的大二进制浮点数
@@ -1404,7 +1411,8 @@ procedure BigBinaryShiftLeft(Res: TCnBigBinary; N: Integer);
 }
 
 procedure BigBinaryShiftRight(Res: TCnBigBinary; N: Integer);
-{* 大二进制浮点数右移，内部直接调整 FScale。
+{* 大二进制浮点数右移，内部直接调整 FScale。N 为负时相当于左移；
+   Scale 因此超出 Integer 范围时抛 ECnBigDecimalException。
 
    参数：
      Res: TCnBigBinary                    - 待右移的大二进制浮点数
@@ -1497,13 +1505,19 @@ resourcestring
 const
   // 防护常量
   CN_SQRT_MAX_ITERATIONS = 256;                 // 开方牛顿迭代的防御性上限
-  CN_BIGDECIMAL_MAX_DIV_EXPAND = 100000;        // 除法放大倍数上限，超过则退化为按有效数字放大
+  CN_BIGDECIMAL_MAX_DIV_EXPAND = 1000000;       // 除法放大倍数、舍入时构造 10 的幂的位数上限。
+                                                // 10 的幂改用快速幂后，10^1000000 约 0.4 秒
   CN_BIGDECIMAL_MAX_RATIONAL_SCALE = 100000;    // 转大有理数时允许的最大 Scale
   CN_BIG_BINARY_MAX_SETDEC_DIGITS = 100000;     // BigBinarySetDec 整数分支十进制位数上限
   CN_BIG_BINARY_MAX_SETDEC_FRAC_DIGITS = 10000; // BigBinarySetDec 小数分支十进制位数上限
   CN_MIN_BIGNUMBER_MEM_SIZE = SizeOf(Byte) + SizeOf(Byte) +
     SizeOf(Integer) + SizeOf(Integer);          // 序列化 BigNumber 块最小长度（10 字节）
   CN_BIGDECIMAL_LOG2_10 = 3.3219280948873623;   // 量级预判估算用
+
+  // 5 或 10 的幂的指数不到这个数时，逐次乘常量更快（每次只有几十纳秒）；
+  // 达到之后快速幂才占优，而且差距随指数增大：10^100000 逐次乘 14 毫秒、快速幂 5 毫秒，
+  // 10^1000000 则是 7.7 秒对 0.4 秒
+  CN_BIGDECIMAL_FAST_POWER_EXPONENT = 2048;
 
   SCN_FIVE_POWER_UINT32 = 13;
   SCN_POWER_FIVES32: array[0..13] of Cardinal = (
@@ -1702,6 +1716,24 @@ begin
   end;
 end;
 
+// 大数乘以 Base 的 Power 次方的快速幂实现，Base 是 5 或 10，由 BigNumberMulPower5 / 10
+// 在指数较大时调用。逐次乘常量的耗时随位数平方增长，指数大了得用快速幂。
+// 结果超出大数容量时会失败，返回值不能忽略
+procedure InternalBigNumberMulPowerFast(Num: TCnBigNumber; Base, Power: Integer);
+var
+  T: TCnBigNumber;
+begin
+  T := nil;
+  try
+    T := FLocalBigNumberPool.Obtain;
+    T.SetWord(Base);
+    if not T.PowerWord(Power) or not BigNumberMul(Num, Num, T) then
+      raise ECnBigDecimalException.Create(SCnScaleOutOfRange);
+  finally
+    FLocalBigNumberPool.Recycle(T);
+  end;
+end;
+
 // 大数乘以 10 的 Power5 次方，不支持负
 procedure BigNumberMulPower5(Num: TCnBigNumber; Power5: Integer);
 var
@@ -1709,6 +1741,12 @@ var
 begin
   if Power5 < 0 then
     raise ECnBigDecimalException.Create(SCnNotImplemented);
+
+  if Power5 >= CN_BIGDECIMAL_FAST_POWER_EXPONENT then
+  begin
+    InternalBigNumberMulPowerFast(Num, 5, Power5);
+    Exit;
+  end;
 
   L := High(SCN_POWER_FIVES32);       // 一次能整 13 个
   D := Power5 div L;
@@ -1726,6 +1764,12 @@ var
 begin
   if Power10 < 0 then
     raise ECnBigDecimalException.Create(SCnNotImplemented);
+
+  if Power10 >= CN_BIGDECIMAL_FAST_POWER_EXPONENT then
+  begin
+    InternalBigNumberMulPowerFast(Num, 10, Power10);
+    Exit;
+  end;
 
   L := High(SCN_POWER_TENS32);       // 一次能整 9 个
   D := Power10 div L;
@@ -2480,8 +2524,8 @@ begin
   begin
     // 要把 Scale 大的也就是小数点靠左因而可能相对较小的 Value，
     // 乘以 10 的指数差次幂以对齐小数点，再和另一个比较（无需保持值不变，所以和加减有区别）
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -2637,8 +2681,8 @@ begin
     // 要把 Scale 小的也就是小数点靠右因而可能相对较大的 Value，
     // 乘以 10 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相加，结果的 Scale 取小的
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -2695,8 +2739,8 @@ begin
     // 要把 Scale 小的也就是小数点靠右因而可能相对较大的 Value，
     // 乘以 10 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相减，结果的 Scale 取小的
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -3109,23 +3153,24 @@ var
 begin
   if (Res <> nil) and (Num <> nil) then
   begin
+    // 范围检查放在最前面：原先先改 Res 再检查，抛异常时 Res 已经被改了一半
+    if (Num.FScale > CN_BIGDECIMAL_MAX_RATIONAL_SCALE) or
+      (-Num.FScale > CN_BIGDECIMAL_MAX_RATIONAL_SCALE) then
+      raise ECnBigDecimalException.Create(SCnScaleOutOfRange);
+
     BigNumberCopy(Res.Numerator, Num.FValue);
 
     // 精确值为 FValue / (10^FScale)，如果 FScale > 0 则乘方到分母上去，否则相反数乘方到分子上去
     Res.Denominator.SetOne;
     if Num.FScale > 0 then
     begin
-      // 超大规模的 10^Scale 幂会消耗海量内存与时间，拒绝转换
-      if Num.FScale > CN_BIGDECIMAL_MAX_RATIONAL_SCALE then
-        raise ECnBigDecimalException.Create(SCnScaleOutOfRange);
+      // 超大规模的 10^Scale 幂会消耗海量内存与时间，入口处已经拒绝
       Res.Denominator.SetWord(10);
       Res.Denominator.PowerWord(Num.FScale);
     end
     else
     begin
       // 同上
-      if -Num.FScale > CN_BIGDECIMAL_MAX_RATIONAL_SCALE then
-        raise ECnBigDecimalException.Create(SCnScaleOutOfRange);
       T := FLocalBigNumberPool.Obtain;
       try
         T.SetWord(10);
@@ -3158,6 +3203,14 @@ begin
 end;
 
 { TCnBigDecimal }
+
+procedure TCnBigDecimal.AssignTo(Dest: TPersistent);
+begin
+  if Dest is TCnBigDecimal then
+    BigDecimalCopy(TCnBigDecimal(Dest), Self)    // 赋给自身时 BigDecimalCopy 自己会跳过
+  else
+    inherited;
+end;
 
 procedure TCnBigDecimal.AddWord(W: Cardinal);
 var
@@ -3344,6 +3397,7 @@ function TCnBigDecimal.LoadFromMem(Mem: Pointer; Size: Integer): Integer;
 var
   P1: PByte;
   P4: PInteger;
+  NewScale: Integer;
 begin
   Result := 0;
   if Mem = nil then
@@ -3361,7 +3415,7 @@ begin
   Result := P4^;             // 总字节长度
   Inc(P4);
 
-  FScale := P4^;                                                  // 4 字节 FScale
+  NewScale := P4^;                                           // 4 字节 FScale，等有效数字读成功后再写回
   Inc(P4);
   P1 := PByte(P4);
 
@@ -3371,6 +3425,7 @@ begin
     raise ECnBigDecimalException.Create(SCnErrorBigDecimalMemSize);
 
   FValue.LoadFromMem(P1, Size - SizeOf(Integer) * 2);      // 有效数字
+  FScale := NewScale;
 end;
 
 { TCnBigDecimalPool }
@@ -3969,8 +4024,8 @@ begin
   begin
     // 要把 Scale 大的也就是小数点靠左因而可能相对较小的 Value，
     // 乘以 2 的指数差次幂以对齐小数点，再和另一个比较（无需保持值不变，所以和加减有区别）
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -4335,8 +4390,8 @@ begin
     // 要把 Scale 小的也就是小数点靠右因而可能相对较大的 Value，
     // 乘以 2 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相加，结果的 Scale 取小的
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -4393,8 +4448,8 @@ begin
     // 要把 Scale 小的也就是小数点靠右因而可能相对较大的 Value，
     // 乘以 2 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相减，结果的 Scale 取小的
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -4499,12 +4554,13 @@ end;
 
 procedure BigBinaryShiftLeft(Res: TCnBigBinary; N: Integer);
 begin
-  Dec(Res.FScale, N);
+  // 不能直接 Dec / Inc：Scale 超出 Integer 范围时会静默回绕，值变成天文数字或无穷小
+  Res.FScale := CheckScaleSubRange(Res.FScale, N);
 end;
 
 procedure BigBinaryShiftRight(Res: TCnBigBinary; N: Integer);
 begin
-  Inc(Res.FScale, N);
+  Res.FScale := CheckScaleAddRange(Res.FScale, N);
 end;
 
 function BigBinaryPower(Res: TCnBigBinary; N: Integer): Boolean;
@@ -4630,16 +4686,14 @@ begin
   Result := False;
   DS := CheckScaleAddRange(Num.FScale, -Digits);
 
-  // 同 BigDecimalRoundToDigits，二进制下位数判断是精确的
-  if DS > CN_BIGDECIMAL_MAX_DIV_EXPAND then
+  // 二进制的舍入只是移位，不必像十进制那样构造 10 的幂，所以不限制 DS 的大小
+  // （原先 DS 超过 CN_BIGDECIMAL_MAX_DIV_EXPAND 就直接拒绝，位数多的值被截断时会误报）。
+  // 值的位数不超过 DS，说明它不到 2^-Digits 的一个单位，朝零截断后必为零
+  if (DS > 0) and (RoundMode = drTowardsZero) and (Num.FValue.GetBitsCount <= DS) then
   begin
-    if (RoundMode = drTowardsZero) and (Num.FValue.GetBitsCount <= DS) then
-    begin
-      Res.SetZero;
-      Result := True;
-      Exit;
-    end;
-    raise ECnBigBinaryException.Create(SCnScaleOutOfRange);
+    Res.SetZero;
+    Result := True;
+    Exit;
   end;
 
   if DS > 0 then // 新的小数点后的位数得比原来少，才能舍入
@@ -4724,6 +4778,14 @@ begin
 end;
 
 { TCnBigBinary }
+
+procedure TCnBigBinary.AssignTo(Dest: TPersistent);
+begin
+  if Dest is TCnBigBinary then
+    BigBinaryCopy(TCnBigBinary(Dest), Self)      // 赋给自身时 BigBinaryCopy 自己会跳过
+  else
+    inherited;
+end;
 
 procedure TCnBigBinary.AddWord(W: Cardinal);
 var
@@ -4926,6 +4988,7 @@ function TCnBigBinary.LoadFromMem(Mem: Pointer; Size: Integer): Integer;
 var
   P1: PByte;
   P4: PInteger;
+  NewScale: Integer;
 begin
   Result := 0;
   if Mem = nil then
@@ -4943,7 +5006,7 @@ begin
   Result := P4^;                                           // 总字节长度
   Inc(P4);
 
-  FScale := P4^;                                           // 4 字节 FScale
+  NewScale := P4^;                                           // 4 字节 FScale，等有效数字读成功后再写回
   Inc(P4);
   P1 := PByte(P4);
 
@@ -4952,6 +5015,7 @@ begin
     raise ECnBigBinaryException.Create(SCnErrorBigDecimalMemSize);
 
   FValue.LoadFromMem(P1, Size - SizeOf(Integer) * 2);      // 有效数字
+  FScale := NewScale;
 end;
 
 { TCnBigBinaryPool }

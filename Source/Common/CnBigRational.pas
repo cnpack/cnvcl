@@ -342,6 +342,7 @@ type
     {* 从内存中读取大有理数，返回读取的字节数。Mem 为 nil 时直接返回 0。
        Size > 0 时内部检测是否超过 Size，超过则抛异常。
        如 Size 为 0 则按对象内部规则往前读取，不检查是否超界。
+       数据非法（含分母为零）时抛 ECnBigRationalException，且对象的值保持不变。
 
        参数：
          Mem: Pointer                     - 待加载的内存地址
@@ -1433,6 +1434,7 @@ end;
 function TCnBigRational.LoadFromMem(Mem: Pointer; Size: Integer): Integer;
 var
   Ln: Integer;
+  Num, Den: TCnBigNumber;
   P1: PByte;
   P4: PInteger;
 begin
@@ -1458,13 +1460,30 @@ begin
   if (Size > 0) and (Size - SizeOf(Integer) < CN_MIN_BIGNUMBER_MEM_SIZE) then
     raise ECnBigRationalException.Create(SCnErrorBigRationalMemSize);
 
-  Ln := FNumerator.LoadFromMem(P1, Size - SizeOf(Integer));       // 分子
-  Inc(P1, Ln);
+  // 先读进池临时对象，分子分母都读成功、且分母非零之后才写回自身。
+  // 原先直接读进自身：数据中途出错会留下改了一半的对象，分母为零的数据也能载入
+  Num := nil;
+  Den := nil;
+  try
+    Num := FLocalBigNumberPool.Obtain;
+    Den := FLocalBigNumberPool.Obtain;
 
-  if (Size > 0) and (Size - SizeOf(Integer) - Ln < CN_MIN_BIGNUMBER_MEM_SIZE) then
-    raise ECnBigRationalException.Create(SCnErrorBigRationalMemSize);
+    Ln := Num.LoadFromMem(P1, Size - SizeOf(Integer));       // 分子
+    Inc(P1, Ln);
 
-  FDenominator.LoadFromMem(P1, Size - SizeOf(Integer) - Ln);      // 分母
+    if (Size > 0) and (Size - SizeOf(Integer) - Ln < CN_MIN_BIGNUMBER_MEM_SIZE) then
+      raise ECnBigRationalException.Create(SCnErrorBigRationalMemSize);
+
+    Den.LoadFromMem(P1, Size - SizeOf(Integer) - Ln);      // 分母
+    if Den.IsZero then
+      raise ECnBigRationalException.Create(SCnErrorBigRationalDenominatorZero);
+
+    BigNumberCopy(FNumerator, Num);
+    BigNumberCopy(FDenominator, Den);
+  finally
+    FLocalBigNumberPool.Recycle(Den);
+    FLocalBigNumberPool.Recycle(Num);
+  end;
 end;
 
 { TCnBigRationalPool }

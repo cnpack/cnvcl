@@ -307,6 +307,7 @@ function TestBigRationalAddCompareNegOneDenominator: Boolean;
 function TestBigRationalSetFloatTrailingZeros: Boolean;
 function TestBigRationalZeroNegDenominator: Boolean;
 function TestBigRationalSetStringMalformed: Boolean;
+function TestBigRationalLoadFromMemZeroDenominator: Boolean;
 
 // ============================== Matrix =======================================
 
@@ -430,6 +431,9 @@ function TestBigBinaryRoundToDigitsNoop: Boolean;
 function TestBigDecimalToFloatRounding: Boolean;
 function TestBigDecimalDivScaleOverflow: Boolean;
 function TestBigDecimalOpScaleLowInteger: Boolean;
+function TestBigDecimalBinaryAssign: Boolean;
+function TestBigDecimalLoadFromMemAtomic: Boolean;
+function TestBigDecimalRoundWideValue: Boolean;
 function TestCompareExtendedInfinity: Boolean;
 function TestBigComplexDecimalEulerExp: Boolean;
 function TestBigComplexDecimalEulerExpLarge: Boolean;
@@ -447,6 +451,8 @@ function TestBigBinaryListLoadSaveMem: Boolean;
 function TestBigBinaryToStringNegative: Boolean;
 function TestBigBinaryRoundExactValue: Boolean;
 function TestBigBinaryRoundEvenExceptionKeepsInput: Boolean;
+function TestBigBinaryShiftScaleOverflow: Boolean;
+function TestBigBinaryRoundWideValue: Boolean;
 
 // ================================ QRCode =====================================
 
@@ -2283,6 +2289,7 @@ begin
   MyAssert(TestBigRationalNegReciprocal, 'TestBigRationalNegReciprocal');
   MyAssert(TestBigRationalSetString, 'TestBigRationalSetString');
   MyAssert(TestBigRationalSetStringMalformed, 'TestBigRationalSetStringMalformed');
+  MyAssert(TestBigRationalLoadFromMemZeroDenominator, 'TestBigRationalLoadFromMemZeroDenominator');
   MyAssert(TestBigRationalLoadSaveMem, 'TestBigRationalLoadSaveMem');
   MyAssert(TestBigRationalListLoadSaveMem, 'TestBigRationalListLoadSaveMem');
   MyAssert(TestBigRationalCompareNegDenominator, 'TestBigRationalCompareNegDenominator');
@@ -2412,6 +2419,9 @@ begin
   MyAssert(TestBigDecimalToFloatRounding, 'TestBigDecimalToFloatRounding');
   MyAssert(TestBigDecimalDivScaleOverflow, 'TestBigDecimalDivScaleOverflow');
   MyAssert(TestBigDecimalOpScaleLowInteger, 'TestBigDecimalOpScaleLowInteger');
+  MyAssert(TestBigDecimalBinaryAssign, 'TestBigDecimalBinaryAssign');
+  MyAssert(TestBigDecimalLoadFromMemAtomic, 'TestBigDecimalLoadFromMemAtomic');
+  MyAssert(TestBigDecimalRoundWideValue, 'TestBigDecimalRoundWideValue');
   MyAssert(TestCompareExtendedInfinity, 'TestCompareExtendedInfinity');
   MyAssert(TestBigComplexDecimalEulerExp, 'TestBigComplexDecimalEulerExp');
   MyAssert(TestBigComplexDecimalEulerExpLarge, 'TestBigComplexDecimalEulerExpLarge');
@@ -2429,6 +2439,8 @@ begin
   MyAssert(TestBigBinaryToStringNegative, 'TestBigBinaryToStringNegative');
   MyAssert(TestBigBinaryRoundExactValue, 'TestBigBinaryRoundExactValue');
   MyAssert(TestBigBinaryRoundEvenExceptionKeepsInput, 'TestBigBinaryRoundEvenExceptionKeepsInput');
+  MyAssert(TestBigBinaryShiftScaleOverflow, 'TestBigBinaryShiftScaleOverflow');
+  MyAssert(TestBigBinaryRoundWideValue, 'TestBigBinaryRoundWideValue');
 
 // ================================ QRCode =====================================
 
@@ -11777,6 +11789,232 @@ begin
   end;
 end;
 
+function TestBigDecimalBinaryAssign: Boolean;
+{ 回归用例：TCnBigDecimal 与 TCnBigBinary 原先直接继承 TObject，没有 Assign，
+  而同一单元体系里的 TCnBigRational 是 TPersistent。现在两个类都继承 TPersistent，
+  并实现了 AssignTo：值与 Scale 一起复制，赋给自身时什么都不做。 }
+var
+  A, A2, A3: TCnBigDecimal;
+  B, B2: TCnBigBinary;
+  Q: TCnBigRational;
+  OK: Boolean;
+begin
+  Result := False;
+  A := nil;
+  A2 := nil;
+  A3 := nil;
+  B := nil;
+  B2 := nil;
+  Q := nil;
+  try
+    A := TCnBigDecimal.Create;
+    A2 := TCnBigDecimal.Create;
+    A3 := TCnBigDecimal.Create;
+    B := TCnBigBinary.Create;
+    B2 := TCnBigBinary.Create;
+
+    if not (A is TPersistent) then Exit;
+    if not (B is TPersistent) then Exit;
+
+    // -------- 十进制：值与 Scale 一起复制，两边各自独立 --------
+    A.SetDec('-123.4500');                           // Scale = 4
+    A2.SetDec('999');
+    A2.Assign(A);
+    if A2.ToString <> '-123.45' then Exit;
+    if A2.Scale <> 4 then Exit;
+    A2.SetDec('1');
+    if A.ToString <> '-123.45' then Exit;           // 改副本不影响原件
+    A3.Assign(A);
+    A.SetDec('7');
+    if A3.ToString <> '-123.45' then Exit;          // 改原件不影响副本
+
+    // 赋给自身时什么都不做
+    A2.Assign(A2);
+    if A2.ToString <> '1' then Exit;
+    A.Assign(A);
+    if A.ToString <> '7' then Exit;
+
+    // -------- 二进制：同理 --------
+    B.SetDec('-1.75');                               // Scale = 2
+    B2.SetDec('999');
+    B2.Assign(B);
+    if B2.ToString <> '-1.75' then Exit;
+    if B2.Scale <> 2 then Exit;
+    B.SetDec('5');
+    if B2.ToString <> '-1.75' then Exit;
+    B2.Assign(B2);
+    if B2.ToString <> '-1.75' then Exit;
+
+    // -------- 源是别的类型时沿用 TPersistent 的报错，自身不变 --------
+    Q := TCnBigRational.Create;
+    Q.SetString('3/4');
+    OK := False;
+    try
+      A.Assign(Q);
+    except
+      on E: EConvertError do
+        OK := True;
+    end;
+    if not OK then Exit;
+    if A.ToString <> '7' then Exit;
+
+    Result := True;
+  finally
+    Q.Free;
+    B2.Free;
+    B.Free;
+    A3.Free;
+    A2.Free;
+    A.Free;
+  end;
+end;
+
+function TestBigDecimalLoadFromMemAtomic: Boolean;
+{ 回归用例：三处“先动手、后检查”留下的半更新对象。
+    - TCnBigDecimal / TCnBigBinary.LoadFromMem 原先先把 FScale 写回自身，再读有效数字；
+      有效数字出错时对象已经换了 Scale：原来是 7，读坏数据之后变成 0.07。
+    - BigDecimalToBigRational 原先先把分子、分母写进目标，再检查 Scale 是否过大；
+      抛异常时目标已经由 3 / 4 变成 1 / 1。
+  现在都是全部成功之后才写回，失败时对象保持原值。 }
+var
+  A, T: TCnBigDecimal;
+  B: TCnBigBinary;
+  Q: TCnBigRational;
+  Mem: TBytes;
+  N: Integer;
+  OK: Boolean;
+begin
+  Result := False;
+  A := nil;
+  T := nil;
+  B := nil;
+  Q := nil;
+  try
+    A := TCnBigDecimal.Create;
+    T := TCnBigDecimal.Create;
+    B := TCnBigBinary.Create;
+    Q := TCnBigRational.Create;
+
+    // -------- TCnBigDecimal.LoadFromMem：坏数据被拒绝，对象保持原值 --------
+    T.SetDec('123.75');                              // Scale = 2
+    N := T.SaveToMem(nil);
+    SetLength(Mem, N);
+    T.SaveToMem(@Mem[0]);
+    PInteger(@Mem[8])^ := $7F000000;                 // 破坏内层大数块声明的长度
+    A.SetDec('7');
+    OK := False;
+    try
+      A.LoadFromMem(@Mem[0], N);
+    except
+      on E: ECnBigNumberException do
+        OK := True;
+    end;
+    if not OK then Exit;
+    if (A.ToString <> '7') or (A.Scale <> 0) then Exit;   // 未修复时变成 0.07
+
+    // -------- TCnBigBinary.LoadFromMem：同理（映像要由 TCnBigBinary 自己生成，两类只是格式相同、底不同）--------
+    B.SetDec('123.75');
+                              // Scale = 2
+    N := B.SaveToMem(nil);
+    SetLength(Mem, N);
+    B.SaveToMem(@Mem[0]);
+    PInteger(@Mem[8])^ := $7F000000;
+    B.SetDec('7');
+    OK := False;
+    try
+      B.LoadFromMem(@Mem[0], N);
+    except
+      on E: ECnBigNumberException do
+        OK := True;
+    end;
+    if not OK then Exit;
+    if (B.ToString <> '7') or (B.Scale <> 0) then Exit;   // 未修复时变成 0.07
+
+    // -------- 对照：好数据照常读回，Scale 一起读回 --------
+    T.SetDec('123.75');
+    N := T.SaveToMem(nil);
+    SetLength(Mem, N);
+    T.SaveToMem(@Mem[0]);
+    A.SetDec('7');
+    if A.LoadFromMem(@Mem[0], N) <> N then Exit;
+    if (A.ToString <> '123.75') or (A.Scale <> 2) then Exit;
+    B.SetDec('123.75');
+    N := B.SaveToMem(nil);
+    SetLength(Mem, N);
+    B.SaveToMem(@Mem[0]);
+    B.SetDec('7');
+    if B.LoadFromMem(@Mem[0], N) <> N then Exit;
+    if (B.ToString <> '123.75') or (B.Scale <> 2) then Exit;
+
+    // -------- BigDecimalToBigRational：抛异常时不改目标 --------
+    Q.SetString('3/4');
+    A.SetDec('1e-200000');                           // Scale 超过允许的上限
+    OK := False;
+    try
+      BigDecimalToBigRational(Q, A);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if Q.ToString <> '3 / 4' then Exit;              // 未修复时变成 1 / 1
+
+    A.SetDec('123.456');
+    BigDecimalToBigRational(Q, A);
+    if Q.ToString <> '15432 / 125' then Exit;        // 对照
+
+    Result := True;
+  finally
+    Q.Free;
+    B.Free;
+    T.Free;
+    A.Free;
+  end;
+end;
+
+function TestBigDecimalRoundWideValue: Boolean;
+{ 回归用例：有效数字多、Scale 又大的值做除法和截断会误报 Scale Out of Range。
+  BigDecimalRoundToDigits 在要截掉的位数超过 CN_BIGDECIMAL_MAX_DIV_EXPAND 时，
+  只有整个值小于一个单位才判零，否则直接拒绝。(150000 个 9)e-120000 只是截掉 12 位小数，
+  却因为 120000 超过了当时的上限 100000 而被拒绝。
+  现在 10 的幂改用快速幂，上限提到 100 万，这类值照常处理。 }
+var
+  A, B, R: TCnBigDecimal;
+  S: string;
+begin
+  Result := False;
+  A := nil;
+  B := nil;
+  R := nil;
+  try
+    A := TCnBigDecimal.Create;
+    B := TCnBigDecimal.Create;
+    R := TCnBigDecimal.Create;
+
+    S := StringOfChar('9', 150000);                  // 约 10^30000，150000 位有效数字
+    A.SetDec(S + 'e-120000');
+    B.SetDec('1');
+
+    // 除以 1：按默认精度截断到 12 位小数
+    if not BigDecimalDiv(R, A, B, 0) then Exit;      // 未修复时抛 Scale Out of Range
+    if R.ToString <> Copy(S, 1, 30000) + '.' + Copy(S, 30001, 12) then Exit;
+
+    // 截断到整数
+    if not BigDecimalTrunc(R, A) then Exit;
+    if R.ToString <> Copy(S, 1, 30000) then Exit;
+
+    // 舍入到整数：小数部分全是 9，要进位
+    if not BigDecimalChangeToScale(R, A, 0, drRound) then Exit;
+    if R.ToString <> '1' + StringOfChar('0', 30000) then Exit;
+
+    Result := True;
+  finally
+    R.Free;
+    B.Free;
+    A.Free;
+  end;
+end;
+
 
 // ============================== BigRational ==================================
 
@@ -12018,6 +12256,69 @@ begin
     Result := True;
   finally
     R.Free;
+  end;
+end;
+
+function TestBigRationalLoadFromMemZeroDenominator: Boolean;
+{ 回归用例：LoadFromMem 原先把分子分母直接读进自身，既不检查分母是否为零，
+  数据中途出错时还会留下改了一半的对象。现在先读进临时对象，
+  两者都读成功且分母非零才写回，与 SetValue、SetString 拒绝零分母保持一致。 }
+var
+  Q, Q2: TCnBigRational;
+  N, D: TCnBigNumber;
+  Mem: TBytes;
+  Sz, Ln, Ld: Integer;
+  OK: Boolean;
+begin
+  Result := False;
+  Q := nil;
+  Q2 := nil;
+  N := nil;
+  D := nil;
+  try
+    Q := TCnBigRational.Create;
+    Q2 := TCnBigRational.Create;
+    N := TCnBigNumber.Create;
+    D := TCnBigNumber.Create;
+
+    // -------- 对照：正常数据照常读回 --------
+    Q.SetString('-22/7');
+    Sz := Q.SaveToMem(nil);
+    SetLength(Mem, Sz);
+    Q.SaveToMem(@Mem[0]);
+    Q2.SetString('5');
+    if Q2.LoadFromMem(@Mem[0], Sz) <> Sz then Exit;
+    if Q2.ToString <> '-22 / 7' then Exit;
+
+    // -------- 分母为零的数据必须拒绝，且对象保持原值 --------
+    // 内存映像：4 字节总长 + 分子块 + 分母块
+    N.SetInt64(5);
+    D.SetZero;
+    Ln := N.SaveToMem(nil);
+    Ld := D.SaveToMem(nil);
+    Sz := SizeOf(Integer) + Ln + Ld;
+    SetLength(Mem, Sz);
+    PInteger(@Mem[0])^ := Sz;
+    N.SaveToMem(@Mem[SizeOf(Integer)]);
+    D.SaveToMem(@Mem[SizeOf(Integer) + Ln]);
+
+    Q2.SetString('5');
+    OK := False;
+    try
+      Q2.LoadFromMem(@Mem[0], Sz);
+    except
+      on E: ECnBigRationalException do
+        OK := Pos('Denominator Cannot be Zero', E.Message) > 0;
+    end;
+    if not OK then Exit;                             // 未修复时不抛异常，得到 5 / 0
+    if Q2.ToString <> '5' then Exit;
+
+    Result := True;
+  finally
+    D.Free;
+    N.Free;
+    Q2.Free;
+    Q.Free;
   end;
 end;
 
@@ -18258,6 +18559,144 @@ begin
   finally
     R.Free;
     A.Free;
+  end;
+end;
+
+function TestBigBinaryShiftScaleOverflow: Boolean;
+{ 回归用例：BigBinaryShiftLeft / BigBinaryShiftRight 原先直接 Dec / Inc 调整 FScale，
+  超出 Integer 范围时静默回绕，值的量级完全变掉而不报错。
+  现在溢出时抛 ECnBigDecimalException，且 Scale 保持原值；不溢出时照常。
+  Low(Integer) 那一段专门覆盖：写成 CheckScaleAddRange(FScale, -N) 的话 -N 会回绕。 }
+var
+  B: TCnBigBinary;
+  OK: Boolean;
+begin
+  Result := False;
+  B := nil;
+  try
+    B := TCnBigBinary.Create;
+
+    // -------- 对照：不溢出时照常，N 为负时方向相反 --------
+    B.SetDec('8');
+    B.ShiftLeft(-3);
+    if B.ToString <> '1' then Exit;
+    B.SetDec('8');
+    B.ShiftRight(-3);
+    if B.ToString <> '64' then Exit;
+
+    B.SetDec('1');
+    B.ShiftLeft(100);
+    if B.ToString <> '1267650600228229401496703205376' then Exit;   // 2^100
+    B.ShiftRight(100);
+    if B.ToString <> '1' then Exit;
+
+    // -------- 溢出：抛异常，Scale 不变 --------
+    B.SetDec('1');
+    B.ShiftLeft(MaxInt);                             // 只是改 Scale，不占内存
+    if B.Scale <> -MaxInt then Exit;
+    OK := False;
+    try
+      B.ShiftLeft(2);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;                             // 未修复时不抛异常，Scale 回绕成 MaxInt
+    if B.Scale <> -MaxInt then Exit;
+
+    B.SetDec('1');
+    B.ShiftRight(MaxInt);
+    if B.Scale <> MaxInt then Exit;
+    OK := False;
+    try
+      B.ShiftRight(2);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;                             // 未修复时回绕成 -MaxInt
+    if B.Scale <> MaxInt then Exit;
+
+    // -------- Low(Integer)：右移一位在范围内，左移一位才溢出 --------
+    B.SetDec('1');
+    B.Scale := Low(Integer);
+    B.ShiftRight(1);
+    if B.Scale <> -MaxInt then Exit;
+    B.Scale := Low(Integer);
+    OK := False;
+    try
+      B.ShiftLeft(1);
+    except
+      on E: ECnBigDecimalException do
+        OK := True;
+    end;
+    if not OK then Exit;                             // 未修复时回绕成 MaxInt
+    if B.Scale <> Low(Integer) then Exit;
+
+    Result := True;
+  finally
+    B.Free;
+  end;
+end;
+
+function TestBigBinaryRoundWideValue: Boolean;
+{ 回归用例：BigBinaryRoundToDigits 在要截掉的位数超过 CN_BIGDECIMAL_MAX_DIV_EXPAND 时，
+  除了整个值小于一个单位的情形，一律抛 Scale Out of Range。
+  二进制的舍入只是移位，不需要构造 10 的幂，这个上限没有道理：
+  (2^210000 - 1) * 2^-200000 约 2^10000，被截断时仅因 200000 超过当时的上限 100000 就被拒绝。
+  现在不再限制位数。 }
+var
+  B, C, D, R: TCnBigBinary;
+begin
+  Result := False;
+  B := nil;
+  C := nil;
+  D := nil;
+  R := nil;
+  try
+    B := TCnBigBinary.Create;
+    C := TCnBigBinary.Create;
+    D := TCnBigBinary.Create;
+    R := TCnBigBinary.Create;
+
+    B.SetDec('1');
+    BigBinaryShiftLeft(B, 210000);
+    C.SetDec('1');
+    BigBinarySub(R, B, C);                           // 2^210000 - 1
+    BigBinaryCopy(B, R);
+    BigBinaryShiftRight(B, 200000);                  // (2^210000 - 1) * 2^-200000，即 2^10000 - 2^-200000
+
+    // 除以 1：截断到 32 位二进制小数，结果是 2^10032 - 1
+    C.SetDec('1');
+    if not BigBinaryDiv(R, B, C, 0) then Exit;      // 未修复时抛 Scale Out of Range
+    if (R.Value.GetBitsCount <> 10032) or (R.Scale <> 32) or (not R.Value.IsOdd) then Exit;
+
+    // 截断到整数：2^10000 - 1
+    if not BigBinaryTrunc(R, B) then Exit;
+    C.SetDec('1');
+    BigBinaryShiftLeft(C, 10000);
+    D.SetDec('1');
+    BigBinarySub(C, C, D);
+    if (R.Scale <> 0) or (BigBinaryCompare(R, C) <> 0) then Exit;
+
+    // 舍入到 10 位二进制小数：被丢掉的 2^-10 减去一点点，还是超过一半，要进位
+    if not BigBinaryRoundToDigits(R, B, 10, drRound) then Exit;
+    if (R.Value.GetBitsCount <> 10011) or (R.Scale <> 10) or R.Value.IsOdd then Exit;         // 2^10010
+    if not BigBinaryRoundToDigits(R, B, 10, drTowardsZero) then Exit;
+    if (R.Value.GetBitsCount <> 10010) or (R.Scale <> 10) or (not R.Value.IsOdd) then Exit;   // 2^10010 - 1
+
+    // 舍入到整数：小数部分几乎是 1，要进位，得 2^10000
+    if not BigBinaryChangeToScale(R, B, 0, drRound) then Exit;
+    D.SetDec('1');
+    BigBinaryAdd(C, C, D);                           // C 由 2^10000 - 1 变成 2^10000
+    if (R.Scale <> 0) or (BigBinaryCompare(R, C) <> 0) then Exit;
+
+    Result := True;
+  finally
+    R.Free;
+    D.Free;
+    C.Free;
+    B.Free;
   end;
 end;
 
