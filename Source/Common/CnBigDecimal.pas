@@ -2131,12 +2131,17 @@ type
 //   MinNormalExp - 规格化数的最小无偏指数：Single -126 / Double -1022 / Extended -16382
 //   ImplicitLeadingOne - True 表示有效数字含隐含前导 1（Single/Double，最高位
 //                  写入时会被 Combine 去除）；False 表示含显式整数位（80 位 Extended）
+//   TailAbove    - True 表示真值比 M 略大（第一次舍入丢了非零的低位而没有进位）
+//   TailBelow    - True 表示真值比 M 略小（第一次舍入进过位）
+//                  M 是先舍到 Bits 位再送到这里的，次正规范围内还要再舍一次；
+//                  再舍时看起来恰好是一半的，要靠这两个标记判断真值其实在哪一边
 // 调整后：
 //   fcsNormal  - M 为完整尾数，Exp 为可传给 CombineFloat* 的无偏指数
 //   fcsZero    - 原值小于最小次正规数的一半，调用方应返回带符号零
 //   fcsOverflow- 原值超出规格化上界，调用方应返回带符号无穷
 function InternalAdjustFloatMantissa(var M: TUInt64; Bits: Integer;
-  var Exp: Integer; MinNormalExp: Integer; ImplicitLeadingOne: Boolean): TCnFloatConvertStatus;
+  var Exp: Integer; MinNormalExp: Integer; ImplicitLeadingOne: Boolean;
+  TailAbove, TailBelow: Boolean): TCnFloatConvertStatus;
 var
   Shift: Integer;
   RoundBit, Sticky: Boolean;
@@ -2178,6 +2183,16 @@ begin
   else
     M := M shr Shift;
 
+  // 看起来恰好是一半时，可能只是第一次舍入把信息丢了（M 是先舍到 Bits 位的）。M 的低位
+  // 全是零而 RoundBit 为真时，按第一次舍入留下的标记判断真值在上方还是下方，否则会差 1 ulp
+  if RoundBit and not Sticky then
+  begin
+    if TailAbove then
+      Sticky := True
+    else if TailBelow then
+      RoundBit := False;
+  end;
+
   if RoundBit and (Sticky or ((M and 1) <> 0)) then
     Inc(M);
 
@@ -2208,12 +2223,15 @@ begin
   Result := fcsNormal;
 end;
 
-function InternalBigDecimalConvertToBitsCount(Num: TCnBigDecimal; BitsCount: Integer): Boolean;
+function InternalBigDecimalConvertToBitsCount(Num: TCnBigDecimal; BitsCount: Integer;
+  MinNormalExp: Integer; var TailAbove, TailBelow: Boolean): Boolean;
 var
   C, D: Integer;
   Di, R, Tmp: TCnBigNumber;
   RoundBit, Sticky, Neg: Boolean;
 begin
+  TailAbove := False;   // 真值比舍入后的尾数略大
+  TailBelow := False;   // 真值比舍入后的尾数略小（进过位）
 //  FValue * 10^-FScale 要变成 M * 2^E 次方的形式，FValue 就得乘以 5^-FScale，如果 FScale < 0，就是直接乘 5^-FScale
 //  如果 FScale > 0，意味着 FValue 要除以 5 的 FScale 次方，
 //  (FValue * 5^-FScale) * 2^-FScale，然后还得再次规约，让前者成为特定位数，后者再调整
@@ -2248,6 +2266,7 @@ begin
 
         BigNumberShiftLeft(Num.FValue, Num.FValue, C);
         BigNumberDiv(Num.FValue, R, Num.FValue, Di);
+        TailAbove := not R.IsZero;                   // 丢了余数，真值比商略大
         Num.FScale := Num.FScale + C;
       finally
         FLocalBigNumberPool.Recycle(R);
@@ -2269,7 +2288,10 @@ begin
 
       // 先取舍入位与粘滞位，再做最近舍入（半到偶），避免直接截断差 1 ulp
       RoundBit := Num.FValue.IsBitSet(D - 1);
-      if RoundBit and (D > 1) then
+      // 舍入位为 0 时用不到粘滞位，除非值落在次规格化范围：那里还有第二次舍入，
+      // 要靠粘滞位知道真值比舍完的尾数略大。规格化范围内不多做这一次拷贝。
+      // 这里 FScale 已经是二进制指数：值 = FValue * 2^(-FScale)，最高位的指数是 C - 1 - FScale
+      if (D > 1) and (RoundBit or (Int64(C) - 1 - Num.FScale < MinNormalExp)) then
       begin
         Tmp := FLocalBigNumberPool.Obtain;
         try
@@ -2288,6 +2310,8 @@ begin
 
       if RoundBit and (Sticky or Num.FValue.IsOdd) then
       begin
+        TailBelow := True;             // 进过位，真值比尾数略小；此时前面丢的余数无关紧要
+        TailAbove := False;
         // AddWord 对负数执行的是减法，此处要加的是尾数量值，需先清符号再恢复
         Neg := Num.FValue.IsNegative;
         Num.FValue.SetNegative(False);
@@ -2299,7 +2323,9 @@ begin
           Num.FValue.ShiftRight(1);
           Dec(Num.FScale); // 尾数减半则除数也要减半，否则值被多除了一个 2
         end;
-      end;
+      end
+      else if RoundBit or Sticky then
+        TailAbove := True;             // 丢了非零的位却没有进位，真值比尾数略大
     end;
     Result := True;
   end;
@@ -2312,6 +2338,7 @@ var
   M: TUInt64;
   St: TCnFloatConvertStatus;
   EstExp: Integer;
+  TailAbove, TailBelow: Boolean;
 begin
   if Num.Value.IsZero then
   begin
@@ -2337,13 +2364,14 @@ begin
   T := FLocalBigDecimalPool.Obtain;
   try
     BigDecimalCopy(T, Num);
-    InternalBigDecimalConvertToBitsCount(T, CN_SINGLE_SIGNIFICAND_BITLENGTH + 1);
+    InternalBigDecimalConvertToBitsCount(T, CN_SINGLE_SIGNIFICAND_BITLENGTH + 1,
+      CN_SINGLE_MIN_NORMAL_EXPONENT, TailAbove, TailBelow);
 
     M := BigNumberGetUInt64UsingInt64(T.FValue);          // 完整尾数，共 24 位
     E := CN_SINGLE_SIGNIFICAND_BITLENGTH - T.FScale;      // 无偏二进制指数
 
     St := InternalAdjustFloatMantissa(M, CN_SINGLE_SIGNIFICAND_BITLENGTH + 1, E,
-      CN_SINGLE_MIN_NORMAL_EXPONENT, True);
+      CN_SINGLE_MIN_NORMAL_EXPONENT, True, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin
@@ -2368,6 +2396,7 @@ var
   M: TUInt64;
   St: TCnFloatConvertStatus;
   EstExp: Integer;
+  TailAbove, TailBelow: Boolean;
 begin
   if Num.Value.IsZero then
   begin
@@ -2393,13 +2422,14 @@ begin
   T := FLocalBigDecimalPool.Obtain;
   try
     BigDecimalCopy(T, Num);
-    InternalBigDecimalConvertToBitsCount(T, CN_DOUBLE_SIGNIFICAND_BITLENGTH + 1);
+    InternalBigDecimalConvertToBitsCount(T, CN_DOUBLE_SIGNIFICAND_BITLENGTH + 1,
+      CN_DOUBLE_MIN_NORMAL_EXPONENT, TailAbove, TailBelow);
 
     M := BigNumberGetUInt64UsingInt64(T.FValue);          // 完整尾数，共 53 位
     E := CN_DOUBLE_SIGNIFICAND_BITLENGTH - T.FScale;      // 无偏二进制指数
 
     St := InternalAdjustFloatMantissa(M, CN_DOUBLE_SIGNIFICAND_BITLENGTH + 1, E,
-      CN_DOUBLE_MIN_NORMAL_EXPONENT, True);
+      CN_DOUBLE_MIN_NORMAL_EXPONENT, True, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin
@@ -2425,6 +2455,7 @@ var
   St: TCnFloatConvertStatus;
   ImplicitLeadingOne: Boolean;
   MinNormal, MaxExp, EstExp: Integer;
+  TailAbove, TailBelow: Boolean;
 begin
   if Num.Value.IsZero then
   begin
@@ -2465,12 +2496,12 @@ begin
   T := FLocalBigDecimalPool.Obtain;
   try
     BigDecimalCopy(T, Num);
-    InternalBigDecimalConvertToBitsCount(T, L + 1);
+    InternalBigDecimalConvertToBitsCount(T, L + 1, MinNormal, TailAbove, TailBelow);
 
     M := BigNumberGetUInt64UsingInt64(T.FValue);
     E := L - T.FScale;                          // 无偏二进制指数
 
-    St := InternalAdjustFloatMantissa(M, L + 1, E, MinNormal, ImplicitLeadingOne);
+    St := InternalAdjustFloatMantissa(M, L + 1, E, MinNormal, ImplicitLeadingOne, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin
@@ -2955,10 +2986,12 @@ begin
       Inc(I);
 
       // R := (X0 + Num/X0) / 2;
+      // 除法是截断的，工作精度留少了会停在假的不动点上（精度 1 时按 2 倍只留 2 位小数，
+      // sqrt(0.21) 会收敛到 0.45，舍入成 0.4 而不是 0.5），所以多留 10 位
       BigDecimalCopy(R, Num);
-      BigDecimalDiv(R, R, X0, SqrtPrecision * 2);
+      BigDecimalDiv(R, R, X0, SqrtPrecision + 10);
       BigDecimalAdd(R, R, X0);
-      BigDecimalDiv(R, R, D, SqrtPrecision * 2);
+      BigDecimalDiv(R, R, D, SqrtPrecision + 10);
 
       BigDecimalSub(T, R, X0);
       if T.IsNegative then
@@ -3412,10 +3445,10 @@ begin
   if Cardinal(P4^) < Cardinal(SizeOf(Integer) + SizeOf(Integer)) then
     raise ECnBigDecimalException.Create(SCnErrorBigDecimalMemSize);
 
-  Result := P4^;             // 总字节长度
+  Result := P4^;                                            // 总字节长度
   Inc(P4);
 
-  NewScale := P4^;                                           // 4 字节 FScale，等有效数字读成功后再写回
+  NewScale := P4^;                                          // 4 字节 FScale，等有效数字读成功后再写回
   Inc(P4);
   P1 := PByte(P4);
 
@@ -4071,12 +4104,15 @@ begin
 end;
 
 // 通过值基本不变的变换让大二进制浮点数的有效数字满足特定位数，超长时截断，不够时乘 2 的整数次方补全，并同时都调整 FScale
-function InternalBigBinaryChangeToBitsCount(Num: TCnBigBinary; BitsCount: Integer): Boolean;
+function InternalBigBinaryChangeToBitsCount(Num: TCnBigBinary; BitsCount: Integer;
+  MinNormalExp: Integer; var TailAbove, TailBelow: Boolean): Boolean;
 var
   C, D: Integer;
   Tmp: TCnBigNumber;
   RoundBit, Sticky, Neg: Boolean;
 begin
+  TailAbove := False;   // 真值比舍入后的尾数略大
+  TailBelow := False;   // 真值比舍入后的尾数略小（进过位）
   Result := False;
   if Num <> nil then
   begin
@@ -4093,7 +4129,10 @@ begin
 
       // 先取舍入位与粘滞位，再做最近舍入（半到偶），避免直接截断差 1 ulp
       RoundBit := Num.FValue.IsBitSet(D - 1);
-      if RoundBit and (D > 1) then
+      // 舍入位为 0 时用不到粘滞位，除非值落在次规格化范围：那里还有第二次舍入，
+      // 要靠粘滞位知道真值比舍完的尾数略大。规格化范围内不多做这一次拷贝。
+      // 这里 FScale 已经是二进制指数：值 = FValue * 2^(-FScale)，最高位的指数是 C - 1 - FScale
+      if (D > 1) and (RoundBit or (Int64(C) - 1 - Num.FScale < MinNormalExp)) then
       begin
         Tmp := FLocalBigNumberPool.Obtain;
         try
@@ -4112,6 +4151,8 @@ begin
 
       if RoundBit and (Sticky or Num.FValue.IsOdd) then
       begin
+        TailBelow := True;             // 进过位，真值比尾数略小；此时前面丢的余数无关紧要
+        TailAbove := False;
         // AddWord 对负数执行的是减法，此处要加的是尾数量值，需先清符号再恢复
         Neg := Num.FValue.IsNegative;
         Num.FValue.SetNegative(False);
@@ -4123,7 +4164,9 @@ begin
           Num.FValue.ShiftRight(1);
           Dec(Num.FScale); // 尾数减半则除数也要减半，否则值被多除了一个 2
         end;
-      end;
+      end
+      else if RoundBit or Sticky then
+        TailAbove := True;             // 丢了非零的位却没有进位，真值比尾数略大
     end;
     Result := True;
   end;
@@ -4136,6 +4179,7 @@ var
   M: TUInt64;
   St: TCnFloatConvertStatus;
   EstExp: Integer;
+  TailAbove, TailBelow: Boolean;
 begin
   if Num.Value.IsZero then
   begin
@@ -4161,13 +4205,14 @@ begin
   T := FLocalBigBinaryPool.Obtain;
   try
     BigBinaryCopy(T, Num);
-    InternalBigBinaryChangeToBitsCount(T, CN_SINGLE_SIGNIFICAND_BITLENGTH + 1);
+    InternalBigBinaryChangeToBitsCount(T, CN_SINGLE_SIGNIFICAND_BITLENGTH + 1,
+      CN_SINGLE_MIN_NORMAL_EXPONENT, TailAbove, TailBelow);
 
     M := BigNumberGetUInt64UsingInt64(T.FValue);          // 完整尾数，共 24 位
     E := CN_SINGLE_SIGNIFICAND_BITLENGTH - T.FScale;      // 无偏二进制指数
 
     St := InternalAdjustFloatMantissa(M, CN_SINGLE_SIGNIFICAND_BITLENGTH + 1, E,
-      CN_SINGLE_MIN_NORMAL_EXPONENT, True);
+      CN_SINGLE_MIN_NORMAL_EXPONENT, True, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin
@@ -4192,6 +4237,7 @@ var
   M: TUInt64;
   St: TCnFloatConvertStatus;
   EstExp: Integer;
+  TailAbove, TailBelow: Boolean;
 begin
   if Num.Value.IsZero then
   begin
@@ -4217,13 +4263,14 @@ begin
   T := FLocalBigBinaryPool.Obtain;
   try
     BigBinaryCopy(T, Num);
-    InternalBigBinaryChangeToBitsCount(T, CN_DOUBLE_SIGNIFICAND_BITLENGTH + 1);
+    InternalBigBinaryChangeToBitsCount(T, CN_DOUBLE_SIGNIFICAND_BITLENGTH + 1,
+      CN_DOUBLE_MIN_NORMAL_EXPONENT, TailAbove, TailBelow);
 
     M := BigNumberGetUInt64UsingInt64(T.FValue);          // 完整尾数，共 53 位
     E := CN_DOUBLE_SIGNIFICAND_BITLENGTH - T.FScale;      // 无偏二进制指数
 
     St := InternalAdjustFloatMantissa(M, CN_DOUBLE_SIGNIFICAND_BITLENGTH + 1, E,
-      CN_DOUBLE_MIN_NORMAL_EXPONENT, True);
+      CN_DOUBLE_MIN_NORMAL_EXPONENT, True, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin
@@ -4249,6 +4296,7 @@ var
   St: TCnFloatConvertStatus;
   ImplicitLeadingOne: Boolean;
   MinNormal, MaxExp, EstExp: Integer;
+  TailAbove, TailBelow: Boolean;
 begin
   if Num.Value.IsZero then
   begin
@@ -4289,12 +4337,12 @@ begin
   T := FLocalBigBinaryPool.Obtain;
   try
     BigBinaryCopy(T, Num);
-    InternalBigBinaryChangeToBitsCount(T, L + 1);
+    InternalBigBinaryChangeToBitsCount(T, L + 1, MinNormal, TailAbove, TailBelow);
 
     M := BigNumberGetUInt64UsingInt64(T.FValue);
     E := L - T.FScale;                          // 无偏二进制指数
 
-    St := InternalAdjustFloatMantissa(M, L + 1, E, MinNormal, ImplicitLeadingOne);
+    St := InternalAdjustFloatMantissa(M, L + 1, E, MinNormal, ImplicitLeadingOne, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin

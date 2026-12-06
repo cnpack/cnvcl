@@ -300,6 +300,8 @@ type
 
     procedure SetString(const Value: string);
     {* 值设为一个字符串，可以是纯数字，或带 / 的分数，或小数。
+       字符串两端的空白被忽略，分数里分子与分母各自的空白也被忽略，
+       因此 ToString 的输出（如 "-827 / 3"）可以原样读回。
        字符串非法（含分母为零）时抛出 ECnBigRationalException，且对象的值保持不变。
 
        参数：
@@ -1183,16 +1185,20 @@ end;
 procedure TCnBigRational.SetString(const Value: string);
 var
   P: Integer;
-  N, D: string;
+  V, N, D: string;
   Num, Den: TCnBigNumber;
 begin
-  P := Pos('/', Value);
+  // 先去掉整个字符串两端的空白，其余规则不变（".5" 仍然非法）
+  V := Trim(Value);
+  P := Pos('/', V);
   if P > 1 then
   begin
     // 先解析到池临时对象，两者都成功后才写回自身，避免分母非法时
     // 分子已被覆盖而对象处于半更新状态。
-    N := Copy(Value, 1, P - 1);
-    D := Copy(Value, P + 1, MaxInt);
+    // ToString 输出的是"分子 / 分母"，斜杠两边带空格，这里去掉分子分母两端的空白，
+    // 让自己能读回自己的输出
+    N := Trim(Copy(V, 1, P - 1));
+    D := Trim(Copy(V, P + 1, MaxInt));
     Num := FLocalBigNumberPool.Obtain;
     Den := FLocalBigNumberPool.Obtain;
     try
@@ -1212,13 +1218,13 @@ begin
   end
   else
   begin
-    P := Pos('.', Value);
+    P := Pos('.', V);
     if P > 1 then
     begin
       // 处理小数点。SetDec 失败时大数对象保持原值不变，先抛异常
       // 再动分母，保证非法输入不产生半更新对象。
-      N := Copy(Value, 1, P - 1);
-      D := Copy(Value, P + 1, MaxInt);
+      N := Copy(V, 1, P - 1);
+      D := Copy(V, P + 1, MaxInt);
       if not FNumerator.SetDec(AnsiString(N + D)) then
         raise ECnBigRationalException.Create(SCnErrorBigRationalStringIsInvalid);
       FDenominator.SetOne;
@@ -1228,7 +1234,7 @@ begin
     end
     else
     begin
-      if not FNumerator.SetDec(AnsiString(Value)) then
+      if not FNumerator.SetDec(AnsiString(V)) then
         raise ECnBigRationalException.Create(SCnErrorBigRationalStringIsInvalid);
       FDenominator.SetOne;
     end;
@@ -1312,7 +1318,7 @@ end;
 
 function TCnBigRational.ToDec(Digits: Integer): string;
 var
-  Remain, Res: TCnBigNumber;
+  Remain, Res, Num, Den: TCnBigNumber;
   I: Integer;
   R: string;
   IsNeg: Boolean;
@@ -1333,18 +1339,27 @@ begin
     Exit;
   end;
 
+  // 用分子分母的绝对值来算，符号最后单独处理。原先直接拿 FNumerator、FDenominator 去除，
+  // 遇到 -3 / -4 这种分子分母同为负的形式就算错；原先还临时调用 Neg 去改对象自身，现在也不用了
+  Num := nil;
+  Den := nil;
   Remain := nil;
   Res := nil;
   IsNeg := IsNegative;
-  if IsNeg then
-    Neg;
 
-  // 基本思想是先除，得到整数部分，如果有余数，就计数加 0 求余
   try
+    Num := FLocalBigNumberPool.Obtain;
+    Den := FLocalBigNumberPool.Obtain;
     Remain := FLocalBigNumberPool.Obtain;
     Res := FLocalBigNumberPool.Obtain;
 
-    BigNumberDiv(Res, Remain, FNumerator, FDenominator);
+    BigNumberCopy(Num, FNumerator);
+    BigNumberCopy(Den, FDenominator);
+    Num.SetNegative(False);
+    Den.SetNegative(False);
+
+    // 基本思想是先除，得到整数部分，如果有余数，就计数加 0 求余
+    BigNumberDiv(Res, Remain, Num, Den);
     Result := Res.ToDec;
     if IsNeg then
       Result := '-' + Result;
@@ -1357,12 +1372,12 @@ begin
     begin
       // Remain * 10，如果够除就商，不够就加 0，下一轮继续乘 10
       Remain.MulWord(10);
-      if BigNumberCompare(Remain, FDenominator) >= 0 then
+      if BigNumberCompare(Remain, Den) >= 0 then
       begin
-        BigNumberDiv(Res, Remain, Remain, FDenominator);
+        BigNumberDiv(Res, Remain, Remain, Den);
         R := R + Res.ToDec;
         if Remain.IsZero then
-          Break;
+          Break;                    // 余数已经是零，后面的位数全是 0
       end
       else
       begin
@@ -1374,8 +1389,8 @@ begin
   finally
     FLocalBigNumberPool.Recycle(Res);
     FLocalBigNumberPool.Recycle(Remain);
-    if IsNeg then
-      Neg;
+    FLocalBigNumberPool.Recycle(Den);
+    FLocalBigNumberPool.Recycle(Num);
   end;
 end;
 
