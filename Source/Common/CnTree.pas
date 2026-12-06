@@ -1698,7 +1698,10 @@ end;
 
 procedure TCnTree.AssignTo(Dest: TPersistent);
 begin
-  if (Self <> Dest) and (Dest is TCnTree) then
+  if Self = Dest then
+    Exit;
+
+  if Dest is TCnTree then
   begin
     TCnTree(Dest).Clear;
     // 完全克隆树节点的结构

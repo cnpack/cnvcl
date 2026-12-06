@@ -61,7 +61,7 @@ uses
 
 const
   CN_BIG_DECIMAL_DEFAULT_PRECISION = 12;
-  {* 大十进制浮点数乘除法的小数点后的默认精度}
+  {* 大十进制浮点数小数点后的默认精度}
 
   CN_BIG_BINARY_DEFAULT_PRECISION  = 32;
   {* 大二进制浮点数小数点后的默认精度}
@@ -4333,7 +4333,7 @@ begin
   else
   begin
     // 要把 Scale 小的也就是小数点靠右因而可能相对较大的 Value，
-    // 乘以 10 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
+    // 乘以 2 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相加，结果的 Scale 取小的
     T := FLocalBigNumberPool.Obtain;
     L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
@@ -4391,7 +4391,7 @@ begin
   else
   begin
     // 要把 Scale 小的也就是小数点靠右因而可能相对较大的 Value，
-    // 乘以 10 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
+    // 乘以 2 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相减，结果的 Scale 取小的
     T := FLocalBigNumberPool.Obtain;
     L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
@@ -4515,6 +4515,7 @@ begin
     if Res.IsZero then
       raise EZeroDivide.Create(SDivByZero);
     Res.SetOne;
+    Result := True;
   end
   else if N > 0 then
   begin

@@ -74,7 +74,7 @@ type
     {* 析构函数}
 
     procedure Clear;
-    {* 安全清除内容，分子分母值也会变为 0，一般用于析构前的敏感数据清除}
+    {* 安全清除内容，分子值变为 0，分母变为 1，一般用于析构前的敏感数据清除}
 
     function IsInt: Boolean; {$IFDEF SUPPORT_INLINE} inline; {$ENDIF}
     {* 是否整数，也就是判断分母是否是正负 1。
@@ -656,8 +656,6 @@ end;
 
 procedure BigRationalAdd(Res: TCnBigRational;
   Num1, Num2: TCnBigRational);
-const
-  SIGN_ARRAY: array[False..True] of Integer = (1, -1);
 var
   M, R, F1, F2, D1, D2: TCnBigNumber;
   B1, B2: Boolean;
@@ -948,6 +946,7 @@ end;
 
 procedure TCnBigRational.Clear;
 begin
+  FDenominator.Clear;
   FDenominator.SetOne;
   FNumerator.Clear;
 end;
