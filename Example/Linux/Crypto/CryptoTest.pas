@@ -308,6 +308,7 @@ function TestBigRationalSetFloatTrailingZeros: Boolean;
 function TestBigRationalZeroNegDenominator: Boolean;
 function TestBigRationalSetStringMalformed: Boolean;
 function TestBigRationalLoadFromMemZeroDenominator: Boolean;
+function TestBigRationalSetValueReduce: Boolean;
 
 // ============================== Matrix =======================================
 
@@ -2290,6 +2291,7 @@ begin
   MyAssert(TestBigRationalSetString, 'TestBigRationalSetString');
   MyAssert(TestBigRationalSetStringMalformed, 'TestBigRationalSetStringMalformed');
   MyAssert(TestBigRationalLoadFromMemZeroDenominator, 'TestBigRationalLoadFromMemZeroDenominator');
+  MyAssert(TestBigRationalSetValueReduce, 'TestBigRationalSetValueReduce');
   MyAssert(TestBigRationalLoadSaveMem, 'TestBigRationalLoadSaveMem');
   MyAssert(TestBigRationalListLoadSaveMem, 'TestBigRationalListLoadSaveMem');
   MyAssert(TestBigRationalCompareNegDenominator, 'TestBigRationalCompareNegDenominator');
@@ -12318,6 +12320,67 @@ begin
     D.Free;
     N.Free;
     Q2.Free;
+    Q.Free;
+  end;
+end;
+
+function TestBigRationalSetValueReduce: Boolean;
+{ 回归用例：两个 SetValue 重载原先只归一“分子为 0”的情形，并不约分。
+  于是 SetValue(4, 2) 存成 4 / 2，IsInt、EqualInt(2) 都返回 False，
+  而按值比较（BigRationalCompare）又说它等于 2，几处说法互相矛盾；
+  SetValue(-3, -4) 还会留下分子分母同为负的形式，ToString 是 -3 / -4。
+  现在 SetValue 与 SetString 一样会约分，并把负号归到分子上。 }
+var
+  Q: TCnBigRational;
+  N, D: TCnBigNumber;
+begin
+  Result := False;
+  Q := nil;
+  N := nil;
+  D := nil;
+  try
+    Q := TCnBigRational.Create;
+    N := TCnBigNumber.Create;
+    D := TCnBigNumber.Create;
+
+    // -------- 大数重载：约分之后各处说法一致 --------
+    N.SetDec('4');
+    D.SetDec('2');
+    Q.SetValue(N, D);
+    if Q.ToString <> '2' then Exit;                 // 未修复时是 4 / 2
+    if not Q.IsInt then Exit;
+    if not Q.EqualInt(2) then Exit;
+
+    N.SetDec('14417828142');
+    Q.SetValue(N, D);
+    D.SetDec('7208914071');
+    if Q.ToString <> '7208914071' then Exit;       // 未修复时是 14417828142 / 2
+    if not Q.EqualInt(D) then Exit;
+
+    // -------- 负号归到分子上，分子为零时分母为 1 --------
+    N.SetDec('-3');
+    D.SetDec('-4');
+    Q.SetValue(N, D);
+    if Q.ToString <> '3 / 4' then Exit;
+    N.SetDec('3');
+    Q.SetValue(N, D);
+    if Q.ToString <> '-3 / 4' then Exit;
+    N.SetDec('0');
+    Q.SetValue(N, D);
+    if Q.ToString <> '0' then Exit;
+
+    // -------- 字符串重载：结果与 SetString 相同 --------
+    Q.SetValue('-3', '-4');
+    if Q.ToString <> '3 / 4' then Exit;            // 未修复时是 -3 / -4
+    Q.SetValue('6', '4');
+    if Q.ToString <> '3 / 2' then Exit;             // 未修复时是 6 / 4
+    Q.SetString('6/4');
+    if Q.ToString <> '3 / 2' then Exit;
+
+    Result := True;
+  finally
+    D.Free;
+    N.Free;
     Q.Free;
   end;
 end;

@@ -278,7 +278,7 @@ type
     }
 
     procedure SetValue(ANumerator: TCnBigNumber; ADenominator: TCnBigNumber); overload;
-    {* 值设为一个分数。
+    {* 值设为一个分数。结果会约分，负号归到分子上，与 SetString 保持一致。
 
        参数：
          ANumerator: TCnBigNumber         - 分子，形式为大数
@@ -288,7 +288,7 @@ type
     }
 
     procedure SetValue(const ANumerator: string; const ADenominator: string); overload;
-    {* 值设为一个分数，数字用字符串的方式输入。
+    {* 值设为一个分数，数字用字符串的方式输入。结果会约分，负号归到分子上。
        字符串非法（含分母为零）时抛出 ECnBigRationalException，且对象的值保持不变。
 
        参数：
@@ -1241,9 +1241,9 @@ begin
     raise ECnBigRationalException.Create(SCnErrorBigRationalDenominatorZero);
   BigNumberCopy(FNumerator, ANumerator);
   BigNumberCopy(FDenominator, ADenominator);
-  // 归一 0/-1 形态，保持分母符号恒为正
-  if FNumerator.IsZero then
-    FDenominator.SetOne;
+  // 约分并归一符号（分母恒为正、分子为零时分母为 1），与 SetString 保持一致。
+  // 不约分的话 4/2 这种形式会让 IsInt、EqualInt 给出与值不符的结果
+  Reduce;
 end;
 
 procedure TCnBigRational.SetValue(const ANumerator, ADenominator: string);
@@ -1263,9 +1263,8 @@ begin
       raise ECnBigRationalException.Create(SCnErrorBigRationalDenominatorZero);
     BigNumberCopy(FNumerator, Num);
     BigNumberCopy(FDenominator, Den);
-    // 归一 0/-1 形态：分子为零时分母置正一
-    if FNumerator.IsZero then
-      FDenominator.SetOne;
+    // 约分并归一符号，与 SetValue(BigNumber, BigNumber)、SetString 保持一致
+    Reduce;
   finally
     FLocalBigNumberPool.Recycle(Den);
     FLocalBigNumberPool.Recycle(Num);
