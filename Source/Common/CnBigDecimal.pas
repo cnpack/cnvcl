@@ -286,7 +286,7 @@ type
     function SaveToMem(Mem: Pointer): Integer;
     {* 将自身状态全部存储于指定内存中，返回占用的字节长度。
        如 Mem 为 nil 则直接返回所需占用字节长度。
-       格式为：4 字节总字节长度 + 有效数字 TCnBigNumber 块 + 4 字节 FScale
+       格式为：4 字节总字节长度 + 4 字节 FScale + 有效数字 TCnBigNumber 块
 
        参数：
          Mem: Pointer                     - 待存储的内存地址
@@ -309,15 +309,16 @@ type
   protected
     function CreateObject: TObject; override;
   public
-    function Obtain: TCnBigDecimal;
+    function Obtain: TCnBigDecimal; reintroduce;
     {* 从对象池获取一个对象，不用时需调用 Recycle 归还。
 
        参数：
-         Num: TCnBigDecimal               - 待归还至池中的对象
+         （无）
 
-       返回值：（无）
+       返回值：TCnBigDecimal              - 返回池中的大十进制浮点数对象
     }
-    procedure Recycle(Num: TCnBigDecimal);
+
+    procedure Recycle(Num: TCnBigDecimal); reintroduce;
     {* 将一个对象归还至对象池。
 
        参数：
@@ -637,7 +638,7 @@ type
     }
 
     function ToString: string; {$IFDEF OBJECT_HAS_TOSTRING} override; {$ENDIF}
-    {* 将大十进制浮点数转换为字符串。
+    {* 将大二进制浮点数转换为字符串。
 
        参数：
          （无）
@@ -660,7 +661,7 @@ type
     function SaveToMem(Mem: Pointer): Integer;
     {* 将自身状态全部存储于指定内存中，返回占用的字节长度。
        如 Mem 为 nil 则直接返回所需占用字节长度。
-       格式为：4 字节总字节长度 + 有效数字 TCnBigNumber 块 + 4 字节 FScale
+       格式为：4 字节总字节长度 + 4 字节 FScale + 有效数字 TCnBigNumber 块
 
        参数：
          Mem: Pointer                     - 待存储的内存地址
@@ -1613,6 +1614,15 @@ begin
   Result := Scale * Num;
 end;
 
+// 两数相减得到的 Scale 的范围检查。不能写成 CheckScaleAddRange(Scale1, -Scale2)：
+// Scale2 为 Low(Integer) 时取负会回绕，溢出就查不出来了
+function CheckScaleSubRange(Scale1, Scale2: Integer): Integer;
+begin
+  if IsInt32SubOverflow(Scale1, Scale2) then
+    raise ECnBigDecimalException.Create(SCnScaleOutOfRange);
+  Result := Scale1 - Scale2;
+end;
+
 // 估算 Value / 10^Scale（IsDecimal）或 Value / 2^Scale 形态值的
 // 二进制最高位指数。十进制时对真实指数有 ±2 以内的估计误差，供各浮点转换在
 // 正式规约前做量级预判，避免对极端 Scale 的输入计算 5^|Scale| 级别的巨量中间结果。
@@ -2029,6 +2039,12 @@ begin
 
   if L = 0 then
     Exit;
+
+  if Num.FValue.IsZero then
+  begin
+    Result := '0';
+    Exit;
+  end;
 
   // 抛弃正负号先
   C := #0;
@@ -2465,7 +2481,7 @@ begin
     // 要把 Scale 大的也就是小数点靠左因而可能相对较小的 Value，
     // 乘以 10 的指数差次幂以对齐小数点，再和另一个比较（无需保持值不变，所以和加减有区别）
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleAddRange(Num1.FScale, -Num2.FScale);
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -2622,7 +2638,7 @@ begin
     // 乘以 10 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相加，结果的 Scale 取小的
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleAddRange(Num1.FScale, -Num2.FScale);
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -2680,7 +2696,7 @@ begin
     // 乘以 10 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相减，结果的 Scale 取小的
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleAddRange(Num1.FScale, -Num2.FScale);
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -2741,7 +2757,7 @@ begin
 
   // 继续除
   S := Num1.FValue.isNegative <> Num2.FValue.IsNegative; // 符号不等结果才负
-  TS := Num1.FScale - Num2.FScale;
+  TS := CheckScaleSubRange(Num1.FScale, Num2.FScale); // 两边 Scale 一正一负时差值可能超出 Integer
 
   if DivPrecision <= 0 then
     DivPrecision := FDefaultDecimalPrecisionDigits;
@@ -3317,11 +3333,11 @@ begin
   P4^ := Result;             // 4 字节总字节长度
 
   Inc(P4);
-  P4^ := FScale;                 // 4 字节 FScale
+  P4^ := FScale;             // 4 字节 FScale
 
   Inc(P4);
   P1 := PByte(P4);
-  FValue.SaveToMem(P1);    // 有效数字
+  FValue.SaveToMem(P1);      // 有效数字
 end;
 
 function TCnBigDecimal.LoadFromMem(Mem: Pointer; Size: Integer): Integer;
@@ -3841,6 +3857,12 @@ begin
   if Num = nil then
     Exit;
 
+  if Num.FValue.IsZero then
+  begin
+    Result := '0';
+    Exit;
+  end;
+
   if Num.FScale = 0 then
   begin
     Result := Num.FValue.ToDec;
@@ -3948,7 +3970,7 @@ begin
     // 要把 Scale 大的也就是小数点靠左因而可能相对较小的 Value，
     // 乘以 2 的指数差次幂以对齐小数点，再和另一个比较（无需保持值不变，所以和加减有区别）
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleAddRange(Num1.FScale, -Num2.FScale);
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -4314,7 +4336,7 @@ begin
     // 乘以 10 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相加，结果的 Scale 取小的
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleAddRange(Num1.FScale, -Num2.FScale);
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -4372,7 +4394,7 @@ begin
     // 乘以 10 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相减，结果的 Scale 取小的
     T := FLocalBigNumberPool.Obtain;
-    L := CheckScaleAddRange(Num1.FScale, -Num2.FScale);
+    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);
 
     try
       if L > 0 then
@@ -4433,7 +4455,7 @@ begin
 
   // 继续除
   S := Num1.FValue.isNegative <> Num2.FValue.IsNegative; // 符号不等结果才负
-  TS := Num1.FScale - Num2.FScale;
+  TS := CheckScaleSubRange(Num1.FScale, Num2.FScale); // 两边 Scale 一正一负时差值可能超出 Integer
 
   if DivPrecision <= 0 then
     DivPrecision := FDefaultBinaryPrecisionDigits;
@@ -4501,13 +4523,19 @@ begin
   end;
 end;
 
-procedure RoundBinaryByMode(Quotient: TCnBigNumber; RemainderSet: Boolean; QWillBeNeg: Boolean;
-  Mode: TCnBigRoundMode);
+// 右移掉 DS 位之后，按 Mode 调整商 Quotient（此时是非负的）：
+//   RemainderSet   - 被丢掉的最高位是 1
+//   RemainderZero  - 被丢掉的位全为 0，商已经是精确值，哪种模式都不能再加 1
+//   QWillBeNeg     - 商的符号是负
+// dr465RoundEven 二进制不支持，直接抛异常
+procedure RoundBinaryByMode(Quotient: TCnBigNumber; RemainderSet, RemainderZero: Boolean;
+  QWillBeNeg: Boolean; Mode: TCnBigRoundMode);
 begin
   case Mode of
     drAwayFromZero:            // 往绝对值大的数取
       begin
-        BigNumberAddWord(Quotient, 1);
+        if not RemainderZero then
+          BigNumberAddWord(Quotient, 1);
       end;
     drTowardsZero:             // 往绝对值小的数取，等于只留整数部分的 Trunc
       begin
@@ -4515,12 +4543,12 @@ begin
       end;
     drCeilingToInfinite:       // 往正无穷大取
       begin
-        if not QWillBeNeg then
+        if (not QWillBeNeg) and (not RemainderZero) then
           BigNumberAddWord(Quotient, 1);
       end;
     drFloorToNegInfinite:      // 往负无穷大取
       begin
-        if QWillBeNeg then
+        if QWillBeNeg and (not RemainderZero) then
           BigNumberAddWord(Quotient, 1);
       end;
     drRound:
@@ -4538,26 +4566,41 @@ function BigBinaryChangeToScale(Res: TCnBigBinary; Num: TCnBigBinary;
 var
   DS: Integer;
   B, Neg: Boolean;
+  T, R: TCnBigNumber;
 begin
   DS := CheckScaleAddRange(Num.FScale, -Scale);
   if DS > 0 then // 新的小数点后的位数比原来少，要除之后舍入
   begin
     Neg := Num.FValue.IsNegative;
-    Num.FValue.SetNegative(False);
 
-    B := Num.FValue.IsBitSet(DS - 1); // 直接获取余数最高位
-    BigNumberCopy(Res.FValue, Num.FValue);
-    Res.FValue.ShiftRight(DS);
+    // 在池临时对象里算，算成了才写回 Res，全程不改 Num 的负号。
+    // RoundBinaryByMode 对 dr465RoundEven 会抛异常，原先先清掉 Num 的负号、事后才还原，
+    // Res 就是 Num 时一旦抛异常，输入就丢了负号
+    T := nil;
+    R := nil;
+    try
+      T := FLocalBigNumberPool.Obtain;
+      R := FLocalBigNumberPool.Obtain;
 
-    // 直接根据右移后的商和余数最高位以及规则决定舍入
-    RoundBinaryByMode(Res.FValue, B, Neg, RoundMode);
+      BigNumberCopy(T, Num.FValue);
+      T.SetNegative(False);
 
-    Res.FScale := Scale;
-    Res.FValue.SetNegative(Neg);
+      B := T.IsBitSet(DS - 1);          // 直接获取余数最高位
+      BigNumberCopy(R, T);
+      BigNumberKeepLowBits(R, DS);      // 只留将被丢掉的 DS 位，全为 0 说明商已是精确值
+      T.ShiftRight(DS);
 
-    if Res <> Num then           // 如果 Num 是独立的，这里要还原其 Neg
-      Num.FValue.SetNegative(Neg);
-    Result := True;
+      // 直接根据右移后的商和余数以及规则决定舍入
+      RoundBinaryByMode(T, B, R.IsZero, Neg, RoundMode);
+
+      BigNumberCopy(Res.FValue, T);
+      Res.FScale := Scale;
+      Res.FValue.SetNegative(Neg);
+      Result := True;
+    finally
+      FLocalBigNumberPool.Recycle(R);
+      FLocalBigNumberPool.Recycle(T);
+    end;
   end
   else // 新的小数点位数比原来还多，简单变换一下就行
   begin
@@ -4581,6 +4624,7 @@ function BigBinaryRoundToDigits(Res: TCnBigBinary; Num: TCnBigBinary;
 var
   DS: Integer;
   B, Neg: Boolean;
+  T, R: TCnBigNumber;
 begin
   Result := False;
   DS := CheckScaleAddRange(Num.FScale, -Digits);
@@ -4600,21 +4644,33 @@ begin
   if DS > 0 then // 新的小数点后的位数得比原来少，才能舍入
   begin
     Neg := Num.FValue.IsNegative;
-    Num.FValue.SetNegative(False);
 
-    B := Num.FValue.IsBitSet(DS - 1); // 直接获取余数最高位
-    BigNumberCopy(Res.FValue, Num.FValue);
-    Res.FValue.ShiftRight(DS);
+    // 同 BigBinaryChangeToScale，在池临时对象里算，不改 Num 的负号
+    T := nil;
+    R := nil;
+    try
+      T := FLocalBigNumberPool.Obtain;
+      R := FLocalBigNumberPool.Obtain;
 
-    // 直接根据右移后的商和余数最高位以及规则决定舍入
-    RoundBinaryByMode(Res.FValue, B, Neg, RoundMode);
+      BigNumberCopy(T, Num.FValue);
+      T.SetNegative(False);
 
-    Res.FScale := Digits;
-    Res.FValue.SetNegative(Neg);
+      B := T.IsBitSet(DS - 1);          // 直接获取余数最高位
+      BigNumberCopy(R, T);
+      BigNumberKeepLowBits(R, DS);      // 只留将被丢掉的 DS 位，全为 0 说明商已是精确值
+      T.ShiftRight(DS);
 
-    if Res <> Num then           // 如果 Num 是独立的，这里要还原其 Neg
-      Num.FValue.SetNegative(Neg);
-    Result := True;
+      // 直接根据右移后的商和余数以及规则决定舍入
+      RoundBinaryByMode(T, B, R.IsZero, Neg, RoundMode);
+
+      BigNumberCopy(Res.FValue, T);
+      Res.FScale := Digits;
+      Res.FValue.SetNegative(Neg);
+      Result := True;
+    finally
+      FLocalBigNumberPool.Recycle(R);
+      FLocalBigNumberPool.Recycle(T);
+    end;
   end
   else
   begin
@@ -4858,11 +4914,11 @@ begin
   P4^ := Result;             // 4 字节总字节长度
 
   Inc(P4);
-  P4^ := FScale;                 // 4 字节 FScale
+  P4^ := FScale;             // 4 字节 FScale
 
   Inc(P4);
   P1 := PByte(P4);
-  FValue.SaveToMem(P1);    // 有效数字
+  FValue.SaveToMem(P1);      // 有效数字
 end;
 
 function TCnBigBinary.LoadFromMem(Mem: Pointer; Size: Integer): Integer;
@@ -4883,10 +4939,10 @@ begin
   if Cardinal(P4^) < Cardinal(SizeOf(Integer) + SizeOf(Integer)) then
     raise ECnBigBinaryException.Create(SCnErrorBigDecimalMemSize);
 
-  Result := P4^;             // 总字节长度
+  Result := P4^;                                           // 总字节长度
   Inc(P4);
 
-  FScale := P4^;                                                  // 4 字节 FScale
+  FScale := P4^;                                           // 4 字节 FScale
   Inc(P4);
   P1 := PByte(P4);
 

@@ -959,7 +959,11 @@ end;
 
 procedure TCnLeaf.AssignTo(Dest: TPersistent);
 begin
-  if (Self <> Dest) and (Dest is TCnLeaf) then
+  // 赋给自身时什么都不做
+  if Self = Dest then
+    Exit;
+
+  if Dest is TCnLeaf then
   begin
     TCnLeaf(Dest).Data := FData;
     TCnLeaf(Dest).Text := FText;

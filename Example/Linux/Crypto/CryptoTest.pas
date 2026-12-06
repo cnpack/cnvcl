@@ -428,6 +428,8 @@ function TestBigDecimalListLoadSaveMem: Boolean;
 function TestBigDecimalRoundToDigitsNoop: Boolean;
 function TestBigBinaryRoundToDigitsNoop: Boolean;
 function TestBigDecimalToFloatRounding: Boolean;
+function TestBigDecimalDivScaleOverflow: Boolean;
+function TestBigDecimalOpScaleLowInteger: Boolean;
 function TestCompareExtendedInfinity: Boolean;
 function TestBigComplexDecimalEulerExp: Boolean;
 function TestBigComplexDecimalEulerExpLarge: Boolean;
@@ -443,6 +445,8 @@ function TestXavierGourdonEuler: Boolean;
 function TestBigBinaryLoadSaveMem: Boolean;
 function TestBigBinaryListLoadSaveMem: Boolean;
 function TestBigBinaryToStringNegative: Boolean;
+function TestBigBinaryRoundExactValue: Boolean;
+function TestBigBinaryRoundEvenExceptionKeepsInput: Boolean;
 
 // ================================ QRCode =====================================
 
@@ -2406,6 +2410,8 @@ begin
   MyAssert(TestBigDecimalRoundToDigitsNoop, 'TestBigDecimalRoundToDigitsNoop');
   MyAssert(TestBigBinaryRoundToDigitsNoop, 'TestBigBinaryRoundToDigitsNoop');
   MyAssert(TestBigDecimalToFloatRounding, 'TestBigDecimalToFloatRounding');
+  MyAssert(TestBigDecimalDivScaleOverflow, 'TestBigDecimalDivScaleOverflow');
+  MyAssert(TestBigDecimalOpScaleLowInteger, 'TestBigDecimalOpScaleLowInteger');
   MyAssert(TestCompareExtendedInfinity, 'TestCompareExtendedInfinity');
   MyAssert(TestBigComplexDecimalEulerExp, 'TestBigComplexDecimalEulerExp');
   MyAssert(TestBigComplexDecimalEulerExpLarge, 'TestBigComplexDecimalEulerExpLarge');
@@ -2421,6 +2427,8 @@ begin
   MyAssert(TestBigBinaryLoadSaveMem, 'TestBigBinaryLoadSaveMem');
   MyAssert(TestBigBinaryListLoadSaveMem, 'TestBigBinaryListLoadSaveMem');
   MyAssert(TestBigBinaryToStringNegative, 'TestBigBinaryToStringNegative');
+  MyAssert(TestBigBinaryRoundExactValue, 'TestBigBinaryRoundExactValue');
+  MyAssert(TestBigBinaryRoundEvenExceptionKeepsInput, 'TestBigBinaryRoundEvenExceptionKeepsInput');
 
 // ================================ QRCode =====================================
 
@@ -9701,6 +9709,7 @@ end;
 function TestBigNumberSquareRootModPrime: Boolean;
 var
   A, P, R: TCnBigNumber;
+  V: Integer;
 begin
   A := BigNumberNew;
   P := BigNumberNew;
@@ -9729,7 +9738,17 @@ begin
 
   A.SetDec('9');
   P.SetDec('25'); // 合数模数，与 TestSquareRoot 对应
+  // 本函数只承诺素数模数。25 是合数，而 9 恰好是模 25 的平方剩余（3 与 22 的平方都是 9），
+  // 这里走的又是随机取 X 的 Lucas 路径，25 个 X 里有 2 个第一次尝试就得到真根，函数返回 True。
+  // 所以不能断言一定返回 False（原先那样写约 8% 的概率随机失败），只断言：
+  // 返回 False，或者返回 True 且结果确实是平方根
   Result := not BigNumberSquareRootModPrime(R, A, P);
+  if not Result then
+  begin
+    // 返回了 True，那结果必须真的是平方根
+    V := StrToInt(R.ToDec()); // 结果在 0..24 之间
+    Result := (V * V) mod 25 = 9;
+  end;
   if not Result then Exit;
 
   A.SetDec('20');
@@ -11543,6 +11562,219 @@ begin
   end;
 
   Result := True;
+end;
+
+function TestBigDecimalDivScaleOverflow: Boolean;
+{ 回归用例：BigDecimalDiv / BigBinaryDiv 里商的 Scale 由 TS := Num1.FScale - Num2.FScale
+  得到，没有查溢出。两个操作数的 Scale 一正一负、相差超出 Integer 范围时 TS 静默回绕，
+  不报错却返回错误结果：
+    - 1e-2000000000 / 1e2000000000 应为 1e-4000000000，修复前得到 Scale = -294967283 的错值；
+    - 反过来相除应为 1e4000000000，修复前得到 0。
+  加减乘比较本来就查了，现在除法也查，抛 ECnBigDecimalException。
+  BigBinaryDiv 里 Scale 检查抛的同样是 ECnBigDecimalException，所以下面都接这个类型。 }
+var
+  A, B, R: TCnBigDecimal;
+  BA, BB, BR: TCnBigBinary;
+  OK: Boolean;
+begin
+  Result := False;
+  A := nil;
+  B := nil;
+  R := nil;
+  BA := nil;
+  BB := nil;
+  BR := nil;
+  try
+    A := TCnBigDecimal.Create;
+    B := TCnBigDecimal.Create;
+    R := TCnBigDecimal.Create;
+    BA := TCnBigBinary.Create;
+    BB := TCnBigBinary.Create;
+    BR := TCnBigBinary.Create;
+
+    // -------- 对照：Scale 的差不超过 Integer 时照常 --------
+    A.SetDec('1e2000000000');
+    B.SetDec('1');
+    if not BigDecimalDiv(R, A, B, 0) then Exit;
+    if BigDecimalCompare(R, A) <> 0 then Exit;
+
+    A.SetDec('1e-2000000000');
+    if not BigDecimalDiv(R, A, B, 0) then Exit;         // 按默认精度截断后是 0
+    if not R.IsZero then Exit;
+
+    // -------- 十进制：溢出的两个方向都要报错，结果对象不被改动 --------
+    A.SetDec('1e-2000000000');
+    B.SetDec('1e2000000000');
+    R.SetDec('555');
+    OK := False;
+    try
+      BigDecimalDiv(R, A, B, 0);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;                               // 未修复时不抛异常，得到错值
+    if R.ToString <> '555' then Exit;
+
+    R.SetDec('555');
+    OK := False;
+    try
+      BigDecimalDiv(R, B, A, 0);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;                               // 未修复时不抛异常，得到 0
+    if R.ToString <> '555' then Exit;
+
+    // Res 就是操作数时，操作数要保持原样
+    OK := False;
+    try
+      BigDecimalDiv(A, A, B, 0);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (A.Scale <> 2000000000) or (not A.Value.IsOne) then Exit;
+
+    // -------- 二进制：2^2000000000 与 2^-2000000000 相除 --------
+    BA.SetDec('1');
+    BA.ShiftLeft(2000000000);                          // 2^2000000000
+    BB.SetDec('1');
+    BB.ShiftRight(2000000000);                         // 2^-2000000000
+    BR.SetDec('555');
+    OK := False;
+    try
+      BigBinaryDiv(BR, BB, BA, 0);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if BR.ToString <> '555' then Exit;
+    if (BB.Scale <> 2000000000) or (not BB.Value.IsOne) then Exit;
+
+    OK := False;
+    try
+      BigBinaryDiv(BR, BA, BB, 0);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+
+    // Res 就是操作数
+    OK := False;
+    try
+      BigBinaryDiv(BA, BA, BB, 0);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (BA.Scale <> -2000000000) or (not BA.Value.IsOne) then Exit;
+
+    // -------- 对照：二进制不溢出的方向照常 --------
+    BB.SetDec('1');
+    if not BigBinaryDiv(BR, BA, BB, 0) then Exit;
+    if BigBinaryCompare(BR, BA) <> 0 then Exit;
+
+    Result := True;
+  finally
+    BR.Free;
+    BB.Free;
+    BA.Free;
+    R.Free;
+    B.Free;
+    A.Free;
+  end;
+end;
+
+function TestBigDecimalOpScaleLowInteger: Boolean;
+{ 回归用例：BigDecimal / BigBinary 的加减比较求 Scale 差时写的是
+  CheckScaleAddRange(S1, -S2)，S2 为 Low(Integer) 时取负回绕，溢出查不出来：
+    - S1 >= 0 时真值超出 Integer，却静默得到一个回绕的负数，之后按错误的方向去移位或乘 10 的幂；
+    - S1 < 0 时真值在范围内，却被误报 Scale Out of Range。
+  现在改用 CheckScaleSubRange，按真正的减法判断。
+  这里只断言前一种：必须报错，操作数保持原样。后一种对十进制数意味着要对齐 21 亿位小数，
+  没法在用例里跑。
+  Low(Integer) 的 Scale 只会来自不查溢出的 ShiftLeft 或者直接给 Scale 属性赋值。 }
+var
+  A, B, R: TCnBigDecimal;
+  BA, BB, BR: TCnBigBinary;
+  I: Integer;
+  OK: Boolean;
+begin
+  Result := False;
+  A := nil;
+  B := nil;
+  R := nil;
+  BA := nil;
+  BB := nil;
+  BR := nil;
+  try
+    A := TCnBigDecimal.Create;
+    B := TCnBigDecimal.Create;
+    R := TCnBigDecimal.Create;
+    BA := TCnBigBinary.Create;
+    BB := TCnBigBinary.Create;
+    BR := TCnBigBinary.Create;
+
+    // -------- 二进制：2^-5 与 2^-2147483648 相比，Scale 差的真值是 2147483653 --------
+    // 放在前面：未修复时这里不报错，用例能很快结束，不会走到下面十进制那条极慢的路径
+    BA.SetDec('1');
+    BA.Scale := 5;
+    BB.SetDec('1');
+    BB.Scale := Low(Integer);
+    for I := 0 to 2 do
+    begin
+      OK := False;
+      try
+        case I of
+          0: BigBinaryCompare(BA, BB);
+          1: BigBinaryAdd(BR, BA, BB);
+          2: BigBinarySub(BR, BA, BB);
+        end;
+      except
+        on E: ECnBigDecimalException do
+          OK := Pos('Scale Out of Range', E.Message) > 0;
+      end;
+      if not OK then Exit;                            // 未修复时不报错
+      if (BA.Scale <> 5) or (BB.Scale <> Low(Integer)) then Exit;
+    end;
+
+    // -------- 十进制：同理 --------
+    A.SetDec('1');
+    A.Scale := 5;
+    B.SetDec('1');
+    B.Scale := Low(Integer);
+    for I := 0 to 2 do
+    begin
+      OK := False;
+      try
+        case I of
+          0: BigDecimalCompare(A, B);
+          1: BigDecimalAdd(R, A, B);
+          2: BigDecimalSub(R, A, B);
+        end;
+      except
+        on E: ECnBigDecimalException do
+          OK := Pos('Scale Out of Range', E.Message) > 0;
+      end;
+      if not OK then Exit;
+      if (A.Scale <> 5) or (B.Scale <> Low(Integer)) then Exit;
+    end;
+
+    Result := True;
+  finally
+    BR.Free;
+    BB.Free;
+    BA.Free;
+    R.Free;
+    B.Free;
+    A.Free;
+  end;
 end;
 
 
@@ -17858,6 +18090,174 @@ begin
     Result := True;
   finally
     B.Free;
+  end;
+end;
+
+// 供下面的回归用例在 BigBinaryChangeToScale 与 BigBinaryRoundToDigits 之间切换
+function BigBinaryTestRoundTo(Dest, Src: TCnBigBinary; D: Integer;
+  RoundMode: TCnBigRoundMode; Kind: Integer): Boolean;
+begin
+  if Kind = 0 then
+    Result := BigBinaryChangeToScale(Dest, Src, D, RoundMode)
+  else
+    Result := BigBinaryRoundToDigits(Dest, Src, D, RoundMode);
+end;
+
+function TestBigBinaryRoundExactValue: Boolean;
+{ 回归用例：BigBinaryChangeToScale / BigBinaryRoundToDigits 舍入时，被丢掉的位全为 0
+  （商已经是精确值），却在远离零 / 向正无穷 / 向负无穷三种模式下仍被加了 1。
+
+  典型现象：24 舍入到 2^-2 得 28，-19160 舍入到 2^-3 得 -19168，0 舍入到 2^-3 得 8。
+  原因是 RoundBinaryByMode 无条件 BigNumberAddWord(Quotient, 1)；十进制版的
+  RoundDecimalByMode 开头有 Remainder.IsZero 的判断，二进制版缺这一步。
+
+  四舍五入只看被丢掉的最高位，朝零不加，这两种模式原本就是对的，一并断言防止回归。 }
+var
+  A, R, E: TCnBigBinary;
+  I, M: Integer;
+  Orig: string;
+const
+  MODES: array[0..4] of TCnBigRoundMode = (drAwayFromZero, drTowardsZero,
+    drCeilingToInfinite, drFloorToNegInfinite, drRound);
+  { 恰好可表示的值与目标精度：舍入到 2^EXPS[I] 之后值不变 }
+  EXACT: array[0..7] of string = ('24', '-24', '24576', '-12288', '-19160', '0', '-0', '0e5');
+  EXPS: array[0..7] of Integer = (-2, -2, -10, -10, -3, -3, -3, -1);
+  { 对照组：确实需要舍入的照常。列依次是远离零、朝零、向正无穷、向负无穷、四舍五入 }
+  SRC: array[0..5] of string = ('12.5', '-12.5', '0.625', '-0.625', '0.375', '-0.375');
+  DIGS: array[0..5] of Integer = (0, 0, 1, 1, 1, 1);
+  EXP: array[0..5, 0..4] of string = (
+    ('13', '12', '13', '12', '13'),
+    ('-13', '-12', '-12', '-13', '-13'),
+    ('1', '0.5', '1', '0.5', '0.5'),
+    ('-1', '-0.5', '-0.5', '-1', '-0.5'),
+    ('0.5', '0', '0.5', '0', '0.5'),
+    ('-0.5', '0', '0', '-0.5', '-0.5'));
+begin
+  Result := False;
+  A := nil;
+  R := nil;
+  E := nil;
+  try
+    A := TCnBigBinary.Create;
+    R := TCnBigBinary.Create;
+    E := TCnBigBinary.Create;
+
+    // -------- 恰好可表示：五种模式下值都不变，输入也不被动 --------
+    for I := Low(EXACT) to High(EXACT) do
+      for M := Low(MODES) to High(MODES) do
+      begin
+        A.SetDec(EXACT[I]);
+        Orig := A.ToString;
+        E.SetDec(Orig);
+
+        R.SetDec('999');
+        if not BigBinaryChangeToScale(R, A, EXPS[I], MODES[M]) then Exit;
+        if BigBinaryCompare(R, E) <> 0 then Exit;         // 未修复时 24 得 28、0 得 8
+        if A.ToString <> Orig then Exit;
+
+        R.SetDec('999');
+        if not BigBinaryRoundToDigits(R, A, EXPS[I], MODES[M]) then Exit;
+        if BigBinaryCompare(R, E) <> 0 then Exit;
+        if A.ToString <> Orig then Exit;
+
+        // Res 就是 Num 是文档允许的用法
+        A.SetDec(EXACT[I]);
+        if not BigBinaryChangeToScale(A, A, EXPS[I], MODES[M]) then Exit;
+        if BigBinaryCompare(A, E) <> 0 then Exit;
+
+        A.SetDec(EXACT[I]);
+        if not BigBinaryRoundToDigits(A, A, EXPS[I], MODES[M]) then Exit;
+        if BigBinaryCompare(A, E) <> 0 then Exit;
+      end;
+
+    // -------- 对照组：确实要舍入的照常 --------
+    for I := Low(SRC) to High(SRC) do
+      for M := Low(MODES) to High(MODES) do
+      begin
+        A.SetDec(SRC[I]);
+        R.SetDec('999');
+        if not BigBinaryChangeToScale(R, A, DIGS[I], MODES[M]) then Exit;
+        if R.ToString <> EXP[I, M] then Exit;
+
+        R.SetDec('999');
+        if not BigBinaryRoundToDigits(R, A, DIGS[I], MODES[M]) then Exit;
+        if R.ToString <> EXP[I, M] then Exit;
+      end;
+
+    Result := True;
+  finally
+    E.Free;
+    R.Free;
+    A.Free;
+  end;
+end;
+
+function TestBigBinaryRoundEvenExceptionKeepsInput: Boolean;
+{ 回归用例：TCnBigBinary 不支持 dr465RoundEven，需要舍入时抛 ECnBigBinaryException。
+  修复前 BigBinaryChangeToScale / BigBinaryRoundToDigits 先把 Num 的负号清掉再去舍入，
+  抛异常后没有还原：
+    - 输入 -1.75 变成 1.75；
+    - Res 就是 Num 时，值也被改了（-1.75 变成 0.25）；
+    - Res 独立时，Res 被写进了半截结果（555 变成 1）。
+  现在全程在池临时对象里算，抛异常时 Num 与 Res 都保持调用前的状态。 }
+var
+  A, R, Dest: TCnBigBinary;
+  I, M, Alias: Integer;
+  OK: Boolean;
+  Orig: string;
+const
+  { 需要舍入的输入与目标精度。24、-24 舍入到 2^-2 恰好可表示，同样走舍入分支并抛异常 }
+  CASES: array[0..3] of string = ('-1.75', '1.75', '24', '-24');
+  DIGS: array[0..3] of Integer = (0, 0, -2, -2);
+begin
+  Result := False;
+  A := nil;
+  R := nil;
+  try
+    A := TCnBigBinary.Create;
+    R := TCnBigBinary.Create;
+
+    // -------- M 为 0 走 ChangeToScale，为 1 走 RoundToDigits；Alias 为 1 时 Res 就是 Num --------
+    for I := Low(CASES) to High(CASES) do
+      for M := 0 to 1 do
+        for Alias := 0 to 1 do
+        begin
+          A.SetDec(CASES[I]);
+          Orig := A.ToString;
+          R.SetDec('555');                              // 给个可辨识的初值
+          if Alias = 0 then
+            Dest := R
+          else
+            Dest := A;
+
+          OK := False;
+          try
+            BigBinaryTestRoundTo(Dest, A, DIGS[I], dr465RoundEven, M);
+          except
+            on E: ECnBigBinaryException do
+              OK := True;
+          end;
+          if not OK then Exit;
+
+          if A.ToString <> Orig then Exit;              // 未修复时 -1.75 变成 1.75
+          if (Alias = 0) and (R.ToString <> '555') then Exit;   // 未修复时 555 变成 1
+        end;
+
+    // -------- 不需要舍入时不抛异常，值不变 --------
+    A.SetDec('-1.75');
+    R.SetDec('999');
+    if not BigBinaryChangeToScale(R, A, 2, dr465RoundEven) then Exit;
+    if R.ToString <> '-1.75' then Exit;
+    if A.ToString <> '-1.75' then Exit;
+
+    A.SetDec('-1.75');
+    if not BigBinaryRoundToDigits(A, A, 3, dr465RoundEven) then Exit;
+    if A.ToString <> '-1.75' then Exit;
+
+    Result := True;
+  finally
+    R.Free;
+    A.Free;
   end;
 end;
 

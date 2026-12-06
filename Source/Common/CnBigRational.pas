@@ -259,11 +259,11 @@ type
        返回值：（无）
     }
 
-    procedure SetIntValue(Value: Cardinal); overload;
+    procedure SetIntValue(Value: Integer); overload;
     {* 值设为一个整数。
 
        参数：
-         Value: Cardinal                  - 待设置的整数
+         Value: Integer                   - 待设置的整数
 
        返回值：（无）
     }
@@ -1124,9 +1124,9 @@ begin
     ReduceBigNumber(FNumerator, FDenominator);
 end;
 
-procedure TCnBigRational.SetIntValue(Value: Cardinal);
+procedure TCnBigRational.SetIntValue(Value: Integer);
 begin
-  FNumerator.SetWord(Value);
+  FNumerator.SetInteger(Value);
   FDenominator.SetOne;
 end;
 
