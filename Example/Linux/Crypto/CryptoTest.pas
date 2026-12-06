@@ -311,6 +311,9 @@ function TestBigRationalLoadFromMemZeroDenominator: Boolean;
 function TestBigRationalSetValueReduce: Boolean;
 function TestBigRationalToDecNegativeDenominator: Boolean;
 function TestBigRationalSetStringReadback: Boolean;
+function TestBigRationalSetFloatDigits: Boolean;
+function TestBigRationalToDecNoNegativeZero: Boolean;
+function TestBigRationalSetStringGrammar: Boolean;
 
 // ============================== Matrix =======================================
 
@@ -439,6 +442,9 @@ function TestBigDecimalLoadFromMemAtomic: Boolean;
 function TestBigDecimalRoundWideValue: Boolean;
 function TestBigDecimalToFloatSubnormal: Boolean;
 function TestBigDecimalSqrtLowPrecision: Boolean;
+function TestBigDecimalDivPrecisionOverflow: Boolean;
+function TestBigDecimalCompareFarScale: Boolean;
+function TestBigDecimalAddScaleGapLimit: Boolean;
 function TestCompareExtendedInfinity: Boolean;
 function TestBigComplexDecimalEulerExp: Boolean;
 function TestBigComplexDecimalEulerExpLarge: Boolean;
@@ -458,6 +464,7 @@ function TestBigBinaryRoundExactValue: Boolean;
 function TestBigBinaryRoundEvenExceptionKeepsInput: Boolean;
 function TestBigBinaryShiftScaleOverflow: Boolean;
 function TestBigBinaryRoundWideValue: Boolean;
+function TestBigBinaryShiftCapacity: Boolean;
 
 // ================================ QRCode =====================================
 
@@ -2298,6 +2305,9 @@ begin
   MyAssert(TestBigRationalSetValueReduce, 'TestBigRationalSetValueReduce');
   MyAssert(TestBigRationalToDecNegativeDenominator, 'TestBigRationalToDecNegativeDenominator');
   MyAssert(TestBigRationalSetStringReadback, 'TestBigRationalSetStringReadback');
+  MyAssert(TestBigRationalSetFloatDigits, 'TestBigRationalSetFloatDigits');
+  MyAssert(TestBigRationalToDecNoNegativeZero, 'TestBigRationalToDecNoNegativeZero');
+  MyAssert(TestBigRationalSetStringGrammar, 'TestBigRationalSetStringGrammar');
   MyAssert(TestBigRationalLoadSaveMem, 'TestBigRationalLoadSaveMem');
   MyAssert(TestBigRationalListLoadSaveMem, 'TestBigRationalListLoadSaveMem');
   MyAssert(TestBigRationalCompareNegDenominator, 'TestBigRationalCompareNegDenominator');
@@ -2432,6 +2442,9 @@ begin
   MyAssert(TestBigDecimalRoundWideValue, 'TestBigDecimalRoundWideValue');
   MyAssert(TestBigDecimalToFloatSubnormal, 'TestBigDecimalToFloatSubnormal');
   MyAssert(TestBigDecimalSqrtLowPrecision, 'TestBigDecimalSqrtLowPrecision');
+  MyAssert(TestBigDecimalDivPrecisionOverflow, 'TestBigDecimalDivPrecisionOverflow');
+  MyAssert(TestBigDecimalCompareFarScale, 'TestBigDecimalCompareFarScale');
+  MyAssert(TestBigDecimalAddScaleGapLimit, 'TestBigDecimalAddScaleGapLimit');
   MyAssert(TestCompareExtendedInfinity, 'TestCompareExtendedInfinity');
   MyAssert(TestBigComplexDecimalEulerExp, 'TestBigComplexDecimalEulerExp');
   MyAssert(TestBigComplexDecimalEulerExpLarge, 'TestBigComplexDecimalEulerExpLarge');
@@ -2451,6 +2464,7 @@ begin
   MyAssert(TestBigBinaryRoundEvenExceptionKeepsInput, 'TestBigBinaryRoundEvenExceptionKeepsInput');
   MyAssert(TestBigBinaryShiftScaleOverflow, 'TestBigBinaryShiftScaleOverflow');
   MyAssert(TestBigBinaryRoundWideValue, 'TestBigBinaryRoundWideValue');
+  MyAssert(TestBigBinaryShiftCapacity, 'TestBigBinaryShiftCapacity');
 
 // ================================ QRCode =====================================
 
@@ -11865,6 +11879,386 @@ begin
   end;
 end;
 
+function TestBigDecimalDivPrecisionOverflow: Boolean;
+{ 回归用例：BigDecimalDiv / BigBinaryDiv 要保证 DivPrecision 位小数，得把被除数放大
+  10^(或 2^)(DivPrecision + 1 + 两边 Scale 的差) 倍。放大倍数超过 CN_BIGDECIMAL_MAX_DIV_EXPAND
+  （100 万）时，原先退化成只保证 DivPrecision + 2 位有效数字，却照常返回 True：
+  1e2000000 / 9 的 200 万位里只有 15 位是对的。现在保证不了精度就抛异常，Res 保持不变；
+  除得尽（商是精确的）的照常返回。 }
+var
+  A, B, R: TCnBigDecimal;
+  BA, BB, BR: TCnBigBinary;
+  OK: Boolean;
+begin
+  Result := False;
+  A := nil;
+  B := nil;
+  R := nil;
+  BA := nil;
+  BB := nil;
+  BR := nil;
+  try
+    A := TCnBigDecimal.Create;
+    B := TCnBigDecimal.Create;
+    R := TCnBigDecimal.Create;
+    BA := TCnBigBinary.Create;
+    BB := TCnBigBinary.Create;
+    BR := TCnBigBinary.Create;
+
+    // -------- 十进制：除不尽的抛异常，Res 不变 --------
+    B.SetDec('9');
+    A.SetDec('1e2000000');
+    R.SetDec('555');
+    OK := False;
+    try
+      BigDecimalDiv(R, A, B, 0);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Division Precision Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;                             // 未修复时不抛异常，只有约 15 位是对的
+    if R.ToString <> '555' then Exit;
+
+    A.SetDec('1e100000000');
+    R.SetDec('555');
+    OK := False;
+    try
+      BigDecimalDiv(R, A, B, 0);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Division Precision Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if R.ToString <> '555' then Exit;
+
+    // Res 就是操作数时，操作数保持原样
+    A.SetDec('1e2000000');
+    OK := False;
+    try
+      BigDecimalDiv(A, A, B, 0);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Division Precision Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (A.Scale <> -2000000) or (not A.Value.IsOne) then Exit;
+
+    // 除数超过 18 位、又除不尽的同样报错
+    A.SetDec('1e2000000');
+    B.SetDec('123456789012345678901234567890');
+    R.SetDec('555');
+    OK := False;
+    try
+      BigDecimalDiv(R, A, B, 0);
+    except
+      on E: ECnBigDecimalException do
+        OK := Pos('Division Precision Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if R.ToString <> '555' then Exit;
+
+    // -------- 十进制：除得尽的，商是精确的，照常返回 --------
+    B.SetDec('1');
+    A.SetDec('1e2000000000');
+    if not BigDecimalDiv(R, A, B, 0) then Exit;
+    if BigDecimalCompare(R, A) <> 0 then Exit;
+
+    A.SetDec('3e2000000');
+    B.SetDec('2');
+    if not BigDecimalDiv(R, A, B, 0) then Exit;      // 1.5e2000000 = 15 * 10^1999999
+    if (R.Value.ToDec <> '15') or (R.Scale <> -1999999) then Exit;
+
+    A.SetDec('-1e2000000');
+    B.SetDec('8');
+    if not BigDecimalDiv(R, A, B, 0) then Exit;      // -1.25e1999999 = -125 * 10^1999997
+    if (R.Value.ToDec <> '-125') or (R.Scale <> -1999997) then Exit;
+    if not R.IsNegative then Exit;
+
+    A.SetDec('123456789012345678901234567890e2000000');
+    B.SetDec('12345678901234567890123456789');
+    if not BigDecimalDiv(R, A, B, 0) then Exit;      // 正好是 10 倍，除数超过 18 位也能除尽
+    if (R.Value.ToDec <> '10') or (R.Scale <> -2000000) then Exit;
+
+    // -------- 二进制：除不尽的抛异常，Res 不变 --------
+    BA.SetDec('1');
+    BA.ShiftLeft(2000000);                           // 2^2000000
+    BB.SetDec('3');
+    BR.SetDec('555');
+    OK := False;
+    try
+      BigBinaryDiv(BR, BA, BB, 0);
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Division Precision Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;                             // 未修复时不抛异常，只有约 34 个二进制位是对的
+    if BR.ToString <> '555' then Exit;
+
+    BA.SetDec('5');
+    BA.ShiftLeft(2000000);                           // 5 * 2^2000000，除以 6 除不尽
+    BB.SetDec('6');
+    OK := False;
+    try
+      BigBinaryDiv(BR, BA, BB, 0);
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Division Precision Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if BR.ToString <> '555' then Exit;
+
+    // Res 就是操作数时，操作数保持原样
+    BA.SetDec('1');
+    BA.ShiftLeft(2000000);
+    BB.SetDec('3');
+    OK := False;
+    try
+      BigBinaryDiv(BA, BA, BB, 0);
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Division Precision Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (BA.Scale <> -2000000) or (not BA.Value.IsOne) then Exit;
+
+    // -------- 二进制：除得尽 --------
+    BA.SetDec('3');
+    BA.ShiftLeft(2000000);                           // 3 * 2^2000000
+    BB.SetDec('2');
+    if not BigBinaryDiv(BR, BA, BB, 0) then Exit;    // 3 * 2^1999999
+    if (BR.Value.ToDec <> '3') or (BR.Scale <> -1999999) then Exit;
+
+    BA.SetDec('1');
+    BA.ShiftLeft(2000000);
+    BB.SetDec('128');
+    if not BigBinaryDiv(BR, BA, BB, 0) then Exit;    // 2^1999993
+    if (BR.Value.ToDec <> '1') or (BR.Scale <> -1999993) then Exit;
+
+    // 负数
+    BA.SetDec('-3');
+    BA.ShiftLeft(2000000);                           // -3 * 2^2000000
+    BB.SetDec('2');
+    if not BigBinaryDiv(BR, BA, BB, 0) then Exit;    // -3 * 2^1999999
+    if (BR.Value.ToDec <> '-3') or (BR.Scale <> -1999999) then Exit;
+
+    BA.SetDec('-1');
+    BA.ShiftLeft(2000000);
+    BB.SetDec('3');
+    OK := False;
+    try
+      BigBinaryDiv(BR, BA, BB, 0);
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Division Precision Out of Range', E.Message) > 0;
+    end;
+    if not OK then Exit;
+
+    Result := True;
+  finally
+    BR.Free;
+    BB.Free;
+    BA.Free;
+    R.Free;
+    B.Free;
+    A.Free;
+  end;
+end;
+
+function TestBigDecimalCompareFarScale: Boolean;
+{ 回归用例：BigDecimalCompare / BigBinaryCompare 在 Scale 不同时，直接把一边乘以 10^Δ
+  （二进制是左移 Δ 位）对齐小数点，量级差得远时也照样乘：Compare(1e-10000000, 1) 要 11 秒。
+  二进制的 Scale 差超过大数容量时移位还会失败，Compare(2^600000000, 1) 返回 0。
+  现在先比最高位所在的指数，不同就不用对齐；相同的才对齐了比。 }
+var
+  A, B: TCnBigDecimal;
+  BA, BB: TCnBigBinary;
+  T0: TDateTime;
+begin
+  Result := False;
+  A := nil;
+  B := nil;
+  BA := nil;
+  BB := nil;
+  try
+    A := TCnBigDecimal.Create;
+    B := TCnBigDecimal.Create;
+    BA := TCnBigBinary.Create;
+    BB := TCnBigBinary.Create;
+
+    // -------- 十进制：量级差得远，结果要对，而且不能再花几秒去乘 10^Δ --------
+    A.SetDec('1e-10000000');
+    B.SetDec('1');
+    T0 := Now;
+    if BigDecimalCompare(A, B) <> -1 then Exit;
+    if BigDecimalCompare(B, A) <> 1 then Exit;
+    if BigDecimalCompare(A, 1) <> -1 then Exit;      // Int64 重载
+    if BigDecimalCompare(A, 1.0) <> -1 then Exit;    // Extended 重载
+    A.SetDec('-1e-10000000');
+    if BigDecimalCompare(A, B) <> -1 then Exit;
+    if BigDecimalCompare(A, -1.0) <> 1 then Exit;    // -1e-10000000 大于 -1
+    if BigDecimalCompare(B, A) <> 1 then Exit;
+    B.SetDec('-1');
+    A.SetDec('-1e10000000');
+    if BigDecimalCompare(A, B) <> -1 then Exit;      // 两个都是负数，绝对值大的反而小
+    if BigDecimalCompare(A, -1) <> -1 then Exit;
+    A.SetDec('-1e-10000000');
+    if BigDecimalCompare(A, B) <> 1 then Exit;
+    if BigDecimalCompare(A, -1.0) <> 1 then Exit;
+    if Now - T0 > 1500 / MSecsPerDay then Exit;      // 未修复时头一次比较就要 11 秒
+
+    // -------- 十进制：最高位的指数相同、Scale 不同的，还是要对齐了比 --------
+    A.SetDec('1.0000000000');
+    B.SetDec('1');
+    if BigDecimalCompare(A, B) <> 0 then Exit;
+    A.SetDec('100e-2');
+    if BigDecimalCompare(A, B) <> 0 then Exit;
+    A.SetDec('12345e-3');                            // 12.345
+    B.SetDec('1234e-2');                             // 12.34
+    if BigDecimalCompare(A, B) <> 1 then Exit;
+    if BigDecimalCompare(B, A) <> -1 then Exit;
+    A.SetDec('9999e-3');                             // 9.999
+    B.SetDec('10');
+    if BigDecimalCompare(A, B) <> -1 then Exit;
+    A.SetDec('-12345e-3');
+    B.SetDec('-1234e-2');
+    if BigDecimalCompare(A, B) <> -1 then Exit;
+    if BigDecimalCompare(B, A) <> 1 then Exit;
+    A.SetDec('-9999e-3');
+    B.SetDec('-10');
+    if BigDecimalCompare(A, B) <> 1 then Exit;
+    B.SetDec('9999e-3');
+    if BigDecimalCompare(A, B) <> -1 then Exit;
+
+    // -------- 二进制 --------
+    BA.SetDec('1');
+    BA.ShiftLeft(600000000);                         // 2^600000000
+    BB.SetDec('1');
+    if BigBinaryCompare(BA, BB) <> 1 then Exit;      // 未修复时返回 0
+    if BigBinaryCompare(BB, BA) <> -1 then Exit;
+    if BigBinaryCompare(BA, 1) <> 1 then Exit;       // Int64 重载
+    if BigBinaryCompare(BA, 1.0) <> 1 then Exit;     // Extended 重载
+    BA.SetDec('-1');
+    BA.ShiftLeft(600000000);
+    if BigBinaryCompare(BA, BB) <> -1 then Exit;
+    if BigBinaryCompare(BB, BA) <> 1 then Exit;
+    BA.SetDec('1');
+    BA.ShiftRight(600000000);                        // 2^-600000000
+    if BigBinaryCompare(BA, BB) <> -1 then Exit;
+    BA.SetDec('-1');
+    BA.ShiftRight(600000000);
+    if BigBinaryCompare(BA, BB) <> -1 then Exit;
+
+    // 最高位的指数相同、Scale 不同的
+    BA.SetDec('3');
+    BA.ShiftLeft(10);                                // 3072
+    BB.SetDec('3072');
+    if BigBinaryCompare(BA, BB) <> 0 then Exit;
+    BB.SetDec('3073');
+    if BigBinaryCompare(BA, BB) <> -1 then Exit;
+    BA.SetDec('-3');
+    BA.ShiftLeft(10);
+    BB.SetDec('-3073');
+    if BigBinaryCompare(BA, BB) <> 1 then Exit;
+
+    Result := True;
+  finally
+    BB.Free;
+    BA.Free;
+    B.Free;
+    A.Free;
+  end;
+end;
+
+function TestBigDecimalAddScaleGapLimit: Boolean;
+{ 回归用例：BigDecimalAdd / BigDecimalSub 在两边 Scale 不同时，要把一边乘以 10 的 Scale 差次幂
+  来对齐小数点。结果是精确的，但耗时和内存随 Scale 差增长：1 + 1e-4000000 要 6 秒，
+  Scale 差到 21 亿时要几个小时、约 1 GB 内存。
+  现在 Scale 差超过 CN_BIGDECIMAL_MAX_DIV_EXPAND（100 万）就抛 ECnBigDecimalException，Res 保持不变；
+  上限以内照常精确。BigBinaryAdd / BigBinarySub 只是移位，不受影响。 }
+
+  function RaisesGap(Dest, X, Y: TCnBigDecimal; DoAdd: Boolean): Boolean;
+  begin
+    Result := False;
+    try
+      if DoAdd then
+        BigDecimalAdd(Dest, X, Y)
+      else
+        BigDecimalSub(Dest, X, Y);
+    except
+      on E: ECnBigDecimalException do
+        Result := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+  end;
+
+var
+  A, B, R: TCnBigDecimal;
+  BA, BB, BR: TCnBigBinary;
+begin
+  Result := False;
+  A := nil;
+  B := nil;
+  R := nil;
+  BA := nil;
+  BB := nil;
+  BR := nil;
+  try
+    A := TCnBigDecimal.Create;
+    B := TCnBigDecimal.Create;
+    R := TCnBigDecimal.Create;
+    BA := TCnBigBinary.Create;
+    BB := TCnBigBinary.Create;
+    BR := TCnBigBinary.Create;
+
+    // -------- 上限以内（正好 100 万）：照常，结果精确 --------
+    A.SetDec('1');
+    B.SetDec('1e-1000000');
+    if not BigDecimalAdd(R, A, B) then Exit;        // 1.000…01，小数点后 100 万位
+    if (R.Scale <> 1000000) or (R.Value.GetBitsCount <> 3321929) then Exit;   // 10^1000000 + 1
+    if not BigDecimalSub(R, B, A) then Exit;        // -0.999…9
+    if (R.Scale <> 1000000) or (R.Value.GetBitsCount <> 3321929) then Exit;   // 10^1000000 - 1
+    if not R.IsNegative then Exit;
+
+    // -------- 超过上限（100 万零 1）：抛异常，Res 不变 --------
+    B.SetDec('1e-1000001');
+    R.SetDec('555');
+    if not RaisesGap(R, A, B, True) then Exit;      // 未修复时要算 0.6 秒，然后返回精确值
+    if R.ToString <> '555' then Exit;
+    R.SetDec('555');
+    if not RaisesGap(R, B, A, True) then Exit;      // 另一个方向
+    if R.ToString <> '555' then Exit;
+    R.SetDec('555');
+    if not RaisesGap(R, A, B, False) then Exit;
+    if R.ToString <> '555' then Exit;
+    R.SetDec('555');
+    if not RaisesGap(R, B, A, False) then Exit;
+    if R.ToString <> '555' then Exit;
+
+    // Res 就是操作数时，操作数保持原样
+    if not RaisesGap(B, B, A, True) then Exit;
+    if (B.Scale <> 1000001) or (not B.Value.IsOne) then Exit;
+
+    // -------- 对照：比较不受影响；二进制的加减只是移位，也不受影响 --------
+    if BigDecimalCompare(A, B) <> 1 then Exit;
+
+    BA.SetDec('1');
+    BB.SetDec('1');
+    BigBinaryShiftRight(BB, 1000001);               // 2^-1000001
+    if not BigBinaryAdd(BR, BA, BB) then Exit;      // (2^1000001 + 1) * 2^-1000001
+    if (BR.Value.GetBitsCount <> 1000002) or (BR.Scale <> 1000001) then Exit;
+    if not BigBinarySub(BR, BA, BB) then Exit;      // (2^1000001 - 1) * 2^-1000001
+    if (BR.Value.GetBitsCount <> 1000001) or (BR.Scale <> 1000001) then Exit;
+
+    Result := True;
+  finally
+    BR.Free;
+    BB.Free;
+    BA.Free;
+    R.Free;
+    B.Free;
+    A.Free;
+  end;
+end;
+
 function TestBigDecimalOpScaleLowInteger: Boolean;
 { 回归用例：BigDecimal / BigBinary 的加减比较求 Scale 差时写的是
   CheckScaleAddRange(S1, -S2)，S2 为 Low(Integer) 时取负回绕，溢出查不出来：
@@ -12391,7 +12785,6 @@ begin
     if not RaisesInvalid(R, '1.2.3') then Exit;   // 小数分支曾忽略 SetDec 返回值
     if not RaisesInvalid(R, 'abc') then Exit;
     if not RaisesInvalid(R, '') then Exit;
-    if not RaisesInvalid(R, '.5') then Exit;
     if not RaisesInvalid(R, '1/2/3') then Exit;   // 分子解析成功后分母非法，须整体不写回
     if not RaisesInvalid(R, '3/x') then Exit;
     if not RaisesInvalid(R, '1/') then Exit;
@@ -12600,6 +12993,10 @@ begin
 end;
 
 function TestBigRationalSetStringReadback: Boolean;
+{ 回归用例：ToString 输出的是“分子 / 分母”，斜杠两边带空格，原先 SetString 读不回自己的输出
+  （SetString(R.ToString) 抛 ECnBigRationalException）。现在字符串两端的空白被忽略，
+  分数里分子、分母各自的空白也被忽略；非法输入抛异常时对象的值保持不变。
+  接受哪些写法另见 TestBigRationalSetStringGrammar。 }
 
   function Accepts(R: TCnBigRational; const S: string): Boolean;
   begin
@@ -12641,9 +13038,8 @@ begin
     Q.SetString(' -7 ');
     if Q.ToString <> '-7' then Exit;
 
-    // -------- 其余规则不变：这些仍然非法，抛异常时值保持不变 --------
+    // -------- 这些仍然非法，抛异常时值保持不变 --------
     Q.SetString('9/9');
-    if Accepts(Q, ' .5 ') then Exit;                // 与 ".5" 一致
     if Accepts(Q, '1 /') then Exit;
     if Accepts(Q, '/2') then Exit;
     if Accepts(Q, '- 1/2') then Exit;
@@ -12653,6 +13049,297 @@ begin
 
     Result := True;
   finally
+    Q.Free;
+  end;
+end;
+
+function TestBigRationalSetFloatDigits: Boolean;
+{ 回归用例：SetFloat 原先用 FloatToDecimal 取 18 位十进制有效数字，但它在 FPC 上最多给 17 位、
+  末位还不准：SetFloat(1/3) 得 33333333333333333 / 100000000000000000，
+  SetFloat(Sqrt(2)) 得 282842712474619 / 200000000000000。
+  现在用 CnFloat 的拆数例程直接取出尾数和指数：整数是精确值，带小数的四舍五入到 18 位有效数字。 }
+var
+  Q, R: TCnBigRational;
+  V: Extended;
+  D: Double;
+  S: string;
+  I: Integer;
+  OK: Boolean;
+begin
+  Result := False;
+  Q := nil;
+  R := nil;
+  try
+    Q := TCnBigRational.Create;
+    R := TCnBigRational.Create;
+
+    // -------- Double 传进来：53 位尾数，舍入到 18 位就是它自己 --------
+    D := 0.1;                                      // Double 里是 0.1000000000000000055…
+    Q.SetFloat(D);
+    if Q.ToString <> '50000000000000003 / 500000000000000000' then Exit;
+    D := 1 / 3;                                    // Double 里是 0.3333333333333333148…
+    Q.SetFloat(D);
+    if Q.ToString <> '66666666666666663 / 200000000000000000' then Exit;
+    D := -0.1;
+    Q.SetFloat(D);
+    if Q.ToString <> '-50000000000000003 / 500000000000000000' then Exit;
+
+    // -------- Extended 是 10 字节时：64 位尾数，同样舍入到 18 位 --------
+    if SizeOf(Extended) > CN_EXTENDED_SIZE_8 then
+    begin
+      V := 1;
+      V := V / 3;
+      Q.SetFloat(V);
+      if Q.ToString <> '333333333333333333 / 1000000000000000000' then Exit;  // 未修复时只有 17 位
+      V := -V;
+      Q.SetFloat(V);
+      if Q.ToString <> '-333333333333333333 / 1000000000000000000' then Exit;
+
+      V := Sqrt(2);
+      Q.SetFloat(V);
+      if Q.ToString <> '28284271247461901 / 20000000000000000' then Exit;      // 未修复时只有 16 位
+
+      // 舍入之后成了整数：分母是 1，分子要补上少算的 10 的幂
+      V := 9223372036854775808.0;                  // 2^63
+      V := (V + 1) / 2;                            // 4611686018427387904.5，18 位有效数字是 4611686018427387900
+      Q.SetFloat(V);
+      if Q.ToString <> '4611686018427387900' then Exit;
+
+      // 进位：1 - 2^-64 = 0.99999999999999999994…，18 位有效数字进成 1
+      V := 5.42101086242752217e-20;                // 2^-64
+      V := 1 - V;
+      Q.SetFloat(V);
+      if Q.ToString <> '1' then Exit;
+
+      // 整数是精确值，不止 18 位
+      V := 9223372036854775808.0;
+      V := V + 1;
+      Q.SetFloat(V);
+      if Q.ToString <> '9223372036854775809' then Exit;
+
+      // 很小的数：1e-4000 舍入到 18 位有效数字就是 1 / 10^4000。
+      // 1e-4000 超出 Double 的范围，字面量要由编译器转换成 Extended，精度没有保证，
+      // 所以用整数和逐次除以 2 精确地构造：V = M * 2^-13350，M 约等于 2^13350 / 10^4000
+      V := 5629140832093995744;
+      for I := 1 to 13350 do
+        V := V / 2;
+      Q.SetFloat(V);
+      S := '1/1';                                  // 1 / 10^4000
+      for I := 1 to 4000 do
+        S := S + '0';
+      R.SetString(S);
+      if BigRationalCompare(Q, R) <> 0 then Exit;
+    end;
+
+    // -------- 无穷大和非数不能用有理数表示 --------
+    OK := False;
+    try
+      Q.SetFloat(ExtendedInfinity);
+    except
+      on E: ECnBigRationalException do
+        OK := True;
+    end;
+    if not OK then Exit;
+
+    OK := False;
+    try
+      Q.SetFloat(ExtendedNan);
+    except
+      on E: ECnBigRationalException do
+        OK := True;
+    end;
+    if not OK then Exit;
+
+    Result := True;
+  finally
+    R.Free;
+    Q.Free;
+  end;
+end;
+
+function TestBigRationalToDecNoNegativeZero: Boolean;
+{ 回归用例：负的纯小数调 ToDec(0) 时，整数部分是 0，负号照样加上去，输出 "-0"；
+  BigRationalToBigDecimal(…, 0) 跟着得到负零。
+  现在结果是 0 又一位小数都不留时不加负号。 }
+var
+  Q: TCnBigRational;
+  A: TCnBigDecimal;
+begin
+  Result := False;
+  Q := nil;
+  A := nil;
+  try
+    Q := TCnBigRational.Create;
+    A := TCnBigDecimal.Create;
+
+    Q.SetString('-1/8');
+    if Q.ToDec(0) <> '0' then Exit;                // 未修复时是 -0
+    if Q.ToDec(4) <> '-0.125' then Exit;           // 留了小数位，负号照旧
+    if Q.ToDec(1) <> '-0.1' then Exit;
+    if not Q.IsNegative then Exit;                 // 值本身还是负的
+
+    Q.SetString('-5/4');
+    if Q.ToDec(0) <> '-1' then Exit;               // 整数部分不为 0，负号照旧
+
+    Q.SetString('-8/2');
+    if Q.ToDec(0) <> '-4' then Exit;
+
+    BigRationalToBigDecimal(A, Q, 0);
+    if A.ToString <> '-4' then Exit;
+
+    Q.SetString('-1/8');
+    BigRationalToBigDecimal(A, Q, 0);
+    if A.ToString <> '0' then Exit;                // 未修复时是 -0
+    if A.IsNegative then Exit;
+
+    Result := True;
+  finally
+    A.Free;
+    Q.Free;
+  end;
+end;
+
+// TestBigRationalSetStringGrammar 用。每行：输入 <TAB> 期望的 ToString 结果，期望为空表示必须被拒绝
+const
+  RATIONAL_SETSTRING_GRAMMAR_CASES: array[0..31] of string = (
+  '.5'#9'1 / 2',
+  '-.5'#9'-1 / 2',
+  '+.5'#9'1 / 2',
+  '+5'#9'5',
+  '-.25'#9'-1 / 4',
+  '1,000'#9'1000',
+  '1,234,567.5'#9'2469135 / 2',
+  '1.5e-3'#9'3 / 2000',
+  '2E3'#9'2000',
+  '1.25e+2'#9'125',
+  '.5e1'#9'5',
+  '5.'#9'',
+  '-5.'#9'',
+  '1,00'#9'',
+  '1e'#9'',
+  '+3/4'#9'3 / 4',
+  '-3/-4'#9'3 / 4',
+  '1 / -2'#9'-1 / 2',
+  '1.5/2.5'#9'3 / 5',
+  '1,000/8'#9'125',
+  '1e2/8'#9'25 / 2',
+  '  +1.5 '#9'3 / 2',
+  // 后面几行考察约分：分子分母里的因子 2、5 要和 10 的幂约掉
+  '2.50'#9'5 / 2',
+  '4e-1'#9'2 / 5',
+  '25e-1'#9'5 / 2',
+  '40/64'#9'5 / 8',
+  '0.0009765625'#9'1 / 1024',
+  '1000000000000000000000e-5'#9'10000000000000000',      // 10^16
+  '1.5e-7/2.5e-9'#9'60',
+  '12.5/2.5'#9'5',
+  '0.000'#9'0',
+  '-0/5'#9'0');
+
+// TestBigRationalSetStringGrammar 用：和 TCnBigDecimal.SetDec 对照的串，
+// 两处对同一个串要么都接受、要么都拒绝，都接受时值要相等
+const
+  RATIONAL_SETSTRING_COMPARE_CASES: array[0..23] of string = (
+  '.5', '-.5', '+.5', '+5', '5.', '-5.', '1,000', '1,00', '10,000', '1234,567',
+  '1e5', '1E-5', '1e', '1e+', '+', '-', '', '1 2', '1.2.3', '0', '007', '-0', '.', '1.5e2.5');
+
+function TestBigRationalSetStringGrammar: Boolean;
+{ 回归用例：SetString 原先自己一套写法，和 TCnBigDecimal.SetDec 正好相反：拒绝 .5、+.5、+5、
+  带分节逗号和带指数的写法，却接受 5.。现在每一部分都按 BigNumberParseDecText 的统一规则解析，
+  写法和 TCnBigDecimal.SetDec 一样，斜杠两边的分子分母也一样。
+  有理数没有指数可存，要把 10 的幂真正算出来，所以小数位数的绝对值超过 100 万时报错。 }
+var
+  Q, Q2: TCnBigRational;
+  A: TCnBigDecimal;
+  I, P: Integer;
+  S, Expect: string;
+  OK1, OK2: Boolean;
+begin
+  Result := False;
+  Q := nil;
+  Q2 := nil;
+  A := nil;
+  try
+    Q := TCnBigRational.Create;
+    Q2 := TCnBigRational.Create;
+    A := TCnBigDecimal.Create;
+
+    for I := Low(RATIONAL_SETSTRING_GRAMMAR_CASES) to High(RATIONAL_SETSTRING_GRAMMAR_CASES) do
+    begin
+      P := Pos(#9, RATIONAL_SETSTRING_GRAMMAR_CASES[I]);
+      S := Copy(RATIONAL_SETSTRING_GRAMMAR_CASES[I], 1, P - 1);
+      Expect := Copy(RATIONAL_SETSTRING_GRAMMAR_CASES[I], P + 1, MaxInt);
+
+      Q.SetString('5/7');
+      OK1 := False;
+      try
+        Q.SetString(S);
+        OK1 := True;
+      except
+        on E: ECnBigRationalException do
+          OK1 := False;
+      end;
+
+      if Expect = '' then
+      begin
+        if OK1 then Exit;                          // 5. 原先被接受，现在和 TCnBigDecimal.SetDec 一样拒绝
+        if Q.ToString <> '5 / 7' then Exit;        // 被拒绝时值保持不变
+      end
+      else
+      begin
+        if not OK1 then Exit;                      // .5、+5、1,000、指数这些原先都被拒绝
+        if Q.ToString <> Expect then Exit;
+      end;
+    end;
+
+    // -------- 和 TCnBigDecimal.SetDec 对照 --------
+    for I := Low(RATIONAL_SETSTRING_COMPARE_CASES) to High(RATIONAL_SETSTRING_COMPARE_CASES) do
+    begin
+      S := RATIONAL_SETSTRING_COMPARE_CASES[I];
+      Q.SetString('5/7');
+      OK1 := False;
+      try
+        Q.SetString(S);
+        OK1 := True;
+      except
+        on E: ECnBigRationalException do
+          OK1 := False;
+      end;
+      OK2 := A.SetDec(S);
+      if OK1 <> OK2 then Exit;
+      if OK1 then
+      begin
+        BigDecimalToBigRational(Q2, A);
+        if BigRationalCompare(Q, Q2) <> 0 then Exit;
+      end;
+    end;
+
+    // -------- 小数位数的绝对值超过 100 万：报错，值不变 --------
+    Q.SetString('5/7');
+    OK1 := False;
+    try
+      Q.SetString('1e-1000001');
+    except
+      on E: ECnBigRationalException do
+        OK1 := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK1 then Exit;
+    if Q.ToString <> '5 / 7' then Exit;
+
+    OK1 := False;
+    try
+      Q.SetString('1e1000001');
+    except
+      on E: ECnBigRationalException do
+        OK1 := Pos('Scale Out of Range', E.Message) > 0;
+    end;
+    if not OK1 then Exit;
+    if Q.ToString <> '5 / 7' then Exit;
+
+    Result := True;
+  finally
+    A.Free;
+    Q2.Free;
     Q.Free;
   end;
 end;
@@ -18980,6 +19667,136 @@ begin
     Result := True;
   finally
     B.Free;
+  end;
+end;
+
+function TestBigBinaryShiftCapacity: Boolean;
+{ 回归用例：对齐小数点、转成十进制字符串、取整数部分时都要把有效数字左移，位数超过大数容量
+  （536870848 位）时移位会失败，原先没人看返回值：ToString(2^600000000) 输出 "1"，
+  1 + 2^-600000000 得 2 × 2^-600000000，TruncTo(2^600000000) 得 1。
+  现在移位失败时抛出 ECnBigBinaryException，目标对象保持不变。 }
+var
+  BA, BB, BC, BR: TCnBigBinary;
+  N: TCnBigNumber;
+  S: string;
+  OK: Boolean;
+begin
+  Result := False;
+  BA := nil;
+  BB := nil;
+  BC := nil;
+  BR := nil;
+  N := nil;
+  try
+    BA := TCnBigBinary.Create;
+    BB := TCnBigBinary.Create;
+    BC := TCnBigBinary.Create;
+    BR := TCnBigBinary.Create;
+    N := TCnBigNumber.Create;
+
+    // -------- 转成十进制字符串：整数部分的位数超过容量 --------
+    BA.SetDec('1');
+    BA.ShiftLeft(600000000);                         // 2^600000000
+    OK := False;
+    try
+      S := BA.ToString;
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Number Too Large', E.Message) > 0;
+    end;
+    if not OK then Exit;                             // 未修复时输出 "1"
+
+    // -------- 加减：对齐小数点要左移 600000000 位 --------
+    BB.SetDec('1');
+    BB.ShiftRight(600000000);                        // 2^-600000000
+    BC.SetDec('1');
+    BR.SetDec('555');
+    OK := False;
+    try
+      BigBinaryAdd(BR, BC, BB);
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Number Too Large', E.Message) > 0;
+    end;
+    if not OK then Exit;                             // 未修复时得 2 × 2^-600000000
+    if BR.ToString <> '555' then Exit;
+
+    OK := False;
+    try
+      BigBinaryAdd(BR, BB, BC);
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Number Too Large', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if BR.ToString <> '555' then Exit;
+
+    OK := False;
+    try
+      BigBinarySub(BR, BC, BB);
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Number Too Large', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if BR.ToString <> '555' then Exit;
+
+    OK := False;
+    try
+      BigBinarySub(BR, BB, BC);
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Number Too Large', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if BR.ToString <> '555' then Exit;
+
+    // Res 就是操作数时，操作数保持原样
+    OK := False;
+    try
+      BigBinaryAdd(BB, BB, BC);
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Number Too Large', E.Message) > 0;
+    end;
+    if not OK then Exit;
+    if (BB.Scale <> 600000000) or (not BB.Value.IsOne) then Exit;
+
+    // -------- 取整数部分 --------
+    N.SetDec('555');
+    OK := False;
+    try
+      BigBinaryTruncTo(N, BA);
+    except
+      on E: ECnBigBinaryException do
+        OK := Pos('Number Too Large', E.Message) > 0;
+    end;
+    if not OK then Exit;                             // 未修复时得到 1
+    if N.ToDec <> '555' then Exit;
+
+    // -------- 没超过容量的照常 --------
+    BA.SetDec('1');
+    BA.ShiftLeft(100000);                            // 2^100000，30103 位十进制
+    S := BA.ToString;
+    if (Length(S) <> 30103) or (Copy(S, 1, 20) <> '99900209301438450794') then Exit;
+    BB.SetDec('1');
+    BB.ShiftRight(100000);                           // 2^-100000
+    if not BigBinaryAdd(BR, BA, BB) then Exit;       // (2^200000 + 1) * 2^-100000
+    if (BR.Value.GetBitsCount <> 200001) or (BR.Scale <> 100000) then Exit;
+    if not BigBinaryTruncTo(N, BA) then Exit;
+    if N.GetBitsCount <> 100001 then Exit;
+    BA.SetDec('-1');
+    BA.ShiftLeft(100000);
+    if not BigBinaryTruncTo(N, BA) then Exit;        // 负数取整数部分还是负的
+    if (N.GetBitsCount <> 100001) or (not N.IsNegative) then Exit;
+
+    Result := True;
+  finally
+    N.Free;
+    BR.Free;
+    BC.Free;
+    BB.Free;
+    BA.Free;
   end;
 end;
 

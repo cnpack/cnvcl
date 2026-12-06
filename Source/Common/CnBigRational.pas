@@ -299,10 +299,13 @@ type
     }
 
     procedure SetString(const Value: string);
-    {* 值设为一个字符串，可以是纯数字，或带 / 的分数，或小数。
-       字符串两端的空白被忽略，分数里分子与分母各自的空白也被忽略，
-       因此 ToString 的输出（如 "-827 / 3"）可以原样读回。
-       字符串非法（含分母为零）时抛出 ECnBigRationalException，且对象的值保持不变。
+    {* 值设为一个字符串：可以是一个十进制数，也可以是“分子 / 分母”。
+       字符串两端和斜杠两边的空白被忽略，因此 ToString 的输出（如 "-827 / 3"）可以原样读回。
+       每一部分都按 BigNumberParseDecText 的统一规则解析，写法和 TCnBigDecimal.SetDec 一样：
+       可选的正负号、数字、可选的小数点、可选的指数，整数部分允许三位一节的分节逗号。
+       例如 ".5"、"+1.5"、"1,000"、"1.5e-3"、"1.5 / 2.5" 都可以。
+       字符串非法（含分母为零）、或者小数位数的绝对值超过 100 万时抛出 ECnBigRationalException，
+       且对象的值保持不变。结果会约分，负号归到分子上。
 
        参数：
          const Value: string              - 待设置的字符串
@@ -311,7 +314,9 @@ type
     }
 
     procedure SetFloat(AFloat: Extended);
-    {* 值设为一个浮点数，把浮点数的有效数字和指数拆开处理。
+    {* 值设为一个浮点数：直接拆出尾数和指数。整数是精确值，带小数的四舍五入到
+       18 位十进制有效数字。
+       无穷大和非数不能用有理数表示，抛出 ECnBigRationalException。
 
        参数：
          AFloat: Extended                 - 待设置的浮点数
@@ -621,11 +626,20 @@ resourcestring
   SCnErrorBigRationalDivideByZero = 'Divide by Zero.';
   SCnErrorBigRationalMemSize = 'Memory Size Error.';
   SCnErrorBigRationalStringIsInvalid = 'Invalid Rational String.';
+  SCnErrorBigRationalScaleOutOfRange = 'Scale Out of Range.';
 
 const
   // 序列化 BigNumber 块的最小长度（4 长度 + 2 标志 + 4 数据长度）
   CN_MIN_BIGNUMBER_MEM_SIZE = SizeOf(Byte) + SizeOf(Byte) +
     SizeOf(Integer) + SizeOf(Integer);
+
+  // SetString 里小数位数（小数点后的位数减去指数）的绝对值上限。
+  // 有理数没有指数可存，要把 10 的幂真正算出来，所以位数不能没有限制
+  CN_BIGRATIONAL_MAX_DECIMAL_SCALE = 1000000;
+
+  // 10 或 5 的幂的指数不到这个数时逐段乘常量更快；达到之后用快速幂算出幂再乘一次。
+  // 取值与 CnBigDecimal 里的 CN_BIGDECIMAL_FAST_POWER_EXPONENT 相同
+  CN_BIGRATIONAL_FAST_POWER_EXPONENT = 2048;
 
 var
   FLocalBigRationalPool: TCnBigRationalPool = nil;
@@ -1132,42 +1146,224 @@ begin
   FDenominator.SetOne;
 end;
 
+// 给大数乘上 5 的 Power 次幂（Power >= 0）。指数不到 CN_BIGRATIONAL_FAST_POWER_EXPONENT 时
+// 一次乘 5^13，剩下的逐位乘，比 PowerWord 快得多（后者光起步就要一两微秒）；
+// 指数大时逐段乘的耗时随位数平方增长，改成先用快速幂算出 5^Power 再乘一次
+procedure BigRationalMulPower5(Num: TCnBigNumber; Power: Integer);
+var
+  P5: TCnBigNumber;
+begin
+  if Power >= CN_BIGRATIONAL_FAST_POWER_EXPONENT then
+  begin
+    P5 := nil;
+    try
+      P5 := FLocalBigNumberPool.Obtain;
+      P5.SetWord(5);
+      if not P5.PowerWord(Power) or not BigNumberMul(Num, Num, P5) then
+        raise ECnBigRationalException.Create(SCnErrorBigRationalScaleOutOfRange);
+    finally
+      FLocalBigNumberPool.Recycle(P5);
+    end;
+    Exit;
+  end;
+
+  while Power >= 13 do
+  begin
+    BigNumberMulWord(Num, 1220703125);               // 5^13
+    Dec(Power, 13);
+  end;
+  while Power > 0 do
+  begin
+    BigNumberMulWord(Num, 5);
+    Dec(Power);
+  end;
+end;
+
+// 给大数乘上 10 的 Power 次幂（Power >= 0），同上
+procedure BigRationalMulPower10(Num: TCnBigNumber; Power: Integer);
+var
+  P10: TCnBigNumber;
+begin
+  if Power >= CN_BIGRATIONAL_FAST_POWER_EXPONENT then
+  begin
+    P10 := nil;
+    try
+      P10 := FLocalBigNumberPool.Obtain;
+      P10.SetWord(10);
+      if not P10.PowerWord(Power) or not BigNumberMul(Num, Num, P10) then
+        raise ECnBigRationalException.Create(SCnErrorBigRationalScaleOutOfRange);
+    finally
+      FLocalBigNumberPool.Recycle(P10);
+    end;
+    Exit;
+  end;
+
+  while Power >= 9 do
+  begin
+    BigNumberMulWord(Num, 1000000000);               // 10^9
+    Dec(Power, 9);
+  end;
+  while Power > 0 do
+  begin
+    BigNumberMulWord(Num, 10);
+    Dec(Power);
+  end;
+end;
+
+// 去掉 Num 里的因子 2 和因子 5，各最多去掉 Limit 个，实际去掉的个数记在 A、B 里。
+// 分母是 10 的幂时能约掉的只有这两种因子，这样不必对两个大数求最大公约数
+procedure BigRationalStrip2And5(Num: TCnBigNumber; Limit: Integer;
+  var A, B: Integer);
+var
+  I: Integer;
+begin
+  A := 0;
+  B := 0;
+  if Num.IsZero then
+    Exit;
+
+  // 因子 2 的个数就是最低位的 1 在第几位
+  I := 0;
+  while not Num.IsBitSet(I) do
+    Inc(I);
+  if I > Limit then
+    I := Limit;
+  A := I;
+  if I > 0 then
+    BigNumberShiftRight(Num, Num, I);
+
+  while (B < Limit) and (BigNumberModWord(Num, 5) = 0) do
+  begin
+    BigNumberDivWord(Num, 5);
+    Inc(B);
+  end;
+end;
+
 procedure TCnBigRational.SetFloat(AFloat: Extended);
 var
-  F: TFloatRec;
-  I, L: Integer;
+  N: Boolean;
+  E, I, L, D, Drop, A, B: Integer;
+  S: TUInt64;
+  X: Int64;
+  P10, Rm: TCnBigNumber;
 begin
-  // Inf/NaN 不能用有理数表示：若不拦截，FloatToDecimal 会返回空 Digits 且
-  // Exponent=9999，下面的循环将构造约 10^9999 的巨量中间值，白白消耗 CPU/内存。
+  // Inf/NaN 不能用有理数表示。若不拦截，下面会把无穷大的指数字段当成真实指数去算
   if ExtendedIsInfinite(AFloat) or ExtendedIsNan(AFloat) then
     raise ECnBigRationalException.Create(SInvalidOp);
 
   if AFloat = 0 then
   begin
-    // FloatToDecimal(0) 返回空 Digits 且 Exponent=0，按下方逻辑会得到错误的 1/1，直接短路为零
     SetZero;
     Exit;
   end;
 
-  // 分离出符号位、有效数字与指数
-  FloatToDecimal(F, AFloat, fvExtended, 18, 9999);
+  P10 := nil;
+  Rm := nil;
+  try
+    // 用 CnFloat 的拆数例程直接取出尾数和指数：值 = S * 2^E。原先用 FloatToDecimal 取
+    // 18 位十进制有效数字，但它给的位数因编译器而异（FPC 上最多 17 位，且末位不准）
+    ExtractFloatExtended(AFloat, N, E, S);
+    if SizeOf(Extended) = CN_EXTENDED_SIZE_8 then
+      L := CN_DOUBLE_SIGNIFICAND_BITLENGTH
+    else
+      L := CN_EXTENDED_SIGNIFICAND_BITLENGTH;
+    Dec(E, L);                 // 值 = S * 2^E
+    I := GetUInt64LowBits(S);  // 去掉尾数末尾的零
+    if I > 0 then
+    begin
+      S := S shr I;
+      Inc(E, I);
+    end;
 
-  L := StrLen(PAnsiChar(@F.Digits[0]));
-  // 分母是 10 的 L - F.Exponent 次方，分子读 Digits；当 Exponent > L 时，
-  // 说明 FloatToDecimal 返回的是剥离尾随零的最短表示（如 1000 -> "1"/E=4），
-  // 此时须给分子乘 10^(Exponent - L)，否则倍率被静默丢失
-  FDenominator.SetOne;
-  FNumerator.SetDec(PAnsiChar(@F.Digits[0]));
-  FNumerator.SetNegative(F.Negative);
-  if F.Exponent > L then
-  begin
-    for I := 1 to F.Exponent - L do
-      FNumerator.MulWord(10);
-  end
-  else
-    for I := 1 to L - F.Exponent do
-      FDenominator.MulWord(10);
-  Reduce;
+    BigNumberSetUInt64UsingInt64(FNumerator, S);
+    if E >= 0 then
+    begin
+      // 整数，直接是精确值
+      if E > 0 then
+        FNumerator.ShiftLeft(E);
+      FDenominator.SetOne;
+    end
+    else
+    begin
+      // 值 = S / 2^(-E) = S * 5^(-E) / 10^(-E)。分子超过 18 位时四舍五入到 18 位有效数字
+      E := -E;
+      BigRationalMulPower5(FNumerator, E);
+      Drop := E;                   // 值 = FNumerator / 10^Drop
+      D := BigNumberGetTenPrecision2(FNumerator);
+      if D > 18 then
+      begin
+        // BigNumberGetTenPrecision2 给的位数只会偏大、不会偏小：比 10^(D - 1) 小的话就是 D - 1 位
+        P10 := FLocalBigNumberPool.Obtain;
+        P10.SetOne;
+        BigRationalMulPower10(P10, D - 1);
+        if BigNumberCompare(FNumerator, P10) < 0 then
+          Dec(D);
+
+        // 丢掉 D - 18 位，四舍五入
+        P10.SetOne;
+        BigRationalMulPower10(P10, D - 18);
+        Rm := FLocalBigNumberPool.Obtain;
+        BigNumberDiv(FNumerator, Rm, FNumerator, P10);
+        Rm.ShiftLeftOne;
+        if BigNumberCompare(Rm, P10) >= 0 then    // 余数不小于除数的一半就进位
+          BigNumberAddWord(FNumerator, 1);
+        Drop := Drop - (D - 18);
+
+        // 999...9 进位成了 1000...0：这时分子是 10^18，要再丢一位
+        X := FNumerator.GetInt64;
+        if X >= 1000000000000000000 then
+        begin
+          Dec(Drop);
+          FNumerator.SetInt64(X div 10);
+        end;
+      end;
+
+      if Drop <= 0 then
+      begin
+        // 舍入之后分子比 10^Drop 还大：值是整数，分母是 1，分子补上 10^(-Drop)
+        FDenominator.SetOne;
+        if Drop < 0 then
+          BigRationalMulPower10(FNumerator, -Drop);
+      end
+      else
+      begin
+        // 约分：分母是 10 的幂，能约掉的只有分子里的因子 2 和 5，各最多约 Drop 个。
+        // 分子不超过 18 位，用整数运算就够了，不必求最大公约数
+        X := FNumerator.GetInt64;
+        A := 0;
+        while (A < Drop) and ((X mod 2) = 0) do
+        begin
+          X := X div 2;
+          Inc(A);
+        end;
+        B := 0;
+        while (B < Drop) and ((X mod 5) = 0) do
+        begin
+          X := X div 5;
+          Inc(B);
+        end;
+        FNumerator.SetInt64(X);
+
+        // 分母：10^Drop / (2^A * 5^B) = 2^(Drop - A) * 5^(Drop - B)
+        FDenominator.SetOne;
+        if A > B then
+        begin
+          BigRationalMulPower10(FDenominator, Drop - A);
+          BigRationalMulPower5(FDenominator, A - B);
+        end
+        else
+        begin
+          BigRationalMulPower10(FDenominator, Drop - B);
+          for I := 1 to B - A do
+            BigNumberMulWord(FDenominator, 2);
+        end;
+      end;
+    end;
+    FNumerator.SetNegative(N);
+  finally
+    FLocalBigNumberPool.Recycle(Rm);
+    FLocalBigNumberPool.Recycle(P10);
+  end;
 end;
 
 procedure TCnBigRational.SetIntValue(Value: TCnBigNumber);
@@ -1184,61 +1380,111 @@ end;
 
 procedure TCnBigRational.SetString(const Value: string);
 var
-  P: Integer;
-  V, N, D: string;
-  Num, Den: TCnBigNumber;
+  V, N, D: string;                 // 去掉空白后的整串、分子部分、分母部分
+  DN, DD: string;                  // 解析出来的分子、分母的数字串
+  P, SN, SD, A, B, I: Integer;
+  S: Int64;
+  NegN, NegD: Boolean;
 begin
-  // 先去掉整个字符串两端的空白，其余规则不变（".5" 仍然非法）
+  // 整串、分子、分母各自的空白都不要。没有斜杠时 N 是整串，D 不用
   V := Trim(Value);
   P := Pos('/', V);
-  if P > 1 then
+  if P > 0 then
   begin
-    // 先解析到池临时对象，两者都成功后才写回自身，避免分母非法时
-    // 分子已被覆盖而对象处于半更新状态。
-    // ToString 输出的是"分子 / 分母"，斜杠两边带空格，这里去掉分子分母两端的空白，
-    // 让自己能读回自己的输出
     N := Trim(Copy(V, 1, P - 1));
     D := Trim(Copy(V, P + 1, MaxInt));
-    Num := FLocalBigNumberPool.Obtain;
-    Den := FLocalBigNumberPool.Obtain;
-    try
-      if not Num.SetDec(AnsiString(N)) then
-        raise ECnBigRationalException.Create(SCnErrorBigRationalStringIsInvalid);
-      if not Den.SetDec(AnsiString(D)) then
-        raise ECnBigRationalException.Create(SCnErrorBigRationalStringIsInvalid);
-      if Den.IsZero then
-        raise ECnBigRationalException.Create(SCnErrorBigRationalDenominatorZero);
-      BigNumberCopy(FNumerator, Num);
-      BigNumberCopy(FDenominator, Den);
-      Reduce;
-    finally
-      FLocalBigNumberPool.Recycle(Den);
-      FLocalBigNumberPool.Recycle(Num);
-    end;
   end
   else
+    N := V;
+
+  // 每一部分都按 BigNumberParseDecText 的统一规则解析，和 TCnBigDecimal.SetDec 接受的写法一样。
+  // 先全部解析成数字串和小数位数，都合法了才去动对象本身
+  NegN := False;
+  NegD := False;
+  DN := '';
+  DD := '';
+  SN := 0;
+  SD := 0;
+  if not BigNumberParseDecText(N, NegN, DN, SN) then
+    raise ECnBigRationalException.Create(SCnErrorBigRationalStringIsInvalid);
+  if P > 0 then
   begin
-    P := Pos('.', V);
-    if P > 1 then
+    if not BigNumberParseDecText(D, NegD, DD, SD) then
+      raise ECnBigRationalException.Create(SCnErrorBigRationalStringIsInvalid);
+
+    // 分母是 0：数字串全是 0。趁还没动对象先拒绝
+    I := 1;
+    while (I <= Length(DD)) and (DD[I] = '0') do
+      Inc(I);
+    if I > Length(DD) then
+      raise ECnBigRationalException.Create(SCnErrorBigRationalDenominatorZero);
+  end;
+
+  // 值 = 分子 / 分母 = (DN * 10^-SN) / (DD * 10^-SD) = (DN / DD) * 10^-(SN - SD)
+  S := Int64(SN) - Int64(SD);
+  if (S > CN_BIGRATIONAL_MAX_DECIMAL_SCALE) or (S < -CN_BIGRATIONAL_MAX_DECIMAL_SCALE) then
+    raise ECnBigRationalException.Create(SCnErrorBigRationalScaleOutOfRange);
+
+  // 超过这个位数的数字串大数放不下，SetDec 会失败
+  if (Length(DN) > (MaxInt - 8) div 4) or (Length(DD) > (MaxInt - 8) div 4) then
+    raise ECnBigRationalException.Create(SCnErrorBigRationalStringIsInvalid);
+
+  // 分子是 0：数字串全是 0。值就是 0，不用再算
+  I := 1;
+  while (I <= Length(DN)) and (DN[I] = '0') do
+    Inc(I);
+  if I > Length(DN) then
+  begin
+    SetZero;
+    Exit;
+  end;
+
+  // 到这里输入已经全部合法，下面只是写回和约分
+  FNumerator.SetDec(AnsiString(DN));
+  FDenominator.SetOne;
+  if P > 0 then
+  begin
+    FDenominator.SetDec(AnsiString(DD));
+    ReduceBigNumber(FNumerator, FDenominator);   // 先约掉分子分母之间的公约数，这时还没乘 10 的幂
+  end;
+
+  // 剩下 10^-S 这一项。分子或分母里的因子 2、5 能和它约掉的先约掉
+  if S > 0 then
+  begin
+    // 值 = 分子 / (分母 * 10^S)。分子去掉 A 个 2、B 个 5 之后，分母是
+    //   分母 * 2^(S-A) * 5^(S-B) = 10^(S-A) * 5^(A-B)（A > B 时）或 10^(S-B) * 2^(B-A)
+    BigRationalStrip2And5(FNumerator, Integer(S), A, B);
+    if A > B then
     begin
-      // 处理小数点。SetDec 失败时大数对象保持原值不变，先抛异常
-      // 再动分母，保证非法输入不产生半更新对象。
-      N := Copy(V, 1, P - 1);
-      D := Copy(V, P + 1, MaxInt);
-      if not FNumerator.SetDec(AnsiString(N + D)) then
-        raise ECnBigRationalException.Create(SCnErrorBigRationalStringIsInvalid);
-      FDenominator.SetOne;
-      for P := 1 to Length(D) do
-        FDenominator.MulWord(10);
-      Reduce;
+      // 10^(S - A) * 5^(A - B)
+      BigRationalMulPower10(FDenominator, Integer(S) - A);
+      BigRationalMulPower5(FDenominator, A - B);
     end
     else
     begin
-      if not FNumerator.SetDec(AnsiString(V)) then
-        raise ECnBigRationalException.Create(SCnErrorBigRationalStringIsInvalid);
-      FDenominator.SetOne;
+      // 10^(S - B) * 2^(B - A)
+      BigRationalMulPower10(FDenominator, Integer(S) - B);
+      BigNumberShiftLeft(FDenominator, FDenominator, B - A);
+    end;
+  end
+  else if S < 0 then
+  begin
+    // 值 = 分子 * 10^(-S) / 分母，和上面对称
+    BigRationalStrip2And5(FDenominator, Integer(-S), A, B);
+    if A > B then
+    begin
+      BigRationalMulPower10(FNumerator, Integer(-S) - A);
+      BigRationalMulPower5(FNumerator, A - B);
+    end
+    else
+    begin
+      BigRationalMulPower10(FNumerator, Integer(-S) - B);
+      BigNumberShiftLeft(FNumerator, FNumerator, B - A);
     end;
   end;
+
+  // 两个负号互相抵消（分子不为 0）
+  FNumerator.SetNegative(NegN <> NegD);
 end;
 
 procedure TCnBigRational.SetValue(ANumerator, ADenominator: TCnBigNumber);
@@ -1361,7 +1607,8 @@ begin
     // 基本思想是先除，得到整数部分，如果有余数，就计数加 0 求余
     BigNumberDiv(Res, Remain, Num, Den);
     Result := Res.ToDec;
-    if IsNeg then
+    // 负的纯小数一位小数都不留时，整数部分是 0，不能输出 "-0"
+    if IsNeg and (not Res.IsZero or (Digits > 0)) then
       Result := '-' + Result;
 
     if Remain.IsZero or (Digits <= 0) then

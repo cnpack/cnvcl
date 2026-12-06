@@ -433,9 +433,9 @@ type
     }
 
     function LoadFromMem(Mem: Pointer; Size: Integer = 0): Integer;
-    {* 从指定内存地址中读取整个列表的自身状态，返回读取的字节长度。
-       Size > 0 时内部检测是否超过 Size，超过则抛异常。
-       如 Size 为 0 则按对象内部规则往前读取，不检查是否超界。
+    {* 从指定内存地址中读取整个列表的自身状态，返回读取的字节长度。Mem 为 nil 时返回 0。
+       与单个对象的 LoadFromMem 不同，这里 Size 必须大于 0：Size 为 0、放不下 4 字节的
+       个数头、或者内容超出 Size 时抛出 ECnBigDecimalException。
 
        参数：
          Mem: Pointer                     - 待加载的内存地址
@@ -811,9 +811,9 @@ type
     }
 
     function LoadFromMem(Mem: Pointer; Size: Integer = 0): Integer;
-    {* 从指定内存地址中读取整个列表的自身状态，返回读取的字节长度。
-       Size > 0 时内部检测是否超过 Size，超过则抛异常。
-       如 Size 为 0 则按对象内部规则往前读取，不检查是否超界。
+    {* 从指定内存地址中读取整个列表的自身状态，返回读取的字节长度。Mem 为 nil 时返回 0。
+       与单个对象的 LoadFromMem 不同，这里 Size 必须大于 0：Size 为 0、放不下 4 字节的
+       个数头、或者内容超出 Size 时抛出 ECnBigBinaryException。
 
        参数：
          Mem: Pointer                     - 待加载的内存地址
@@ -1026,6 +1026,9 @@ function BigDecimalGetHighScale(Num: TCnBigDecimal): Integer;
 function BigDecimalAdd(Res: TCnBigDecimal; Num1: TCnBigDecimal;
   Num2: TCnBigDecimal): Boolean;
 {* 大十进制浮点数加，Res 可以是 Num1 或 Num2，Num1 可以是 Num2。
+   结果是精确的。但当两边的 Scale 相差超过 100 万时，对齐小数点
+   要构造 10 的一百万次幂以上的大数，难以实施，因而这种情况下抛出
+   ECnBigDecimalException，Res 保持不变。
 
    参数：
      Res: TCnBigDecimal                   - 大十进制浮点数和
@@ -1038,6 +1041,9 @@ function BigDecimalAdd(Res: TCnBigDecimal; Num1: TCnBigDecimal;
 function BigDecimalSub(Res: TCnBigDecimal; Num1: TCnBigDecimal;
   Num2: TCnBigDecimal): Boolean;
 {* 大十进制浮点数减，Res 可以是 Num1 或 Num2，Num1 可以是 Num2。
+   结果是精确的。但当两边的 Scale 相差超过 100 万时，对齐小数点
+   要构造 10 的一百万次幂以上的大数，难以实施，因而这种情况下抛出
+   ECnBigDecimalException，Res 保持不变。
 
    参数：
      Res: TCnBigDecimal                   - 大十进制浮点数差
@@ -1065,6 +1071,9 @@ function BigDecimalDiv(Res: TCnBigDecimal; Num1: TCnBigDecimal;
   Num2: TCnBigDecimal; DivPrecision: Integer = 0): Boolean;
 {* 大十进制浮点数除，Res 可以是 Num1 或 Num2，Num1 可以是 Num2，
    DivPrecision 表示除法精度最多保留小数点后几位，0 表示按默认设置来。
+   商的量级太大、保证不了 DivPrecision 位小数时抛出 ECnBigDecimalException，Res 保持不变。
+   商能精确算出的照常返回：不放大就除得尽的，以及除数不超过 18 位、
+   乘 10 的若干次幂后能除尽的。
 
    参数：
      Res: TCnBigDecimal                   - 大十进制浮点数商
@@ -1079,6 +1088,8 @@ function BigDecimalSqrt(Res: TCnBigDecimal; Num: TCnBigDecimal;
   SqrtPrecision: Integer = 0): Boolean;
 {* 大十进制浮点数开平方根，Res 可以是 Num。
    SqrtPrecision 表示开平方根精度最多保留小数点后几位，0 表示按默认设置来。
+   被开方数的整数部分接近 100 万位（10^999930 以上）时，迭代里的除法保证不了精度，
+   会抛出 ECnBigDecimalException（商恰好都除得尽的除外）。
 
    参数：
      Res: TCnBigDecimal                   - 大十进制浮点数平方根
@@ -1389,6 +1400,8 @@ function BigBinaryDiv(Res: TCnBigBinary; Num1: TCnBigBinary;
   Num2: TCnBigBinary; DivPrecision: Integer = 0): Boolean;
 {* 大二进制浮点数除，Res 可以是 Num1 或 Num2，Num1 可以是 Num2，
    DivPrecision 表示除法精度最多保留小数点后几位，0 表示按默认设置来。
+   商的量级太大、保证不了 DivPrecision 位小数时抛出 ECnBigBinaryException，Res 保持不变；
+   商能精确算出（除得尽）的照常返回。
 
    参数：
      Res: TCnBigBinary                    - 大二进制浮点数商
@@ -1498,6 +1511,8 @@ implementation
 resourcestring
   SCnNotImplemented = 'NOT Implemented.';
   SCnScaleOutOfRange = 'Scale Out of Range.';
+  SCnDivPrecisionOutOfRange = 'Division Precision Out of Range.';
+  SCnNumberTooLarge = 'Number Too Large.';
   SCnRoundModeNotSupport = 'Round Mode Not Support.';
   SCnSqrtRangeError = 'Sqrt Range Error.';
   SCnErrorBigDecimalMemSize = 'Memory Size Error.';
@@ -1505,7 +1520,8 @@ resourcestring
 const
   // 防护常量
   CN_SQRT_MAX_ITERATIONS = 256;                 // 开方牛顿迭代的防御性上限
-  CN_BIGDECIMAL_MAX_DIV_EXPAND = 1000000;       // 除法放大倍数、舍入时构造 10 的幂的位数上限。
+  CN_BIGDECIMAL_MAX_DIV_EXPAND = 1000000;       // 除法放大倍数、舍入时构造 10 的幂的位数上限，
+                                                // 也是加减时两边 Scale 差的上限。
                                                 // 10 的幂改用快速幂后，10^1000000 约 0.4 秒
   CN_BIGDECIMAL_MAX_RATIONAL_SCALE = 100000;    // 转大有理数时允许的最大 Scale
   CN_BIG_BINARY_MAX_SETDEC_DIGITS = 100000;     // BigBinarySetDec 整数分支十进制位数上限
@@ -1635,6 +1651,43 @@ begin
   if IsInt32SubOverflow(Scale1, Scale2) then
     raise ECnBigDecimalException.Create(SCnScaleOutOfRange);
   Result := Scale1 - Scale2;
+end;
+
+// 加减要对齐小数点，得把一边乘以 10 的 Scale 差次幂，结果至少有 Scale 差那么多位。
+// 差太大时算得太久（100 万位要 0.6 秒，21 亿位要几个小时），超过上限直接拒绝
+function CheckScaleGapRange(Scale1, Scale2: Integer): Integer;
+begin
+  Result := CheckScaleSubRange(Scale1, Scale2);
+  if (Result > CN_BIGDECIMAL_MAX_DIV_EXPAND) or (-Result > CN_BIGDECIMAL_MAX_DIV_EXPAND) then
+    raise ECnBigDecimalException.Create(SCnScaleOutOfRange);
+end;
+
+// 向下取整的整数除法。Delphi 的 div 是向零截断，负数除不尽时要再减 1
+function FloorDiv64(A, B: Int64): Int64;
+begin
+  Result := A div B;
+  if (A < 0) and (A mod B <> 0) then
+    Dec(Result);
+end;
+
+// 2^Exponent <= |值| < 2^(Exponent + 1) 时，|值| 的十进制最高位指数（位数 - 1）的下界。
+// log10(2) 介于 0.30102999 和 0.30103 之间，拿它们当上下界来算，不用构造 10 的幂。
+// Exponent 为负时乘以较小的常数反而变大，所以下界用大的那个常数
+function DecExpLowerBound(Exponent: Int64): Int64;
+begin
+  if Exponent >= 0 then
+    Result := FloorDiv64(Exponent * 30102999, 100000000)      // Exponent * 0.30102999
+  else
+    Result := FloorDiv64(Exponent * 30103, 100000);           // Exponent * 0.30103
+end;
+
+// 同上，是上界
+function DecExpUpperBound(Exponent: Int64): Int64;
+begin
+  if Exponent >= -1 then
+    Result := FloorDiv64((Exponent + 1) * 30103 + 99999, 100000) - 1   // ceil((Exponent + 1) * 0.30103) - 1
+  else
+    Result := FloorDiv64((Exponent + 1) * 30102999 + 99999999, 100000000) - 1;
 end;
 
 // 估算 Value / 10^Scale（IsDecimal）或 Value / 2^Scale 形态值的
@@ -1823,119 +1876,6 @@ begin
   end;
 end;
 
-function InternalParseDecimalText(const Buf: string; out Neg: Boolean;
-  out Digits: string; out DecimalScale: Integer): Boolean;
-{* 按统一规则解析十进制文本，返回去掉符号、小数点和分节逗号后的数字串，
-   DecimalScale 表示十进制小数点后的位数。逗号只允许按三位分节出现在整数部分。 *}
-var
-  I, L, E, IntDigits, FracDigits, GroupDigits, ExpDigits: Integer;
-  C: Char;
-  HasComma, ExpNegative: Boolean;
-  Scale: Int64;
-begin
-  Result := False;
-  Neg := False;
-  Digits := '';
-  DecimalScale := 0;
-
-  L := Length(Buf);
-  if L = 0 then
-    Exit;
-
-  I := 1;
-  if Buf[I] in ['+', '-'] then
-  begin
-    Neg := Buf[I] = '-';
-    Inc(I);
-  end;
-  if I > L then
-    Exit;
-
-  IntDigits := 0;
-  GroupDigits := 0;
-  HasComma := False;
-  while (I <= L) and (Buf[I] in ['0'..'9', ',']) do
-  begin
-    C := Buf[I];
-    case C of
-      '0'..'9':
-      begin
-        Digits := Digits + C;
-        Inc(IntDigits);
-        Inc(GroupDigits);
-      end;
-      ',':
-      begin
-        if (IntDigits = 0) or (GroupDigits = 0) then
-          Exit
-        else if (not HasComma and (IntDigits > 3)) or
-          (HasComma and (GroupDigits <> 3)) then
-          Exit;
-        HasComma := True;
-        GroupDigits := 0;
-      end;
-    end;
-    Inc(I);
-  end;
-
-  if HasComma and (GroupDigits <> 3) then
-    Exit;
-
-  FracDigits := 0;
-  if (I <= L) and (Buf[I] = '.') then
-  begin
-    Inc(I);
-    while (I <= L) and (Buf[I] in ['0'..'9']) do
-    begin
-      Digits := Digits + Buf[I];
-      Inc(FracDigits);
-      Inc(I);
-    end;
-    if FracDigits = 0 then
-      Exit;
-  end;
-
-  if (IntDigits = 0) and (FracDigits = 0) then
-    Exit;
-
-  E := 0;
-  ExpNegative := False;
-  if (I <= L) and (Buf[I] in ['e', 'E']) then
-  begin
-    Inc(I);
-    if (I <= L) and (Buf[I] in ['+', '-']) then
-    begin
-      ExpNegative := Buf[I] = '-';
-      Inc(I);
-    end;
-
-    ExpDigits := 0;
-    while (I <= L) and (Buf[I] in ['0'..'9']) do
-    begin
-      C := Buf[I];
-      if E > (MaxInt - (Ord(C) - Ord('0'))) div 10 then
-        Exit;
-      E := E * 10 + Ord(C) - Ord('0');
-      Inc(ExpDigits);
-      Inc(I);
-    end;
-    if ExpDigits = 0 then
-      Exit;
-  end;
-
-  if I <= L then
-    Exit;
-
-  if ExpNegative then
-    E := -E;
-  Scale := Int64(FracDigits) - Int64(E);
-  if (Scale < -MaxInt) or (Scale > MaxInt) then
-    Exit;
-
-  DecimalScale := Integer(Scale);
-  Result := True;
-end;
-
 function BigDecimalSetDec(const Buf: string; Res: TCnBigDecimal): Boolean;
 var
   Neg: Boolean;
@@ -1943,7 +1883,7 @@ var
   V: string;
 begin
   Result := False;
-  if (Res = nil) or not InternalParseDecimalText(Buf, Neg, V, Scale) then
+  if (Res = nil) or not BigNumberParseDecText(Buf, Neg, V, Scale) then
     Exit;
 
   if not Res.FValue.SetDec(AnsiString(V)) then
@@ -2527,6 +2467,7 @@ end;
 function BigDecimalCompare(Num1, Num2: TCnBigDecimal): Integer;
 var
   T: TCnBigNumber;
+  E1, E2: Int64;
   L: Integer;
 begin
   if Num1.FValue.IsZero then
@@ -2554,26 +2495,48 @@ begin
   else // 符号相同，指数不同
   begin
     // 要把 Scale 大的也就是小数点靠左因而可能相对较小的 Value，
-    // 乘以 10 的指数差次幂以对齐小数点，再和另一个比较（无需保持值不变，所以和加减有区别）
+    // 乘以 10 的指数差次幂以对齐小数点，再和另一个比较（无需保持值不变，所以和加减有区别）。
+    // Scale 的差超出 Integer 时照旧报错，所以先做这一步检查。之后对齐之前先比量级：
+    // 两边十进制最高位指数的取值范围不重叠时，范围大的那个数绝对值一定大，不用对齐。
+    // 否则 Scale 差到几百万时得乘 10^Δ，要花几秒
     L := CheckScaleSubRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
-    T := FLocalBigNumberPool.Obtain;
 
-    try
-      if L > 0 then
-      begin
-        BigNumberCopy(T, Num2.FValue);
-        BigNumberMulPower10(T, L);
-        Result := BigNumberCompare(Num1.FValue, T);
-      end
-      else
-      begin
-        BigNumberCopy(T, Num1.FValue);
-        L := -L;
-        BigNumberMulPower10(T, L);
-        Result := BigNumberCompare(T, Num2.FValue);
+    // 值 = 有效数字 * 10^(-Scale)，有效数字的十进制指数减去 Scale 就是值的十进制指数
+    E1 := DecExpLowerBound(Int64(Num1.FValue.GetBitsCount) - 1) - Num1.FScale;   // 下界
+    E2 := DecExpLowerBound(Int64(Num2.FValue.GetBitsCount) - 1) - Num2.FScale;
+    if E1 > DecExpUpperBound(Int64(Num2.FValue.GetBitsCount) - 1) - Num2.FScale then
+    begin
+      Result := 1;
+      if Num1.FValue.IsNegative then   // 两个都是负数时，绝对值大的反而小
+        Result := -Result;
+    end
+    else if E2 > DecExpUpperBound(Int64(Num1.FValue.GetBitsCount) - 1) - Num1.FScale then
+    begin
+      Result := -1;
+      if Num1.FValue.IsNegative then
+        Result := -Result;
+    end
+    else
+    begin
+      T := FLocalBigNumberPool.Obtain;
+
+      try
+        if L > 0 then
+        begin
+          BigNumberCopy(T, Num2.FValue);
+          BigNumberMulPower10(T, L);
+          Result := BigNumberCompare(Num1.FValue, T);
+        end
+        else
+        begin
+          BigNumberCopy(T, Num1.FValue);
+          L := -L;
+          BigNumberMulPower10(T, L);
+          Result := BigNumberCompare(T, Num2.FValue);
+        end;
+      finally
+        FLocalBigNumberPool.Recycle(T);
       end;
-    finally
-      FLocalBigNumberPool.Recycle(T);
     end;
   end;
 end;
@@ -2712,7 +2675,7 @@ begin
     // 要把 Scale 小的也就是小数点靠右因而可能相对较大的 Value，
     // 乘以 10 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相加，结果的 Scale 取小的
-    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
+    L := CheckScaleGapRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
     T := FLocalBigNumberPool.Obtain;
 
     try
@@ -2770,7 +2733,7 @@ begin
     // 要把 Scale 小的也就是小数点靠右因而可能相对较大的 Value，
     // 乘以 10 的指数差次幂并减小到同等的 Scale 以对齐小数点并保持总值不变，
     // 再和另一个相减，结果的 Scale 取小的
-    L := CheckScaleSubRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
+    L := CheckScaleGapRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
     T := FLocalBigNumberPool.Obtain;
 
     try
@@ -2813,6 +2776,92 @@ begin
   end;
 end;
 
+// BigDecimalDiv 需要的放大倍数超过 CN_BIGDECIMAL_MAX_DIV_EXPAND 时调用。这时保证不了
+// DivPrecision 位小数，只有商是精确的（除得尽）才能返回，否则抛出异常，Res 保持不变。
+// 不放大就除得尽的，商直接是精确的。除不尽的，放大 10 的 M 次幂后能除尽，当且仅当除数
+// 去掉与被除数的公约数以后只剩因子 2 和 5，M 就是要补的 2 或 5 的个数；
+// 这一步只在除数不超过 18 位时判断，更大的除数除不尽就按保证不了精度处理
+function InternalBigDecimalDivExact(Res, Num1, Num2: TCnBigDecimal;
+  TS: Integer; Neg: Boolean): Boolean;
+var
+  Q, Rm, T: TCnBigNumber;
+  Dv, Rr, G, X: Int64;
+  A, B, M: Integer;
+begin
+  Result := False;
+  Q := nil;
+  Rm := nil;
+  T := nil;
+  try
+    Q := FLocalBigNumberPool.Obtain;
+    Rm := FLocalBigNumberPool.Obtain;
+
+    // 先不放大除一次
+    BigNumberDiv(Q, Rm, Num1.FValue, Num2.FValue);
+    M := 0;
+    if not Rm.IsZero then
+    begin
+      if BigNumberGetTenPrecision(Num2.FValue) > 18 then
+        raise ECnBigDecimalException.Create(SCnDivPrecisionOutOfRange);
+
+      Dv := Num2.FValue.GetInt64;
+      Rr := Rm.GetInt64;
+      if Dv < 0 then
+        Dv := -Dv;
+      if Rr < 0 then
+        Rr := -Rr;
+
+      // 辗转相除，X 最后是 Dv 与余数的最大公约数
+      X := Dv;
+      while Rr <> 0 do
+      begin
+        G := X mod Rr;
+        X := Rr;
+        Rr := G;
+      end;
+      X := Dv div X;
+      A := 0;
+      while (X mod 2) = 0 do
+      begin
+        X := X div 2;
+        Inc(A);
+      end;
+      B := 0;
+      while (X mod 5) = 0 do
+      begin
+        X := X div 5;
+        Inc(B);
+      end;
+      if X <> 1 then
+        raise ECnBigDecimalException.Create(SCnDivPrecisionOutOfRange);  // 还有别的素因子
+
+      if A > B then
+        M := A
+      else
+        M := B;
+
+      // 放大 M 位再除一次，这回应当除尽
+      T := FLocalBigNumberPool.Obtain;
+      BigNumberCopy(T, Num1.FValue);
+      BigNumberMulPower10(T, M);
+      BigNumberDiv(Q, Rm, T, Num2.FValue);
+      if not Rm.IsZero then
+        raise ECnBigDecimalException.Create(SCnDivPrecisionOutOfRange);
+    end;
+
+    // 值 = Q * 10^M * 10^(-TS)，所以 Scale 是 TS + M；M 最多 60，相加不会溢出
+    TS := CheckScaleAddRange(TS, M);
+    BigNumberCopy(Res.FValue, Q);
+    Res.FScale := TS;
+    Res.FValue.SetNegative(Neg);
+    Result := True;
+  finally
+    FLocalBigNumberPool.Recycle(T);
+    FLocalBigNumberPool.Recycle(Rm);
+    FLocalBigNumberPool.Recycle(Q);
+  end;
+end;
+
 function BigDecimalDiv(Res: TCnBigDecimal; Num1: TCnBigDecimal;
   Num2: TCnBigDecimal; DivPrecision: Integer): Boolean;
 var
@@ -2844,10 +2893,10 @@ begin
   M := CheckScaleAddRange(DivPrecision + 1, -TS);
   if M > CN_BIGDECIMAL_MAX_DIV_EXPAND then
   begin
-    // 商的量级过大，无法在限定开销内提供 DivPrecision 位小数，退化为按有效
-    // 数字放大（约 DivPrecision + 2 位有效数字），维持符号化 Scale 的可行性
-    M := CheckScaleAddRange(DivPrecision, BigNumberGetTenPrecision2(Num2.FValue)
-      - BigNumberGetTenPrecision2(Num1.FValue) + 1);
+    // 商的量级过大，要保证 DivPrecision 位小数得放大超过上限。原先退化成只保证
+    // DivPrecision + 2 位有效数字却照常返回 True；现在只有商是精确的（除得尽）才返回
+    Result := InternalBigDecimalDivExact(Res, Num1, Num2, TS, S);
+    Exit;
   end;
 
   if M < 0 then  // 无需扩大、精度已经足够
@@ -3707,7 +3756,7 @@ var
   TmpRes: TCnBigBinary;
 begin
   Result := False;
-  if (Res = nil) or not InternalParseDecimalText(Buf, Neg, V, DC) then
+  if (Res = nil) or not BigNumberParseDecText(Buf, Neg, V, DC) then
     Exit;
 
   TmpRes := FLocalBigBinaryPool.Obtain;
@@ -3961,7 +4010,9 @@ begin
     T := FLocalBigNumberPool.Obtain;
     try
       BigNumberCopy(T, Num.FValue);
-      T.ShiftLeft(-Num.FScale);
+      // 整数部分的位数超过大数容量时移位会失败，不能忽略（原先输出 "1"）
+      if not BigNumberShiftLeft(T, T, -Num.FScale) then
+        raise ECnBigBinaryException.Create(SCnNumberTooLarge);
       Result := T.ToDec;
     finally
       FLocalBigNumberPool.Recycle(T);
@@ -4029,6 +4080,7 @@ end;
 function BigBinaryCompare(Num1, Num2: TCnBigBinary): Integer; overload;
 var
   T: TCnBigNumber;
+  E1, E2: Int64;
   L: Integer;
 begin
   if Num1.FValue.IsZero then
@@ -4056,26 +4108,46 @@ begin
   else // 符号相同，指数不同
   begin
     // 要把 Scale 大的也就是小数点靠左因而可能相对较小的 Value，
-    // 乘以 2 的指数差次幂以对齐小数点，再和另一个比较（无需保持值不变，所以和加减有区别）
+    // 乘以 2 的指数差次幂以对齐小数点，再和另一个比较（无需保持值不变，所以和加减有区别）。
+    // Scale 的差超出 Integer 时照旧报错，所以先做这一步检查。之后对齐之前先比量级：
+    // 两边二进制最高位所在的指数不同时，指数大的一方绝对值一定大，不用对齐。
+    // 这样对齐要移的位数也不会超过两个操作数里较多的位数，不会超出大数容量
     L := CheckScaleSubRange(Num1.FScale, Num2.FScale);   // 先检查再取池对象，抛异常时不会有对象留在池外
-    T := FLocalBigNumberPool.Obtain;
 
-    try
-      if L > 0 then
-      begin
-        BigNumberCopy(T, Num2.FValue);
-        T.ShiftLeft(L);
-        Result := BigNumberCompare(Num1.FValue, T);
-      end
+    E1 := Int64(Num1.FValue.GetBitsCount) - 1 - Num1.FScale;
+    E2 := Int64(Num2.FValue.GetBitsCount) - 1 - Num2.FScale;
+    if E1 <> E2 then
+    begin
+      if E1 > E2 then
+        Result := 1
       else
-      begin
-        BigNumberCopy(T, Num1.FValue);
-        L := -L;
-        T.ShiftLeft(L);
-        Result := BigNumberCompare(T, Num2.FValue);
+        Result := -1;
+      if Num1.FValue.IsNegative then   // 两个都是负数时，绝对值大的反而小
+        Result := -Result;
+    end
+    else
+    begin
+      T := FLocalBigNumberPool.Obtain;
+
+      try
+        if L > 0 then
+        begin
+          BigNumberCopy(T, Num2.FValue);
+          if not BigNumberShiftLeft(T, T, L) then    // 对齐所需的位数超过大数容量时移位会失败，不能忽略
+            raise ECnBigBinaryException.Create(SCnNumberTooLarge);
+          Result := BigNumberCompare(Num1.FValue, T);
+        end
+        else
+        begin
+          BigNumberCopy(T, Num1.FValue);
+          L := -L;
+          if not BigNumberShiftLeft(T, T, L) then
+            raise ECnBigBinaryException.Create(SCnNumberTooLarge);
+          Result := BigNumberCompare(T, Num2.FValue);
+        end;
+      finally
+        FLocalBigNumberPool.Recycle(T);
       end;
-    finally
-      FLocalBigNumberPool.Recycle(T);
     end;
   end;
 end;
@@ -4445,7 +4517,8 @@ begin
       if L > 0 then
       begin
         BigNumberCopy(T, Num2.FValue);
-        T.ShiftLeft(L);
+        if not BigNumberShiftLeft(T, T, L) then    // 对齐所需的位数超过大数容量时移位会失败，不能忽略
+          raise ECnBigBinaryException.Create(SCnNumberTooLarge);
         Res.FScale := Num1.FScale;
         Result := BigNumberAdd(Res.FValue, Num1.FValue, T);
       end
@@ -4453,7 +4526,8 @@ begin
       begin
         BigNumberCopy(T, Num1.FValue);
         L := -L;
-        T.ShiftLeft(L);
+        if not BigNumberShiftLeft(T, T, L) then
+          raise ECnBigBinaryException.Create(SCnNumberTooLarge);
         Res.FScale := Num2.FScale;
         Result := BigNumberAdd(Res.FValue, T, Num2.FValue);
       end;
@@ -4503,7 +4577,8 @@ begin
       if L > 0 then
       begin
         BigNumberCopy(T, Num2.FValue);
-        T.ShiftLeft(L);
+        if not BigNumberShiftLeft(T, T, L) then    // 对齐所需的位数超过大数容量时移位会失败，不能忽略
+          raise ECnBigBinaryException.Create(SCnNumberTooLarge);
         Res.FScale := Num1.FScale;
         Result := BigNumberSub(Res.FValue, Num1.FValue, T);
       end
@@ -4511,7 +4586,8 @@ begin
       begin
         BigNumberCopy(T, Num1.FValue);
         L := -L;
-        T.ShiftLeft(L);
+        if not BigNumberShiftLeft(T, T, L) then
+          raise ECnBigBinaryException.Create(SCnNumberTooLarge);
         Res.FScale := Num2.FScale;
         Result := BigNumberSub(Res.FValue, T, Num2.FValue);
       end;
@@ -4536,6 +4612,56 @@ begin
     Result := BigNumberMul(Res.FValue, Num1.FValue, Num2.FValue);
     if Result and (MulPrecision > 0) then
       Result := BigBinaryRoundToDigits(Res, Res, MulPrecision, drTowardsZero);
+  end;
+end;
+
+// BigBinaryDiv 需要的放大倍数超过 CN_BIGDECIMAL_MAX_DIV_EXPAND 时调用，含义同
+// InternalBigDecimalDivExact。二进制只有因子 2：除数去掉因子 2 以后能整除同样去掉了
+// 因子 2 的被除数，商就是精确的
+function InternalBigBinaryDivExact(Res, Num1, Num2: TCnBigBinary;
+  TS: Integer; Neg: Boolean): Boolean;
+var
+  Q, Rm, F, D: TCnBigNumber;
+  A, B: Integer;
+begin
+  Result := False;
+  Q := nil;
+  Rm := nil;
+  F := nil;
+  D := nil;
+
+  // 除数里因子 2 的个数记在 A，被除数里的记在 B
+  A := 0;
+  while not Num2.FValue.IsBitSet(A) do
+    Inc(A);
+  B := 0;
+  while not Num1.FValue.IsBitSet(B) do
+    Inc(B);
+
+  try
+    Q := FLocalBigNumberPool.Obtain;
+    Rm := FLocalBigNumberPool.Obtain;
+    F := FLocalBigNumberPool.Obtain;
+    D := FLocalBigNumberPool.Obtain;
+
+    BigNumberCopy(F, Num1.FValue);
+    BigNumberCopy(D, Num2.FValue);
+    BigNumberShiftRight(F, F, B);
+    BigNumberShiftRight(D, D, A);
+    BigNumberDiv(Q, Rm, F, D);
+    if not Rm.IsZero then
+      raise ECnBigBinaryException.Create(SCnDivPrecisionOutOfRange);
+
+    // 值 = 商 * 2^(B - A) * 2^(-TS)，指数并进 Scale 里
+    BigNumberCopy(Res.FValue, Q);
+    Res.FScale := CheckScaleAddRange(TS, A - B);
+    Res.FValue.SetNegative(Neg);
+    Result := True;
+  finally
+    FLocalBigNumberPool.Recycle(D);
+    FLocalBigNumberPool.Recycle(F);
+    FLocalBigNumberPool.Recycle(Rm);
+    FLocalBigNumberPool.Recycle(Q);
   end;
 end;
 
@@ -4568,7 +4694,9 @@ begin
   M := CheckScaleAddRange(DivPrecision + 1, -TS);
   if M > CN_BIGDECIMAL_MAX_DIV_EXPAND then
   begin
-    M := CheckScaleAddRange(DivPrecision, (Num2.FValue.GetBitsCount - Num1.FValue.GetBitsCount + 1));
+    // 与 BigDecimalDiv 相同：保证不了 DivPrecision 位小数时，只有商是精确的才返回
+    Result := InternalBigBinaryDivExact(Res, Num1, Num2, TS, S);
+    Exit;
   end;
 
   if M < 0 then // 无需扩大、精度已经足够
@@ -4799,13 +4927,22 @@ end;
 function BigBinaryTruncTo(Res: TCnBigNumber; Num: TCnBigBinary): Boolean;
 var
   T: TCnBigBinary;
+  N: TCnBigNumber;
 begin
   if Num.FScale <= 0 then // 无小数部分
   begin
-    BigNumberCopy(Res, Num.FValue);
-    Res.ShiftLeft(-Num.FScale);
-
-    Result := True;
+    // 先在池临时对象里移位：位数超过大数容量时移位会失败，这时 Res 不能已经被改写
+    N := nil;
+    try
+      N := FLocalBigNumberPool.Obtain;
+      BigNumberCopy(N, Num.FValue);
+      if not BigNumberShiftLeft(N, N, -Num.FScale) then
+        raise ECnBigBinaryException.Create(SCnNumberTooLarge);
+      BigNumberCopy(Res, N);
+      Result := True;
+    finally
+      FLocalBigNumberPool.Recycle(N);
+    end;
     Exit;
   end
   else // 有小数部分 FScale 位，干掉
@@ -5051,10 +5188,10 @@ begin
   if Cardinal(P4^) < Cardinal(SizeOf(Integer) + SizeOf(Integer)) then
     raise ECnBigBinaryException.Create(SCnErrorBigDecimalMemSize);
 
-  Result := P4^;                                           // 总字节长度
+  Result := P4^;                                            // 总字节长度
   Inc(P4);
 
-  NewScale := P4^;                                           // 4 字节 FScale，等有效数字读成功后再写回
+  NewScale := P4^;                                          // 4 字节 FScale，等有效数字读成功后再写回
   Inc(P4);
   P1 := PByte(P4);
 
@@ -5062,7 +5199,7 @@ begin
   if (Size > 0) and (Size - SizeOf(Integer) * 2 < CN_MIN_BIGNUMBER_MEM_SIZE) then
     raise ECnBigBinaryException.Create(SCnErrorBigDecimalMemSize);
 
-  FValue.LoadFromMem(P1, Size - SizeOf(Integer) * 2);      // 有效数字
+  FValue.LoadFromMem(P1, Size - SizeOf(Integer) * 2);       // 有效数字
   FScale := NewScale;
 end;
 

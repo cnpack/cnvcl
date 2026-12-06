@@ -1715,6 +1715,22 @@ function BigNumberFromDec(const Buf: AnsiString): TCnBigNumber;
    返回值：TCnBigNumber                   - 返回新建的大数对象
 }
 
+function BigNumberParseDecText(const Buf: string; out Neg: Boolean;
+  out Digits: string; out DecimalScale: Integer): Boolean;
+{* 按统一规则解析十进制文本：可选的正负号、整数部分、可选的小数点和小数部分、
+   可选的指数，整数部分里允许三位一节的分节逗号。小数点前可以没有数字（如 .5），
+   但写了小数点就必须有小数部分。TCnBigDecimal / TCnBigBinary 的 SetDec 和
+   TCnBigRational 的 SetString 都用它，三处接受的写法因此一致。
+
+   参数：
+     const Buf: string                   - 待解析的十进制文本
+     out Neg: Boolean                    - 是否带负号
+     out Digits: string                  - 去掉符号、小数点和逗号之后的数字串
+     out DecimalScale: Integer           - 十进制小数位数（小数点后的位数减去指数）
+
+   返回值：Boolean                       - 文本合法时返回 True，这时三个输出参数才有意义
+}
+
 function BigNumberSetFloat(F: Extended; Res: TCnBigNumber): Boolean;
 {* 将浮点数设置给大数对象，忽略小数部分。
 
@@ -6449,6 +6465,119 @@ begin
   Len := SysUtils.StrLen(PAnsiChar(Result));
   if Len >= 0 then
     SetLength(Result, Len); // 去除尾部多余的 #0
+end;
+
+function BigNumberParseDecText(const Buf: string; out Neg: Boolean;
+  out Digits: string; out DecimalScale: Integer): Boolean;
+{* 按统一规则解析十进制文本，返回去掉符号、小数点和分节逗号后的数字串，
+   DecimalScale 表示十进制小数点后的位数。逗号只允许按三位分节出现在整数部分。 *}
+var
+  I, L, E, IntDigits, FracDigits, GroupDigits, ExpDigits: Integer;
+  C: Char;
+  HasComma, ExpNegative: Boolean;
+  Scale: Int64;
+begin
+  Result := False;
+  Neg := False;
+  Digits := '';
+  DecimalScale := 0;
+
+  L := Length(Buf);
+  if L = 0 then
+    Exit;
+
+  I := 1;
+  if Buf[I] in ['+', '-'] then
+  begin
+    Neg := Buf[I] = '-';
+    Inc(I);
+  end;
+  if I > L then
+    Exit;
+
+  IntDigits := 0;
+  GroupDigits := 0;
+  HasComma := False;
+  while (I <= L) and (Buf[I] in ['0'..'9', ',']) do
+  begin
+    C := Buf[I];
+    case C of
+      '0'..'9':
+      begin
+        Digits := Digits + C;
+        Inc(IntDigits);
+        Inc(GroupDigits);
+      end;
+      ',':
+      begin
+        if (IntDigits = 0) or (GroupDigits = 0) then
+          Exit
+        else if (not HasComma and (IntDigits > 3)) or
+          (HasComma and (GroupDigits <> 3)) then
+          Exit;
+        HasComma := True;
+        GroupDigits := 0;
+      end;
+    end;
+    Inc(I);
+  end;
+
+  if HasComma and (GroupDigits <> 3) then
+    Exit;
+
+  FracDigits := 0;
+  if (I <= L) and (Buf[I] = '.') then
+  begin
+    Inc(I);
+    while (I <= L) and (Buf[I] in ['0'..'9']) do
+    begin
+      Digits := Digits + Buf[I];
+      Inc(FracDigits);
+      Inc(I);
+    end;
+    if FracDigits = 0 then
+      Exit;
+  end;
+
+  if (IntDigits = 0) and (FracDigits = 0) then
+    Exit;
+
+  E := 0;
+  ExpNegative := False;
+  if (I <= L) and (Buf[I] in ['e', 'E']) then
+  begin
+    Inc(I);
+    if (I <= L) and (Buf[I] in ['+', '-']) then
+    begin
+      ExpNegative := Buf[I] = '-';
+      Inc(I);
+    end;
+
+    ExpDigits := 0;
+    while (I <= L) and (Buf[I] in ['0'..'9']) do
+    begin
+      C := Buf[I];
+      if E > (MaxInt - (Ord(C) - Ord('0'))) div 10 then
+        Exit;
+      E := E * 10 + Ord(C) - Ord('0');
+      Inc(ExpDigits);
+      Inc(I);
+    end;
+    if ExpDigits = 0 then
+      Exit;
+  end;
+
+  if I <= L then
+    Exit;
+
+  if ExpNegative then
+    E := -E;
+  Scale := Int64(FracDigits) - Int64(E);
+  if (Scale < -MaxInt) or (Scale > MaxInt) then
+    Exit;
+
+  DecimalScale := Integer(Scale);
+  Result := True;
 end;
 
 function BigNumberSetDec(const Buf: AnsiString; Res: TCnBigNumber): Boolean;
