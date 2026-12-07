@@ -2069,8 +2069,6 @@ type
 //   M            - 完整尾数，共 Bits 位（含隐含前导 1 或显式整数位），Bits <= 64
 //   Exp          - M 最高位对应的无偏二进制指数，即原值 = M * 2^(Exp - Bits + 1)
 //   MinNormalExp - 规格化数的最小无偏指数：Single -126 / Double -1022 / Extended -16382
-//   ImplicitLeadingOne - True 表示有效数字含隐含前导 1（Single/Double，最高位
-//                  写入时会被 Combine 去除）；False 表示含显式整数位（80 位 Extended）
 //   TailAbove    - True 表示真值比 M 略大（第一次舍入丢了非零的低位而没有进位）
 //   TailBelow    - True 表示真值比 M 略小（第一次舍入进过位）
 //                  M 是先舍到 Bits 位再送到这里的，次正规范围内还要再舍一次；
@@ -2080,7 +2078,7 @@ type
 //   fcsZero    - 原值小于最小次正规数的一半，调用方应返回带符号零
 //   fcsOverflow- 原值超出规格化上界，调用方应返回带符号无穷
 function InternalAdjustFloatMantissa(var M: TUInt64; Bits: Integer;
-  var Exp: Integer; MinNormalExp: Integer; ImplicitLeadingOne: Boolean;
+  var Exp: Integer; MinNormalExp: Integer;
   TailAbove, TailBelow: Boolean): TCnFloatConvertStatus;
 var
   Shift: Integer;
@@ -2151,15 +2149,10 @@ begin
     Exit;
   end;
 
-  // 次正态：指数字段为 0。注意两种格式的契约差异：
-  //   隐前导 1 格式（Single/Double，ImplicitLeadingOne 为 True）：尾数是裸小数，
-  //     指数取最小规格化指数，使 值 = 尾数 * 2^(指数 - (Bits - 1)) 成立；
-  //   显整数位格式（Extended，ImplicitLeadingOne 为 False）：尾数含整数位，
-  //     指数取最小规格化指数 - 1（即指数域为 0），公式同样成立。
-  if ImplicitLeadingOne then
-    Exp := MinNormalExp
-  else
-    Exp := MinNormalExp - 1;
+  // 次正规：指数域为 0。Single/Double 的尾数是裸小数，Extended 的尾数含显式整数位，
+  // 都由 Combine 原样写入。三种格式的指数都取最小规格化指数，
+  // 使 值 = 尾数 * 2^(指数 - (Bits - 1)) 成立
+  Exp := MinNormalExp;
   Result := fcsNormal;
 end;
 
@@ -2311,7 +2304,7 @@ begin
     E := CN_SINGLE_SIGNIFICAND_BITLENGTH - T.FScale;      // 无偏二进制指数
 
     St := InternalAdjustFloatMantissa(M, CN_SINGLE_SIGNIFICAND_BITLENGTH + 1, E,
-      CN_SINGLE_MIN_NORMAL_EXPONENT, True, TailAbove, TailBelow);
+      CN_SINGLE_MIN_NORMAL_EXPONENT, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin
@@ -2369,7 +2362,7 @@ begin
     E := CN_DOUBLE_SIGNIFICAND_BITLENGTH - T.FScale;      // 无偏二进制指数
 
     St := InternalAdjustFloatMantissa(M, CN_DOUBLE_SIGNIFICAND_BITLENGTH + 1, E,
-      CN_DOUBLE_MIN_NORMAL_EXPONENT, True, TailAbove, TailBelow);
+      CN_DOUBLE_MIN_NORMAL_EXPONENT, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin
@@ -2393,7 +2386,6 @@ var
   E, L: Integer;
   M: TUInt64;
   St: TCnFloatConvertStatus;
-  ImplicitLeadingOne: Boolean;
   MinNormal, MaxExp, EstExp: Integer;
   TailAbove, TailBelow: Boolean;
 begin
@@ -2406,14 +2398,12 @@ begin
   if SizeOf(Extended) = CN_EXTENDED_SIZE_8 then
   begin
     L := CN_DOUBLE_SIGNIFICAND_BITLENGTH;       // 8 字节 Extended 按 Double 处理
-    ImplicitLeadingOne := True;
     MinNormal := CN_DOUBLE_MIN_NORMAL_EXPONENT;
     MaxExp := CN_DOUBLE_MAX_EXPONENT;
   end
   else
   begin
     L := CN_EXTENDED_SIGNIFICAND_BITLENGTH;     // 80/128 位 Extended 尾数含整数位
-    ImplicitLeadingOne := False;
     MinNormal := CN_EXTENDED_MIN_NORMAL_EXPONENT;
     MaxExp := CN_EXTENDED_MAX_EXPONENT;
   end;
@@ -2441,7 +2431,7 @@ begin
     M := BigNumberGetUInt64UsingInt64(T.FValue);
     E := L - T.FScale;                          // 无偏二进制指数
 
-    St := InternalAdjustFloatMantissa(M, L + 1, E, MinNormal, ImplicitLeadingOne, TailAbove, TailBelow);
+    St := InternalAdjustFloatMantissa(M, L + 1, E, MinNormal, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin
@@ -4284,7 +4274,7 @@ begin
     E := CN_SINGLE_SIGNIFICAND_BITLENGTH - T.FScale;      // 无偏二进制指数
 
     St := InternalAdjustFloatMantissa(M, CN_SINGLE_SIGNIFICAND_BITLENGTH + 1, E,
-      CN_SINGLE_MIN_NORMAL_EXPONENT, True, TailAbove, TailBelow);
+      CN_SINGLE_MIN_NORMAL_EXPONENT, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin
@@ -4342,7 +4332,7 @@ begin
     E := CN_DOUBLE_SIGNIFICAND_BITLENGTH - T.FScale;      // 无偏二进制指数
 
     St := InternalAdjustFloatMantissa(M, CN_DOUBLE_SIGNIFICAND_BITLENGTH + 1, E,
-      CN_DOUBLE_MIN_NORMAL_EXPONENT, True, TailAbove, TailBelow);
+      CN_DOUBLE_MIN_NORMAL_EXPONENT, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin
@@ -4366,7 +4356,6 @@ var
   E, L: Integer;
   M: TUInt64;
   St: TCnFloatConvertStatus;
-  ImplicitLeadingOne: Boolean;
   MinNormal, MaxExp, EstExp: Integer;
   TailAbove, TailBelow: Boolean;
 begin
@@ -4379,14 +4368,12 @@ begin
   if SizeOf(Extended) = CN_EXTENDED_SIZE_8 then
   begin
     L := CN_DOUBLE_SIGNIFICAND_BITLENGTH;       // 8 字节 Extended 按 Double 处理
-    ImplicitLeadingOne := True;
     MinNormal := CN_DOUBLE_MIN_NORMAL_EXPONENT;
     MaxExp := CN_DOUBLE_MAX_EXPONENT;
   end
   else
   begin
     L := CN_EXTENDED_SIGNIFICAND_BITLENGTH;     // 80/128 位 Extended 尾数含整数位
-    ImplicitLeadingOne := False;
     MinNormal := CN_EXTENDED_MIN_NORMAL_EXPONENT;
     MaxExp := CN_EXTENDED_MAX_EXPONENT;
   end;
@@ -4414,7 +4401,7 @@ begin
     M := BigNumberGetUInt64UsingInt64(T.FValue);
     E := L - T.FScale;                          // 无偏二进制指数
 
-    St := InternalAdjustFloatMantissa(M, L + 1, E, MinNormal, ImplicitLeadingOne, TailAbove, TailBelow);
+    St := InternalAdjustFloatMantissa(M, L + 1, E, MinNormal, TailAbove, TailBelow);
     case St of
       fcsZero:
         begin

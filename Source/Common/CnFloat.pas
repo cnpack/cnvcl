@@ -351,15 +351,17 @@ procedure CombineFloatSingle(SignNegative: Boolean; Exponent: Integer;
 {* 把符号位、指数、有效数字拼成单精度浮点数，与 ExtractFloatSingle 互为逆操作。
    重要约定：生成的真值 = (-1)^符号位 × 有效数字 × 2^(指数 - 23)。
    有效数字共 24 位且第 23 位为 1 时表示规格化数（该位即隐含前导 1，写入时去除）；
-   第 23 位为 0 时表示非规格化数，整个有效数字就是小数部分，指数应取 -126。
+   第 23 位为 0 时表示非规格化数，整个有效数字就是小数部分。这时真值只由有效数字决定，
+   按上面的公式指数必须是 -126，取别的值得不到公式给出的真值，因此抛 ECnFloatRangeError。
    有效数字为 0 时结果为带符号零。
    在以上约定下，Combine(Extract(V)) 对全部有限单精度值位精确成立。
-   无法精确表示（尾数超宽、指数越界导致上溢或下溢）时抛 ECnFloatRangeError。
+   无法精确表示时抛 ECnFloatRangeError：有效数字超过 24 位（第 24 位及以上必须是 0）；
+   指数超出 -127 到 127 的范围；规格化形态的值按指数算出来上溢或下溢。
 
    参数：
      SignNegative: Boolean                - 符号位，True 为负
      Exponent: Integer                    - 指数
-     Mantissa: Cardinal                   - 有效数字，仅低 24 位有效
+     Mantissa: Cardinal                   - 有效数字，第 24 位及以上必须是 0
      var Value: Single                    - 返回组合的单精度浮点数
 
    返回值：（无）
@@ -370,15 +372,17 @@ procedure CombineFloatDouble(SignNegative: Boolean; Exponent: Integer;
 {* 把符号位、指数、有效数字拼成双精度浮点数，与 ExtractFloatDouble 互为逆操作。
    重要约定：生成的真值 = (-1)^符号位 × 有效数字 × 2^(指数 - 52)。
    有效数字共 53 位且第 52 位为 1 时表示规格化数（该位即隐含前导 1，写入时去除）；
-   第 52 位为 0 时表示非规格化数，整个有效数字就是小数部分，指数应取 -1022。
+   第 52 位为 0 时表示非规格化数，整个有效数字就是小数部分。这时真值只由有效数字决定，
+   按上面的公式指数必须是 -1022，取别的值得不到公式给出的真值，因此抛 ECnFloatRangeError。
    有效数字为 0 时结果为带符号零。
    在以上约定下，Combine(Extract(V)) 对全部有限双精度值位精确成立。
-   无法精确表示（尾数超宽、指数越界导致上溢或下溢）时抛 ECnFloatRangeError。
+   无法精确表示时抛 ECnFloatRangeError：有效数字超过 53 位（第 53 位及以上必须是 0）；
+   指数超出 -1023 到 1023 的范围；规格化形态的值按指数算出来上溢或下溢。
 
    参数：
      SignNegative: Boolean                - 符号位，True 为负
      Exponent: Integer                    - 指数
-     Mantissa: TUInt64                    - 有效数字，仅低 53 位有效
+     Mantissa: TUInt64                    - 有效数字，第 53 位及以上必须是 0
      var Value: Double                    - 返回组合的双精度浮点数
 
    返回值：（无）
@@ -386,15 +390,22 @@ procedure CombineFloatDouble(SignNegative: Boolean; Exponent: Integer;
 
 procedure CombineFloatExtended(SignNegative: Boolean; Exponent: Integer;
   Mantissa: TUInt64; var Value: Extended); overload;
-{* 把符号位、指数、有效数字拼成扩展精度浮点数，支持 10 字节、
+{* 把符号位、指数、有效数字拼成扩展精度浮点数，与 ExtractFloatExtended 互为逆操作，支持 10 字节、
    以及 16 字节截断为 10 字节的 Extended 格式。该函数实现依赖平台的 Extended 尺寸。
-   要求有效数字为正规化的，也即共 64 位且最高位为 1。
-   指数需要在依赖平台尺寸的扩展精度合法范围内，否则抛异常。
+   重要约定：10 与 16 字节时生成的真值 = (-1)^符号位 × 有效数字 × 2^(指数 - 63)。
+   有效数字最高位为 1 时表示规格化数；最高位为 0 时表示非规格化数，尾数原样写入指数域为 0 的格式。
+   这时真值只由有效数字决定，按上面的公式指数必须是 -16382，取别的值抛 ECnFloatRangeError。
+   有效数字为 0 时结果为带符号零。
+   在以上约定下，Combine(Extract(V)) 对全部有限的扩展精度值均精确成立。
+   无法精确表示时抛 ECnFloatRangeError：指数超出 -16383 到 16383 的范围；非规格化数的指数
+   不是 -16382；规格化形态的值按指数算出来上溢或下溢。
+   8 字节平台上 Extended 实为 Double，指数与有效数字按 CombineFloatDouble 的约定解释
+   （真值 = 有效数字 × 2^(指数 - 52)，非规格化数的指数取 -1022）。
 
    参数：
      SignNegative: Boolean                - 符号位，True 为负
      Exponent: Integer                    - 指数
-     Mantissa: TUInt64                    - 有效数字，64 位全有效
+     Mantissa: TUInt64                    - 有效数字，最高位是显式的整数位
      var Value: Extended                  - 返回组合的扩展精度浮点数
 
    返回值：（无）
@@ -402,15 +413,22 @@ procedure CombineFloatExtended(SignNegative: Boolean; Exponent: Integer;
 
 procedure CombineFloatExtended(SignNegative: Boolean; Exponent: Integer;
   Mantissa: TUInt64; ValueAddr: Pointer; ExtendedSize: Integer); overload;
-{* 把符号位、指数、有效数字拼成扩展精度浮点数，支持 10 字节、
+{* 把符号位、指数、有效数字拼成扩展精度浮点数，与 ExtractFloatExtended 互为逆操作，支持 10 字节、
    以及 16 字节截断为 10 字节的 Extended 格式。该函数实现与本平台的 Extended 尺寸无关。
-   要求有效数字为正规化的，也即共 64 位且最高位为 1。
-   指数需要在依赖平台尺寸的扩展精度合法范围内，否则抛异常。
+   重要约定：10 与 16 字节时生成的真值 = (-1)^符号位 × 有效数字 × 2^(指数 - 63)。
+   有效数字最高位为 1 时表示规格化数；最高位为 0 时表示非规格化数，尾数原样写入指数域为 0 的格式。
+   这时真值只由有效数字决定，按上面的公式指数必须是 -16382，取别的值抛 ECnFloatRangeError。
+   有效数字为 0 时结果为带符号零。
+   在以上约定下，Combine(Extract(V)) 对全部有限的扩展精度值均精确成立。
+   无法精确表示时抛 ECnFloatRangeError：指数超出 -16383 到 16383 的范围；非规格化数的指数
+   不是 -16382；规格化形态的值按指数算出来上溢或下溢。
+   ExtendedSize 为 8 时按 CombineFloatDouble 的约定解释：真值 = 有效数字 × 2^(指数 - 52)，
+   非规格化数的指数取 -1022，指数范围是 -1023 到 1023。
 
    参数：
      SignNegative: Boolean                - 符号位，True 为负
      Exponent: Integer                    - 指数
-     Mantissa: TUInt64                    - 有效数字，64 位全有效
+     Mantissa: TUInt64                    - 有效数字，最高位是显式的整数位
      ValueAddr: Pointer                   - 容纳组合的扩展精度浮点数的地址
      ExtendedSize: Integer                - 该扩展精度的大小，只支持 8、10、16 三个值
 
@@ -617,10 +635,14 @@ function ExtendedToStr(AValue: Extended): string;
 }
 
 function StrToExtended(const S: string): Extended;
-{* 将不变格式的浮点数字符串转换为扩展精度浮点数。
+{* 将不变格式的浮点数字符串转换为扩展精度浮点数，是 ExtendedToStr 的逆操作。
    输入格式使用固定的 '.' 作为小数点，不受当前区域设置影响；不接受
-   区域设置使用的逗号小数点。转换要求输入被完整消费，非法格式将引发
-   ECnFloatFormatError 异常。
+   区域设置使用的逗号小数点。写法：可选的正负号、至少一位数字、可选的小数点
+   （"1."、".5" 都可以）、可选的指数（e 或 E，可带正负号）；不允许空白和别的字符。
+   另外接受 Nan、Inf（不分大小写，可以带正负号），对应 ExtendedToStr 的输出。
+   转换要求输入被完整消费，格式非法时引发 ECnFloatFormatError 异常；值的绝对值
+   超出 Extended 的范围时引发 ECnFloatRangeError 异常。小到连最小非规格化数的
+   一半都不到的值返回带符号零。
 
    参数：
      S: string                            - 待转换的不变格式浮点数字符串
@@ -633,10 +655,21 @@ implementation
 const
   UINT64_EXTENDED_EXP_MAX = $4040; // UINT64 最大整数对应 Extended 浮点的最大指数
 
+  // StrToExtended 判断上溢用。值的十进制指数（最高位数字所在的位置）大于上界的一定上溢；
+  // 等于上界时要拿前 25 位有效数字和判定线比：判定线是最大有限值再加半个最低位，达到它就舍入成无穷
+  CN_EXTENDED_MAX_DECIMAL_EXPONENT = 4932;     // 10/16 字节 Extended，最大约 1.19e4932
+  CN_EXTENDED_MIN_DECIMAL_EXPONENT = -4951;   // 最小非规格化数约 3.6e-4951
+  CN_DOUBLE_MAX_DECIMAL_EXPONENT = 308;       // 8 字节 Extended，最大约 1.80e308
+  CN_DOUBLE_MIN_DECIMAL_EXPONENT = -324;      // 最小非规格化数约 4.9e-324
+  // 判定线 (2^65 - 1) * 2^16319 与 (2^54 - 1) * 2^970 的前 25 位有效数字
+  SCN_EXTENDED_OVERFLOW_DIGITS = '1189731495357231765053511';
+  SCN_DOUBLE_OVERFLOW_DIGITS = '1797693134862315807937289';
+
 resourcestring
   SCnErrorExtendedSizeFmt = 'Extended Size Error %d';
   SCnErrorExtendedInvalidFormat = 'Invalid Invariant Extended Value';
   SCnErrorFloatExponentFmt = 'Invalid Exponent %d';
+  SCnErrorExtendedOutOfRange = 'Extended Value Out of Range';
 
 procedure ExtractFloatSingle(Value: Single; out SignNegative: Boolean;
   out Exponent: Integer; out Mantissa: Cardinal);
@@ -745,10 +778,15 @@ begin
     Exit;
   end;
 
+  // 尾数超宽：原先第 23 位是 1 时只取低 24 位，高位被静默丢掉，指数取最大值时也不报上溢
+  if Mantissa >= Cardinal(1 shl (CN_SINGLE_SIGNIFICAND_BITLENGTH + 1)) then
+    raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
+
   if (Mantissa and Cardinal(1 shl CN_SINGLE_SIGNIFICAND_BITLENGTH)) = 0 then
   begin
-    // 非规格化数：无隐含前导 1，整个有效数字就是小数部分，指数域为 0
-    if Mantissa > CN_SIGNIFICAND_SINGLE_MASK then
+    // 非规格化数：无隐含前导 1，整个有效数字就是小数部分，指数域为 0。
+    // 这时真值只由有效数字决定，指数必须是最小规格化指数（原先不检查，传什么都被忽略）
+    if Exponent <> CN_SINGLE_MIN_NORMAL_EXPONENT then
       raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
     PCardinal(@Value)^ := Mantissa;
   end
@@ -803,10 +841,15 @@ begin
     Exit;
   end;
 
+  // 尾数超宽：原先第 52 位是 1 时只取低 53 位，高位被静默丢掉，指数取最大值时也不报上溢
+  if Mantissa >= (TUInt64(1) shl (CN_DOUBLE_SIGNIFICAND_BITLENGTH + 1)) then
+    raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
+
   if (Mantissa and (TUInt64(1) shl CN_DOUBLE_SIGNIFICAND_BITLENGTH)) = 0 then
   begin
-    // 非规格化数：无隐含前导 1，整个有效数字就是小数部分，指数域为 0
-    if Mantissa > CN_SIGNIFICAND_DOUBLE_MASK then
+    // 非规格化数：无隐含前导 1，整个有效数字就是小数部分，指数域为 0。
+    // 这时真值只由有效数字决定，指数必须是最小规格化指数（原先不检查，传什么都被忽略）
+    if Exponent <> CN_DOUBLE_MIN_NORMAL_EXPONENT then
       raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
     PUInt64(@Value)^ := Mantissa;
   end
@@ -839,27 +882,61 @@ end;
 
 {$HINTS OFF}
 
+// 把符号位、指数、有效数字写进一个 10 字节的扩展精度浮点数，约定与 CombineFloatSingle/Double 一致：
+// 值 = (-1)^符号位 × 有效数字 × 2^(指数 - 63)，Combine(Extract(V)) 对全部有限值成立。
+// 16 字节格式的填充部分由调用方清零。先检查后写，出错时 Dst 不变
+procedure InternalCombineExtended10(SignNegative: Boolean; Exponent: Integer;
+  Mantissa: TUInt64; Dst: PCnExtendedRec10);
+var
+  Shift: Integer;
+begin
+  if (Exponent < CN_EXTENDED_MIN_EXPONENT) or (Exponent > CN_EXTENDED_MAX_EXPONENT) then
+    raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
+
+  if Mantissa = 0 then
+    Exponent := 0                                   // 零
+  else if (Mantissa and TUInt64($8000000000000000)) = 0 then
+  begin
+    // 非规格化数：尾数原样写入，指数域为 0。原先最高位为 0 时不检查，指数加 16383 后照写，
+    // 得到的是整数位为 0 的非法编码（参与运算时成为 NaN 或引发无效操作异常）。按约定这时
+    // 真值只由有效数字决定，指数必须是最小规格化指数
+    if Exponent <> CN_EXTENDED_MIN_NORMAL_EXPONENT then
+      raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
+    Exponent := 0;
+  end
+  else if Exponent >= CN_EXTENDED_MIN_NORMAL_EXPONENT then
+    Inc(Exponent, CN_EXPONENT_OFFSET_EXTENDED)      // 规格化数
+  else
+  begin
+    // 规格化形态但指数低于最小规格化指数：真值落在非规格化区间，右移之后写进指数域为 0 的格式，
+    // 移出去的位必须都是 0。原先指数是 -16383 时直接把指数域写成 0，硬件按 -16382 解释，值翻了一倍
+    Shift := CN_EXTENDED_MIN_NORMAL_EXPONENT - Exponent;
+    if Shift >= 64 then
+      raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
+    if (Mantissa and ((TUInt64(1) shl Shift) - 1)) <> 0 then
+      raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
+    Mantissa := Mantissa shr Shift;
+    Exponent := 0;
+  end;
+
+  Dst^.Mantissa := Mantissa;
+  Dst^.ExpSign := Exponent and CN_EXPONENT_EXTENDED_MASK;
+  if SignNegative then
+    Dst^.ExpSign := Dst^.ExpSign or CN_SIGN_EXTENDED_MASK;
+end;
+
 procedure CombineFloatExtended(SignNegative: Boolean; Exponent: Integer;
   Mantissa: TUInt64; var Value: Extended);
 var
   D: Double;
+  R: TCnExtendedRec10;
 begin
   if (SizeOf(Extended) = CN_EXTENDED_SIZE_10) or (SizeOf(Extended) = CN_EXTENDED_SIZE_16) then
   begin
-    if (Exponent < CN_EXTENDED_MIN_EXPONENT) or (Exponent > CN_EXTENDED_MAX_EXPONENT) then
-      raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
-
+    InternalCombineExtended10(SignNegative, Exponent, Mantissa, PCnExtendedRec10(@R));
     if SizeOf(Extended) = CN_EXTENDED_SIZE_16 then
-      FillChar(Value, SizeOf(Extended), 0);
-
-    PCnExtendedRec10(@Value)^.Mantissa := Mantissa;
-    Inc(Exponent, CN_EXPONENT_OFFSET_EXTENDED);
-
-    PCnExtendedRec10(@Value)^.ExpSign := Exponent and CN_EXPONENT_EXTENDED_MASK;
-    if SignNegative then
-      PCnExtendedRec10(@Value)^.ExpSign := PCnExtendedRec10(@Value)^.ExpSign or CN_SIGN_EXTENDED_MASK
-    else
-      PCnExtendedRec10(@Value)^.ExpSign := PCnExtendedRec10(@Value)^.ExpSign and not CN_SIGN_EXTENDED_MASK;
+      FillChar(Value, SizeOf(Extended), 0);         // 16 字节格式的填充部分清零
+    PCnExtendedRec10(@Value)^ := R;
   end
   else if SizeOf(Extended) = CN_EXTENDED_SIZE_8 then
   begin
@@ -874,23 +951,14 @@ procedure CombineFloatExtended(SignNegative: Boolean; Exponent: Integer;
   Mantissa: TUInt64; ValueAddr: Pointer; ExtendedSize: Integer);
 var
   D: Double;
+  R: TCnExtendedRec10;
 begin
   if (ExtendedSize = CN_EXTENDED_SIZE_10) or (ExtendedSize = CN_EXTENDED_SIZE_16) then
   begin
-    if (Exponent < CN_EXTENDED_MIN_EXPONENT) or (Exponent > CN_EXTENDED_MAX_EXPONENT) then
-      raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
-
+    InternalCombineExtended10(SignNegative, Exponent, Mantissa, PCnExtendedRec10(@R));
     if ExtendedSize = CN_EXTENDED_SIZE_16 then
-      FillChar(ValueAddr^, ExtendedSize, 0);
-
-    PCnExtendedRec10(ValueAddr)^.Mantissa := Mantissa;
-    Inc(Exponent, CN_EXPONENT_OFFSET_EXTENDED);
-
-    PCnExtendedRec10(ValueAddr)^.ExpSign := Exponent and CN_EXPONENT_EXTENDED_MASK;
-    if SignNegative then
-      PCnExtendedRec10(ValueAddr)^.ExpSign := PCnExtendedRec10(ValueAddr)^.ExpSign or CN_SIGN_EXTENDED_MASK
-    else
-      PCnExtendedRec10(ValueAddr)^.ExpSign := PCnExtendedRec10(ValueAddr)^.ExpSign and not CN_SIGN_EXTENDED_MASK;
+      FillChar(ValueAddr^, ExtendedSize, 0);        // 16 字节格式的填充部分清零
+    PCnExtendedRec10(ValueAddr)^ := R;
   end
   else if ExtendedSize = CN_EXTENDED_SIZE_8 then
   begin
@@ -927,25 +995,17 @@ end;
 
 // 将 UInt64 设为浮点数
 function UFloat(U: TUInt64): Extended;
-{$IFNDEF SUPPORT_UINT64}
 var
   L, H: Cardinal;
-{$ENDIF}
 begin
-{$IFDEF SUPPORT_UINT64}
-  Result := U;
-{$ELSE}
-  if U < 0 then // Int64 小于 0 时，代表的 UInt64 是大于 Int64 的最大值的
-  begin
-    H := Int64Rec(U).Hi;
-    L := Int64Rec(U).Lo;
-    Result := Int64(H) * Int64(CN_MAX_UINT16 + 1); // 拆开两步乘
-    Result := Result * (CN_MAX_UINT16 + 1);
-    Result := Result + L;
-  end
-  else
-    Result := U;
-{$ENDIF}
+  // 不直接写 Result := U：各编译器的 UInt64 转浮点结果不一致，老 Delphi 有缺陷，
+  // FPC 在 x86_64 上对 2^63 以上的值是截断而不是舍入。高 32 位、低 32 位分开算，
+  // 每一步都不丢位，最后一步才舍入一次
+  H := Int64Rec(U).Hi;
+  L := Int64Rec(U).Lo;
+  Result := Int64(H) * Int64(CN_MAX_UINT16 + 1); // 拆开两步乘
+  Result := Result * (CN_MAX_UINT16 + 1);
+  Result := Result + L;
 end;
 
 function UInt64ToSingle(U: TUInt64): Single;
@@ -1177,16 +1237,170 @@ begin
         Result[I] := '.';
 end;
 
+// 按不变规则检查十进制浮点文本的语法：可选的正负号、至少一位数字、可选的小数点和小数部分
+// （"1."、".5" 都可以）、可选的指数（e 或 E，可带正负号，至少一位数字）。不允许空白和别的字符。
+// 语法合法时返回 True，并给出：
+//   Neg     - 是否带负号
+//   DecExp  - 最高位数字的十进制指数，|值| 在 10^DecExp 到 10^(DecExp + 1) 之间
+//   Digits  - 前 25 位有效数字，不足 25 位补 0；全是 0 时是空串
+function InternalParseFloatText(const S: string; out Neg: Boolean;
+  out DecExp: Integer; out Digits: string): Boolean;
+var
+  I, L, IntDigits, Lead, N, ExpVal: Integer;
+  HasDigit, ExpNeg: Boolean;
+
+  procedure AddDigit(C: Char);
+  begin
+    // 开头的 0 不是有效数字，只记个数
+    if (N = 0) and (C = '0') then
+      Inc(Lead)
+    else if N < 25 then
+    begin
+      Digits := Digits + C;
+      Inc(N);
+    end;
+  end;
+
+begin
+  Result := False;
+  Neg := False;
+  DecExp := 0;
+  Digits := '';
+  Lead := 0;
+  N := 0;
+  L := Length(S);
+  I := 1;
+  if (I <= L) and ((S[I] = '+') or (S[I] = '-')) then
+  begin
+    Neg := S[I] = '-';
+    Inc(I);
+  end;
+
+  // 整数部分和小数部分
+  IntDigits := 0;
+  HasDigit := False;
+  while (I <= L) and (S[I] >= '0') and (S[I] <= '9') do
+  begin
+    AddDigit(S[I]);
+    Inc(I);
+    Inc(IntDigits);
+    HasDigit := True;
+  end;
+  if (I <= L) and (S[I] = '.') then
+  begin
+    Inc(I);
+    while (I <= L) and (S[I] >= '0') and (S[I] <= '9') do
+    begin
+      AddDigit(S[I]);
+      Inc(I);
+      HasDigit := True;
+    end;
+  end;
+  if not HasDigit then
+    Exit;
+
+  // 指数
+  ExpVal := 0;
+  if (I <= L) and ((S[I] = 'e') or (S[I] = 'E')) then
+  begin
+    Inc(I);
+    ExpNeg := False;
+    if (I <= L) and ((S[I] = '+') or (S[I] = '-')) then
+    begin
+      ExpNeg := S[I] = '-';
+      Inc(I);
+    end;
+    if (I > L) or (S[I] < '0') or (S[I] > '9') then
+      Exit;
+    while (I <= L) and (S[I] >= '0') and (S[I] <= '9') do
+    begin
+      if ExpVal < 1000000 then             // 指数很大时只分得出量级，夹住即可
+        ExpVal := ExpVal * 10 + (Ord(S[I]) - Ord('0'));
+      Inc(I);
+    end;
+    if ExpNeg then
+      ExpVal := -ExpVal;
+  end;
+  if I <= L then
+    Exit;                                  // 还有没消费的字符
+
+  if N > 0 then
+  begin
+    DecExp := IntDigits - Lead + ExpVal - 1;
+    while N < 25 do
+    begin
+      Digits := Digits + '0';
+      Inc(N);
+    end;
+  end;
+  Result := True;
+end;
+
 function StrToExtended(const S: string): Extended;
 var
-  E: Integer;
-  V: Extended;
+  MaxDecExp, MinDecExp, DecExp, E: Integer;
+  Neg: Boolean;
+  Digits, MaxDigits, T: string;
 begin
-  V := 0;
-  Val(S, V, E);
-  if (S = '') or (E <> 0) then
-    raise ECnFloatFormatError.Create(SCnErrorExtendedInvalidFormat);
-  Result := V;
+  // 原先只调 Val、看它返回的错误位置，格式检查全靠编译器的 RTL：FPC 下 "."、"e5" 都能通过并得到 0，
+  // "1e+" 得到 1；溢出的串更乱，有的返回 0，有的返回无穷大，有的给乱值。现在转换之前自己检查语法
+  if not InternalParseFloatText(S, Neg, DecExp, Digits) then
+  begin
+    // 不是数：再看是不是 NaN、Inf，对应 ExtendedToStr 的输出，不分大小写，可以带正负号
+    T := UpperCase(S);
+    Neg := False;
+    if (Length(T) > 1) and ((T[1] = '+') or (T[1] = '-')) then
+    begin
+      Neg := T[1] = '-';
+      Delete(T, 1, 1);
+    end;
+    if T = 'NAN' then
+      Result := ExtendedNan
+    else if T = 'INF' then
+      Result := ExtendedInfinity(Neg)
+    else
+      raise ECnFloatFormatError.Create(SCnErrorExtendedInvalidFormat);
+    if Neg and (T = 'NAN') then
+      Result := -Result;
+    Exit;
+  end;
+
+  if SizeOf(Extended) = CN_EXTENDED_SIZE_8 then
+  begin
+    MaxDecExp := CN_DOUBLE_MAX_DECIMAL_EXPONENT;
+    MinDecExp := CN_DOUBLE_MIN_DECIMAL_EXPONENT;
+    MaxDigits := SCN_DOUBLE_OVERFLOW_DIGITS;
+  end
+  else
+  begin
+    MaxDecExp := CN_EXTENDED_MAX_DECIMAL_EXPONENT;
+    MinDecExp := CN_EXTENDED_MIN_DECIMAL_EXPONENT;
+    MaxDigits := SCN_EXTENDED_OVERFLOW_DIGITS;
+  end;
+
+  if Digits = '' then
+    Result := 0                                  // 全是 0
+  else
+  begin
+    // 上溢：Val 对超出范围的串行为不一致，所以先按数量级挡住。量级落在最高一档
+    // （10^MaxDecExp 到 10^(MaxDecExp + 1)）时，拿前 25 位有效数字和判定线比
+    if (DecExp > MaxDecExp) or ((DecExp = MaxDecExp) and (Digits >= MaxDigits)) then
+      raise ECnFloatRangeError.Create(SCnErrorExtendedOutOfRange);
+
+    // 连最小非规格化数的一半都不到的，结果是零；其余的交给 Val，它自己会处理正负号
+    if DecExp >= MinDecExp then
+    begin
+      Val(S, Result, E);
+      if E <> 0 then
+        raise ECnFloatFormatError.Create(SCnErrorExtendedInvalidFormat);
+      if ExtendedIsInfinite(Result) or ExtendedIsNan(Result) then
+        raise ECnFloatRangeError.Create(SCnErrorExtendedOutOfRange);
+      Exit;
+    end;
+    Result := 0;
+  end;
+  if Neg then
+    Result := -Result;                           // 带符号零
 end;
 
 end.

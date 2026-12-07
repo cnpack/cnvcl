@@ -112,6 +112,10 @@ function TestExtendedToUInt64BigRange: Boolean;
 function TestExtendedIsInfiniteAndNan: Boolean;
 function TestFloatInfinityAndNan: Boolean;
 function TestFloatSubnormalContract: Boolean;
+function TestCombineFloatMantissaChecks: Boolean;
+function TestCombineFloatExtendedContract: Boolean;
+function TestUInt64ToFloatRounding: Boolean;
+function TestStrToExtendedStrict: Boolean;
 
 // ============================== Strings ======================================
 
@@ -2112,6 +2116,10 @@ begin
   MyAssert(TestExtendedIsInfiniteAndNan, 'TestExtendedIsInfiniteAndNan');
   MyAssert(TestFloatInfinityAndNan, 'TestFloatInfinityAndNan');
   MyAssert(TestFloatSubnormalContract, 'TestFloatSubnormalContract');
+  MyAssert(TestCombineFloatMantissaChecks, 'TestCombineFloatMantissaChecks');
+  MyAssert(TestCombineFloatExtendedContract, 'TestCombineFloatExtendedContract');
+  MyAssert(TestUInt64ToFloatRounding, 'TestUInt64ToFloatRounding');
+  MyAssert(TestStrToExtendedStrict, 'TestStrToExtendedStrict');
 
 // ============================== Strings ======================================
 
@@ -4308,6 +4316,418 @@ begin
   if not FloatTestCheckRoundTripExtended('Extended 0.5', EV) then Exit;
   EV := 123456.789;
   if not FloatTestCheckRoundTripExtended('Extended 123456.789', EV) then Exit;
+
+  Result := True;
+end;
+
+function TestCombineFloatMantissaChecks: Boolean;
+{ 回归用例：CombineFloatSingle / CombineFloatDouble 有两处输入不报错，结果却是错的。
+  一是有效数字的第 23/52 位为 0（非规格化形态）时指数被直接忽略：按约定
+  CombineFloatSingle(False, 50, 5) 的真值是 5 * 2^27，原先得到的却是 5 * 2^-149。
+  二是规格化形态的有效数字超过 24/53 位时高位被静默丢掉：
+  CombineFloatSingle(False, 127, 3 shl 23) 按约定上溢，原先得到的是 2^127。
+  现在这两种情况都抛 ECnFloatRangeError，合法输入的结果不变。 }
+var
+  S: Single;
+  D: Double;
+
+  function BadSingle(Neg: Boolean; AExp: Integer; AM: Cardinal): Boolean;
+  begin
+    Result := False;
+    try
+      CombineFloatSingle(Neg, AExp, AM, S);
+    except
+      on Ex: ECnFloatRangeError do
+        Result := True;
+    end;
+  end;
+
+  function BadDouble(Neg: Boolean; AExp: Integer; AM: TUInt64): Boolean;
+  begin
+    Result := False;
+    try
+      CombineFloatDouble(Neg, AExp, AM, D);
+    except
+      on Ex: ECnFloatRangeError do
+        Result := True;
+    end;
+  end;
+
+begin
+  Result := False;
+
+  // -------- 非规格化形态的指数不是最小规格化指数：必须报错 --------
+  if not BadSingle(False, 50, 5) then Exit;                 // 未修复时得到 5 * 2^-149
+  if not BadSingle(True, -125, 5) then Exit;                // 未修复时得到 -5 * 2^-149
+  if not BadSingle(False, CN_SINGLE_MIN_NORMAL_EXPONENT - 1, 5) then Exit;
+  if not BadDouble(False, 50, 5) then Exit;                 // 未修复时得到 5 * 2^-1074
+  if not BadDouble(False, CN_DOUBLE_MIN_NORMAL_EXPONENT - 1, 5) then Exit;
+
+  // -------- 有效数字超宽：必须报错，不能丢掉高位 --------
+  if not BadSingle(False, 0, $1800001) then Exit;           // 未修复时得到 1.0000001，按约定是 3.0000001
+  if not BadSingle(False, 127, $1800000) then Exit;         // 未修复时得到 2^127，按约定上溢
+  if not BadSingle(False, 100, $FFFFFFFF) then Exit;
+  if not BadDouble(False, 0, (TUInt64(1) shl 53) or (TUInt64(1) shl 52) or 1) then Exit;
+  if not BadDouble(False, 1023, TUInt64(3) shl 52) then Exit;  // 未修复时得到 2^1023
+
+  // -------- 合法输入照常 --------
+  S := 0;
+  CombineFloatSingle(False, 52, $A00000, S);                // 5 * 2^50，尾数 $A00000 共 24 位
+  if PCardinal(@S)^ <> $59A00000 then Exit;
+  S := 0;
+  CombineFloatSingle(False, CN_SINGLE_MIN_NORMAL_EXPONENT, 5, S);
+  if PCardinal(@S)^ <> $00000005 then Exit;
+  D := 0;
+  CombineFloatDouble(False, 52, TUInt64(5) shl 50, D);      // 5 * 2^50，尾数共 53 位
+  if PUInt64(@D)^ <> TUInt64($4334000000000000) then Exit;
+  D := 0;
+  CombineFloatDouble(False, CN_DOUBLE_MIN_NORMAL_EXPONENT, 5, D);
+  if PUInt64(@D)^ <> 5 then Exit;
+
+  Result := True;
+end;
+
+function TestCombineFloatExtendedContract: Boolean;
+{ 回归用例：CombineFloatExtended 在 10/16 字节平台上对最高位为 0 的有效数字不做检查，
+  照样把指数加 16383 写进去，得到的是整数位为 0 的非法编码（x87 的 unnormal）：
+  ExtendedIsNan、ExtendedIsInfinite 都返回 False，这个值却不能参与运算；有效数字为 0 时
+  连零都拼不出来；Combine(Extract(V)) 对零和非规格化数不成立。另外 (False, -16383, 最高位为 1)
+  会把指数域写成 0，硬件按 -16382 解释，值翻了一倍。
+  现在：有效数字为 0 得到带符号零；最高位为 0 时指数必须是 CN_EXTENDED_MIN_NORMAL_EXPONENT；
+  Combine(Extract(V)) 对全部有限值成立；其余情况抛 ECnFloatRangeError。
+  8 字节平台上 Extended 实为 Double，走 CombineFloatDouble，结论相同。
+  10 字节格式的逻辑用按地址的重载在所有平台上都测得到。 }
+var
+  V: Extended;
+  N: Boolean;
+  E, I, MinNormal: Integer;
+  M, Top: TUInt64;
+  Buf: array[0..15] of Byte;
+
+  function BadExt(Neg: Boolean; AExp: Integer; AM: TUInt64): Boolean;
+  begin
+    Result := False;
+    try
+      CombineFloatExtended(Neg, AExp, AM, V);
+    except
+      on Ex: ECnFloatRangeError do
+        Result := True;
+    end;
+  end;
+
+  // 按地址的重载往 Buf 里拼一个 10 字节的值，报错时返回 False
+  function Combine10(Neg: Boolean; AExp: Integer; AM: TUInt64): Boolean;
+  begin
+    Result := True;
+    try
+      CombineFloatExtended(Neg, AExp, AM, @Buf[0], CN_EXTENDED_SIZE_10);
+    except
+      on Ex: ECnFloatRangeError do
+        Result := False;
+    end;
+  end;
+
+begin
+  Result := False;
+  // 按值的重载在本平台 Extended 的格式里拼数，最小规格化指数要跟着平台走
+  if SizeOf(Extended) = CN_EXTENDED_SIZE_8 then
+    MinNormal := CN_DOUBLE_MIN_NORMAL_EXPONENT
+  else
+    MinNormal := CN_EXTENDED_MIN_NORMAL_EXPONENT;
+
+  // -------- 零：现在能拼出来，Extract 能原样解回 --------
+  V := 1;
+  CombineFloatExtended(False, 0, 0, V);                     // 未修复时 10 字节平台上得到的不是零
+  ExtractFloatExtended(V, N, E, M);
+  if N or (M <> 0) then Exit;
+  if V <> 0 then Exit;                                      // 未修复时拼出来的不是零，这个值不能参与比较和运算
+
+  CombineFloatExtended(True, 5, 0, V);
+  ExtractFloatExtended(V, N, E, M);
+  if not N or (M <> 0) then Exit;
+
+  // -------- 非规格化数：尾数原样，指数是最小规格化指数 --------
+  CombineFloatExtended(False, MinNormal, 1, V);                        // 最小非规格化数
+  ExtractFloatExtended(V, N, E, M);
+  if N or (E <> MinNormal) or (M <> 1) then Exit;                       // 未修复时 10 字节平台上指数域是 1
+  if not (V > 0) then Exit;
+
+  CombineFloatExtended(True, MinNormal, 123, V);
+  ExtractFloatExtended(V, N, E, M);
+  if not N or (E <> MinNormal) or (M <> 123) then Exit;
+  if not (V < 0) then Exit;
+
+  // -------- Combine(Extract(V)) 对零、非规格化数、规格化数都成立 --------
+  V := 0;
+  if not FloatTestCheckRoundTripExtended('Extended 0', V) then Exit;
+  V := -V;
+  if not FloatTestCheckRoundTripExtended('Extended -0', V) then Exit;
+  CombineFloatExtended(False, MinNormal, 1, V);                        // 最小非规格化数
+  if not FloatTestCheckRoundTripExtended('Extended min subnormal', V) then Exit;
+  CombineFloatExtended(False, MinNormal, 4096, V);
+  if not FloatTestCheckRoundTripExtended('Extended subnormal', V) then Exit;
+  V := 1.5;
+  if not FloatTestCheckRoundTripExtended('Extended 1.5', V) then Exit;
+
+  // -------- 最高位为 0、指数不是最小规格化指数：必须报错 --------
+  if not BadExt(False, 0, 123) then Exit;         // 未修复时 10 字节平台得到非法编码，8 字节平台得到 123 * 2^-1074
+  if not BadExt(False, MinNormal - 1, 5) then Exit;
+  if not BadExt(True, 100, 1) then Exit;
+
+  if SizeOf(Extended) <> CN_EXTENDED_SIZE_8 then
+  begin
+    Top := TUInt64($8000000000000000);
+    // 规格化形态配指数 -16383：真值 M * 2^-16446 落在非规格化区间，尾数要右移一位。
+    // 2^63 * 2^-16446 = 2^-16383，原先指数域写成 0、尾数不动，成了 2^-16382
+    CombineFloatExtended(False, CN_EXTENDED_MIN_NORMAL_EXPONENT - 1, Top, V);
+    ExtractFloatExtended(V, N, E, M);
+    if N or (E <> CN_EXTENDED_MIN_NORMAL_EXPONENT) or (M <> Top shr 1) then Exit;   // 未修复时 M 还是 2^63
+    // (2^64 - 2) * 2^-16446 = (2^63 - 1) * 2^-16445，是最大的非规格化数
+    CombineFloatExtended(False, CN_EXTENDED_MIN_NORMAL_EXPONENT - 1, not TUInt64(1), V);
+    ExtractFloatExtended(V, N, E, M);
+    if N or (E <> CN_EXTENDED_MIN_NORMAL_EXPONENT) or (M <> Top - 1) then Exit;
+    // 最低位是 1，右移会丢位
+    if not BadExt(False, CN_EXTENDED_MIN_NORMAL_EXPONENT - 1, Top or 1) then Exit;
+  end;
+
+  // -------- 10 字节格式的逻辑：按地址的重载在任何平台上都走同一份代码 --------
+  FillChar(Buf, SizeOf(Buf), $FF);
+  if not Combine10(False, 0, 0) then Exit;                       // 零：尾数和指数域都是 0
+  for I := 0 to 9 do
+    if Buf[I] <> 0 then Exit;
+  if not Combine10(True, 16383, 0) then Exit;                    // 负零：只有符号位
+  for I := 0 to 8 do
+    if Buf[I] <> 0 then Exit;
+  if Buf[9] <> $80 then Exit;
+
+  if not Combine10(False, CN_EXTENDED_MIN_NORMAL_EXPONENT, 5) then Exit;   // 非规格化数
+  if (PCnExtendedRec10(@Buf[0])^.Mantissa <> 5) or (PCnExtendedRec10(@Buf[0])^.ExpSign <> 0) then Exit;
+  if not Combine10(True, CN_EXTENDED_MIN_NORMAL_EXPONENT, 5) then Exit;
+  if (PCnExtendedRec10(@Buf[0])^.Mantissa <> 5) or
+    (PCnExtendedRec10(@Buf[0])^.ExpSign <> CN_SIGN_EXTENDED_MASK) then Exit;
+
+  if not Combine10(False, 0, TUInt64($8000000000000000)) then Exit;        // 1.0
+  if (PCnExtendedRec10(@Buf[0])^.Mantissa <> TUInt64($8000000000000000)) or
+    (PCnExtendedRec10(@Buf[0])^.ExpSign <> CN_EXPONENT_OFFSET_EXTENDED) then Exit;
+
+  // 出错的输入必须报错，并且不改动目标
+  FillChar(Buf, SizeOf(Buf), $AA);
+  if Combine10(False, 0, 123) then Exit;                                   // 未修复时不报错
+  if Combine10(False, CN_EXTENDED_MIN_NORMAL_EXPONENT - 1, 5) then Exit;  // 未修复时不报错
+  if Combine10(False, CN_EXTENDED_MIN_EXPONENT - 1, TUInt64($8000000000000000)) then Exit;
+  if Combine10(False, CN_EXTENDED_MAX_EXPONENT + 1, TUInt64($8000000000000000)) then Exit;
+  for I := 0 to 15 do
+    if Buf[I] <> $AA then Exit;
+
+  // 指数 -16383 的规格化形态：尾数右移一位写进指数域 0。
+  // 原先直接把指数域写成 0、尾数不动，硬件按 -16382 解释，值翻了一倍
+  if not Combine10(False, CN_EXTENDED_MIN_NORMAL_EXPONENT - 1, TUInt64($8000000000000000)) then Exit;
+  if (PCnExtendedRec10(@Buf[0])^.Mantissa <> TUInt64($4000000000000000)) or
+    (PCnExtendedRec10(@Buf[0])^.ExpSign <> 0) then Exit;                 // 未修复时尾数还是 $8000000000000000
+  if not Combine10(False, CN_EXTENDED_MIN_NORMAL_EXPONENT - 1, TUInt64($FFFFFFFFFFFFFFFE)) then Exit;
+  if (PCnExtendedRec10(@Buf[0])^.Mantissa <> TUInt64($7FFFFFFFFFFFFFFF)) or
+    (PCnExtendedRec10(@Buf[0])^.ExpSign <> 0) then Exit;
+  FillChar(Buf, SizeOf(Buf), $AA);
+  if Combine10(False, CN_EXTENDED_MIN_NORMAL_EXPONENT - 1, TUInt64($8000000000000001)) then Exit;  // 右移会丢位
+  for I := 0 to 15 do
+    if Buf[I] <> $AA then Exit;
+
+  Result := True;
+end;
+
+function TestUInt64ToFloatRounding: Boolean;
+{ 回归用例：UInt64ToDouble / UInt64ToExtended 原先在定义了 SUPPORT_UINT64 的编译器上直接写
+  Result := U，结果取决于编译器：FPC 在 x86_64 上把 UInt64 转成浮点数时，对 2^63 以上的值
+  是截断而不是舍入。Extended 为 8 字节的平台上这两个函数直接受影响，例如
+  UInt64ToDouble($A3A98366424E44E1) 应舍入成 $43E475306CC849C9，原先得到的是 $43E475306CC849C8；
+  10 字节的 Extended 放得下 64 位，不受影响。
+  现在拆成高低 32 位分步计算，三种平台结果一致，都是最近舍入（半到偶）。 }
+const
+  // 待转换的数，含 2^63 上下、恰好落在两个 Double 正中间的几种
+  US: array[0..11] of TUInt64 = (
+    $A3A98366424E44E1, $9F7EB0C084DC8BCF, $B5351BB2E064FB04, $FFFFFFFFFFFFFFFF,
+    $8000000000000001, $8000000000000C00, $8000000000000400, $FFFFFFFFFFFFFBFF,
+    $FFFFFFFFFFFFFC00, $5555555555555555, $000FFFFFFFFFFFFF, $FFFFFFFFFFFFF800);
+  // 期望的 Double 位模式
+  DS: array[0..11] of TUInt64 = (
+    $43E475306CC849C9, $43E3EFD618109B91, $43E6A6A3765C0C9F, $43F0000000000000,
+    $43E0000000000000, $43E0000000000002, $43E0000000000000, $43EFFFFFFFFFFFFF,
+    $43F0000000000000, $43D5555555555555, $432FFFFFFFFFFFFE, $43EFFFFFFFFFFFFF);
+  // 期望的 Single 位模式
+  SS: array[0..11] of Cardinal = (
+    $5F23A983, $5F1F7EB1, $5F35351C, $5F800000, $5F000000, $5F000000,
+    $5F000000, $5F800000, $5F800000, $5EAAAAAB, $59800000, $5F800000);
+var
+  I: Integer;
+  D: Double;
+  S: Single;
+  E: Extended;
+begin
+  Result := False;
+  for I := Low(US) to High(US) do
+  begin
+    D := UInt64ToDouble(US[I]);
+    if PUInt64(@D)^ <> DS[I] then Exit;
+
+    S := UInt64ToSingle(US[I]);
+    if PCardinal(@S)^ <> SS[I] then Exit;
+
+    E := UInt64ToExtended(US[I]);
+    if SizeOf(Extended) = CN_EXTENDED_SIZE_8 then
+    begin
+      if PUInt64(@E)^ <> DS[I] then Exit;
+    end
+    else
+    begin
+      // 64 位有效数字放得下整个 UInt64，必须是精确值
+      if UInt64Compare(ExtendedToUInt64(E), US[I]) <> 0 then Exit;
+    end;
+  end;
+  Result := True;
+end;
+
+function TestStrToExtendedStrict: Boolean;
+{ 回归用例：StrToExtended 原先只调 Val、看它返回的错误位置，格式检查完全交给编译器的 RTL。
+  FPC 下 "."、"e5" 都能通过并得到 0，"1e+" 得到 1；溢出的串更乱："1e4933" 得到 0、
+  "1e5000" 得到无穷大，Extended 为 8 字节时 "1.8e308" 这类串返回不确定的乱值，
+  紧接着的浮点运算还会抛 EOverflow。
+  现在转换之前自己检查语法：格式不对抛 ECnFloatFormatError，超出范围抛 ECnFloatRangeError，
+  另外接受 Nan、Inf 两种写法。 }
+const
+  BAD: array[0..18] of string = ('', ' ', ' 1.5', '1.5 ', #9'1.5', '.', 'e5', '1e', '1e+',
+    '1e5.5', '1.5.5', '--1', '+', '-', '1_000', '1,5', 'Infinity', 'Nan1', '- INF');
+  NAN_STR: array[0..3] of string = ('NaN', 'nan', '+NaN', '-NaN');
+var
+  V: Extended;
+  S: string;
+  I: Integer;
+  N: Boolean;
+  E: Integer;
+  M: TUInt64;
+
+  function RaisesFormat(const A: string): Boolean;
+  begin
+    Result := False;
+    try
+      V := StrToExtended(A);
+    except
+      on Ex: ECnFloatFormatError do
+        Result := True;
+    end;
+  end;
+
+  function RaisesRange(const A: string): Boolean;
+  begin
+    Result := False;
+    try
+      V := StrToExtended(A);
+    except
+      on Ex: ECnFloatRangeError do
+        Result := True;
+    end;
+  end;
+
+begin
+  Result := False;
+
+  // -------- 残缺的、夹带别的东西的串必须报格式错 --------
+  for I := Low(BAD) to High(BAD) do
+    if not RaisesFormat(BAD[I]) then Exit;   // 未修复时 FPC 下 "."、"e5" 得到 0，"1e+" 得到 1，" 1.5" 也能通过
+
+  // -------- 合法写法照常（都用能精确表示的数，期望值不依赖 Val 的舍入） --------
+  V := StrToExtended('1.5');
+  if V <> 1.5 then Exit;
+  V := StrToExtended('+1.5');
+  if V <> 1.5 then Exit;
+  V := StrToExtended('-1.5');
+  if V <> -1.5 then Exit;
+  V := StrToExtended('.5');
+  if V <> 0.5 then Exit;
+  V := StrToExtended('1.');
+  if V <> 1 then Exit;
+  V := StrToExtended('1.e2');
+  if V <> 100 then Exit;
+  V := StrToExtended('1E+2');
+  if V <> 100 then Exit;
+  V := StrToExtended('00.500');
+  if V <> 0.5 then Exit;
+  V := StrToExtended('75e-2');
+  if V <> 0.75 then Exit;
+  V := StrToExtended('125E-3');
+  if V <> 0.125 then Exit;
+  V := StrToExtended('1.5e3');
+  if V <> 1500 then Exit;
+  V := StrToExtended('-2.5e-1');
+  if V <> -0.25 then Exit;
+
+  // 零的符号
+  V := StrToExtended('-0');
+  ExtractFloatExtended(V, N, E, M);
+  if not N or (M <> 0) then Exit;
+  V := StrToExtended('0.000');
+  ExtractFloatExtended(V, N, E, M);
+  if N or (M <> 0) then Exit;
+
+  // -------- NaN 和无穷大：对应 ExtendedToStr 的输出 --------
+  for I := Low(NAN_STR) to High(NAN_STR) do
+  begin
+    V := StrToExtended(NAN_STR[I]);
+    if not ExtendedIsNan(V) then Exit;
+  end;
+  V := StrToExtended('Inf');
+  if not ExtendedIsInfinite(V) or (V <= 0) then Exit;
+  V := StrToExtended('inf');
+  if not ExtendedIsInfinite(V) or (V <= 0) then Exit;
+  V := StrToExtended('+Inf');
+  if not ExtendedIsInfinite(V) or (V <= 0) then Exit;
+  V := StrToExtended('-Inf');
+  if not ExtendedIsInfinite(V) or (V >= 0) then Exit;
+
+  // -------- 溢出：必须报范围错，不能返回 0、无穷大或者乱值 --------
+  if SizeOf(Extended) = CN_EXTENDED_SIZE_8 then
+  begin
+    if not RaisesRange('1e309') then Exit;
+    if not RaisesRange('1.8e308') then Exit;
+    if not RaisesRange('1.79769313486232e308') then Exit;      // 最大值是 1.797693134862315708e308
+    if not RaisesRange('1e5000') then Exit;
+    if not RaisesRange('-1e309') then Exit;
+    if not RaisesRange('1e99999999999999999999') then Exit;
+    // 范围内靠近上界的值正常，Val 自己处理不了溢出，这里要能分得清
+    V := StrToExtended('1.79769313486231e308');
+    if ExtendedIsInfinite(V) or ExtendedIsNan(V) or (V <= 0) then Exit;
+    S := '1e-325';                                             // 连最小非规格化数的一半都不到
+  end
+  else
+  begin
+    if not RaisesRange('1e4933') then Exit;       // 未修复时 FPC 下得到 0
+    if not RaisesRange('1.2e4932') then Exit;
+    if not RaisesRange('1.189731495357232e4932') then Exit;    // 最大值是 1.1897314953572317650e4932
+    if not RaisesRange('1e5000') then Exit;
+    if not RaisesRange('-1e4933') then Exit;
+    if not RaisesRange('1e99999999999999999999') then Exit;
+    // 范围内靠近上界的值正常，Val 自己处理不了溢出，这里要能分得清
+    V := StrToExtended('1.18973149535723e4932');
+    if ExtendedIsInfinite(V) or ExtendedIsNan(V) or (V <= 0) then Exit;
+    S := '1e-4952';                                            // 连最小非规格化数的一半都不到
+  end;
+
+  // -------- 下溢：得到带符号零 --------
+  V := StrToExtended(S);
+  if V <> 0 then Exit;
+  V := StrToExtended('-' + S);
+  ExtractFloatExtended(V, N, E, M);
+  if not N or (M <> 0) then Exit;
+  V := StrToExtended('-1e-99999999999999999999');
+  ExtractFloatExtended(V, N, E, M);
+  if not N or (M <> 0) then Exit;
+
+  // -------- 和 ExtendedToStr 的输出对得上 --------
+  V := StrToExtended(ExtendedToStr(ExtendedInfinity));
+  if not ExtendedIsInfinite(V) or (V <= 0) then Exit;
+  V := StrToExtended(ExtendedToStr(ExtendedInfinity(True)));
+  if not ExtendedIsInfinite(V) or (V >= 0) then Exit;
+  V := StrToExtended(ExtendedToStr(ExtendedNan));
+  if not ExtendedIsNan(V) then Exit;
 
   Result := True;
 end;
