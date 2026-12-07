@@ -169,11 +169,12 @@ type
 
     function IndexOf(const FileName: string): Integer;
     {* 在该 Zip 文件中查找指定文件名，返回其顺序索引。
+       Zip 里的文件名区分大小写：先找名字完全一致的，找不到再按不分大小写找。
 
        参数：
          const FileName: string           - 待查找的文件名
 
-       返回值：Integer                    - 返回顺序索引号
+       返回值：Integer                    - 返回顺序索引号，找不到时返回 -1
     }
 
     property FileCount: Integer read GetFileCount;
@@ -209,6 +210,7 @@ type
   {* 用来打开 Zip 文件可解压的工具类}
   private
     FInStream: TStream;
+    FEndOfCentralOffset: Int64;   // EOCD 记录在流里的位置
     procedure OpenZipStream;
     procedure ReadCentralHeader;
     function PrepareStream(Index: Integer; LocalHeader: PCnZipHeader): TStream;
@@ -446,7 +448,10 @@ const
   CN_LOCAL_HEADERSIZE = 26;
   CN_CENTRAL_HEADERSIZE = 42;
   CN_UTF8_MASK = $0800;  // 1 shl 11
+  CN_DATA_DESCRIPTOR_MASK = 8;  // 1 shl 3，数据后面跟着数据描述符
   CN_ZIP_CRYPT_HEAD_SIZE = 12;
+  CN_ZIP_MAX_SIZE = $100000000;  // 4GB：条目的大小和偏移都是 32 位字段，到了这个数就装不下
+  CN_ZIP_CRYPT_BUFSIZE = $F000;  // 加密写出时每块的字节数
 
 resourcestring
   SCnZipErrorRead = 'Error Reading Zip File';
@@ -460,6 +465,10 @@ resourcestring
   SCnZipUtf8NotSupport = 'UTF8 NOT Support';
   SCnZipInvalidFileName = 'Invalid File Name in Zip Archive';
   SCnZipCRCMismatch = 'CRC32 Check Failed: %s';
+  SCnZipEntryTooLarge = 'Zip Entry Size Must Be Less Than 4 GB: %s';
+  SCnZipArchiveTooLarge = 'Zip Archive Data Must Be Less Than 4 GB';
+  SCnZipTooManyFiles = 'Too Many Files in Zip Archive (Max 65535)';
+  SCnZipNameTooLong = 'File Name or Extra Field Too Long in Zip Archive (Max 65535 Bytes)';
 
 var
   FZipCompressionHandlers: TClassList = nil;
@@ -552,7 +561,7 @@ type
 
   TCnEncryptZipCompressStream = class(TStream)
   {* Deflate 压缩并且标准 Zip 加密的压缩流实现，使用内存流压缩，超大文件可能会 OOM
-    实现顺序：在外界写入时先压缩至 FZipped，析构时再将 FZipped 逐字节加密写出}
+    实现顺序：在外界写入时先压缩至 FZipped，析构时再将 FZipped 就地加密、按块写出}
   private
     FZip: TStream;
     FZipped: TMemoryStream; // 存储压缩后但未加密的临时内容
@@ -839,9 +848,15 @@ end;
 procedure TCnZipBase.ClearFiles;
 var
   I: Integer;
+  H: PCnZipHeader;
 begin
   for I := FFileList.Count - 1 downto 0 do
-    Dispose(FFileList[I]);
+  begin
+    // 要按 TCnZipHeader 来 Dispose：TList 的元素是无类型指针，直接 Dispose 只释放记录本身，
+    // 不析构里面的 FileName、ExtraField、FileComment，每打开关闭一次都泄漏这些字符串
+    H := PCnZipHeader(FFileList[I]);
+    Dispose(H);
+  end;
   FFileList.Clear;
 end;
 
@@ -893,7 +908,19 @@ function TCnZipBase.IndexOf(const FileName: string): Integer;
 var
   I: Integer;
 begin
+  // Zip 里的文件名是区分大小写的。先找名字完全一致的：归档里同时有 A.txt 和 a.txt 时，
+  // 不分大小写比较会命中排在前面的那个，解出来、删掉的就都不是要找的文件
   Result := -1;
+  for I := 0 to FFileList.Count - 1 do
+  begin
+    if RawToString(FileInfo[I].FileName) = FileName then
+    begin
+      Result := I;
+      Exit;
+    end;
+  end;
+
+  // 没有完全一致的，再退回不分大小写的比较，原先不分大小写也能找到的用法保持可用
   for I := 0 to FFileList.Count - 1 do
   begin
     if SameText(RawToString(FileInfo[I].FileName), FileName) then
@@ -1019,6 +1046,16 @@ begin
     VerifyRead(FInStream, LocalHeader^.ExtraField[1], LocalHeader^.ExtraFieldLength);
   end;
 
+  // 带数据描述符（标志位 3）的条目可能是边压缩边写出去的，写本地头时 CRC 和大小还没算出来，
+  // 本地头里通常是 0，真实值在数据后面的描述符和中央目录里。
+  // 后面的解密、解压一律按中央目录的来
+  if (LocalHeader^.Flag and CN_DATA_DESCRIPTOR_MASK) <> 0 then
+  begin
+    LocalHeader^.CRC32 := FileInfo[Index]^.CRC32;
+    LocalHeader^.CompressedSize := FileInfo[Index]^.CompressedSize;
+    LocalHeader^.UncompressedSize := FileInfo[Index]^.UncompressedSize;
+  end;
+
 {$IFDEF DEBUGZIP}
   CnDebugger.LogMsg('Reader: Dump a Local Header for FileName: ' + LocalHeader^.FileName);
   CnDebugger.LogFmt('  RequiredVersion: %4.4d', [LocalHeader^.RequiredVersion]);
@@ -1071,6 +1108,7 @@ var
   CRC: Cardinal;
   Remaining: Int64;
   C: Integer;
+  Success: Boolean;
 begin
   CompressionStream := PrepareStream(Index, @LocalHeader);
   if CompressionStream = nil then
@@ -1100,6 +1138,7 @@ begin
     if CreateSubdirs and (Dir <> '') then
       ForceDirectories(Dir);
 
+    Success := False;
     OutStream := TFileStream.Create(AFileName, fmCreate);
     try
       // 解压时按块读出并流式累计 CRC32，结束后与中央目录的声明值比对：
@@ -1126,14 +1165,14 @@ begin
       // 空文件也校验（零字节的 CRC 期望为 0）；UncompressedSize 为 0 时不能
       // 调用 CopyFrom——Count <= 0 会重置源流位置并复制整条流
       if CRC <> FileInfo[Index].CRC32 then
-      begin
-        // 校验失败：先关闭流再删除残留文件，避免调用者把损坏文件当作完整结果
-        FreeAndNil(OutStream);
-        SysUtils.DeleteFile(AFileName);
         raise ECnZipException.CreateResFmt(@SCnZipCRCMismatch, [AFileName]);
-      end;
+      Success := True;
     finally
       OutStream.Free;
+      // 解压中途失败（数据比声明的短、解压流报错、写文件失败）或 CRC 不符时，关掉流之后删除
+      // 残留文件，避免调用者把半截文件当作完整结果。原先只有 CRC 不符才删
+      if not Success then
+        SysUtils.DeleteFile(AFileName);
     end;
   finally
     CompressionStream.Free;
@@ -1148,7 +1187,9 @@ begin
   try
     OpenZipStream;
   except
-    FreeAndNil(FInStream);
+    // 读到一半失败：不能留下一份残缺的文件列表配着一个 nil 的流，
+    // 否则接着调用 ExtractTo 会访问违规。关干净再把异常抛出去
+    Close;
     raise;
   end;
 end;
@@ -1178,7 +1219,8 @@ begin
 
   for I := 0 to EndHeader.CentralDirEntries - 1 do
   begin
-    FInStream.Read(Signature, Sizeof(Signature));
+    // 签名也要校验实际读到的字节数：读到文件尾时 Signature 还是上一轮的值，不校验会误判为签名正确
+    VerifyRead(FInStream, Signature, Sizeof(Signature));
     if Signature <> CN_SIGNATURE_CENTRALHEADER then
       raise ECnZipException.CreateRes(@SCnZipInvalidCentralHeader);
 
@@ -1220,12 +1262,18 @@ begin
         FUtf8 := True
       else
         FUtf8 := False;
+
+      // 条目不能越过 EOCD 记录：读到一半的条目会被 EOCD 记录的字节补齐，
+      // 各字段都读得出来，却是垃圾值
+      if FInStream.Position > FEndOfCentralOffset then
+        raise ECnZipException.CreateRes(@SCnZipInvalidCentralHeader);
     except
+      // 出错时释放刚 New 的这一项，再把异常抛出去。原先在这里把异常吞掉，
+      // 损坏的归档会被当成完好的：读不出来的条目悄悄丢失，或者带着垃圾字段进入列表
       Dispose(Header);
-      Header := nil;
+      raise;
     end;
-    if Header <> nil then
-      FFileList.Add(Header);
+    FFileList.Add(Header);
   end;
 end;
 
@@ -1271,6 +1319,7 @@ begin
 
         // 从流中读取记录，而不是从块缓冲 Move：候选可能跨越块尾，缓冲中其后
         // 不足 18 字节，直接 Move 会越界读取堆内存
+        FEndOfCentralOffset := Stream.Size - BackRead + I;
         Stream.Position := Stream.Size - BackRead + I + 4;
         VerifyRead(Stream, Header^, SizeOf(Header^));
 
@@ -1548,6 +1597,9 @@ begin
   InStream := nil;
   try
     InStream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyWrite);
+    // 大小字段是 32 位的，文件到了 4GB 会被截断，以前照样返回成功，写出的是坏归档
+    if InStream.Size >= CN_ZIP_MAX_SIZE then
+      raise ECnZipException.CreateResFmt(@SCnZipEntryTooLarge, [FileName]);
 
     LocalHeader^.Flag := 0;
     LocalHeader^.CompressionMethod := Word(Compression);
@@ -1590,7 +1642,18 @@ var
   LStartPos: Int64;
   C: Integer;
   Buffer: TBytes;
+  CRC: Cardinal;
+  Remaining: Int64;
 begin
+  // ZIP 格式（不含 ZIP64）里名字和额外字段的长度是 16 位的，偏移和大小是 32 位的。
+  // 超出了字段装不下，以前被悄悄截断，写出的是坏归档，这里在往输出流里写东西之前就报错
+  if (Length(LocalHeader^.FileName) > $FFFF) or (Length(LocalHeader^.ExtraField) > $FFFF) then
+    raise ECnZipException.CreateRes(@SCnZipNameTooLong);
+  if FEndFileData >= CN_ZIP_MAX_SIZE then
+    raise ECnZipException.CreateRes(@SCnZipArchiveTooLarge);
+  if Data.Size - Data.Position >= CN_ZIP_MAX_SIZE then
+    raise ECnZipException.CreateResFmt(@SCnZipEntryTooLarge, [RawToString(LocalHeader^.FileName)]);
+
   FOutStream.Position := FEndFileData;
   LocalHeader^.LocalHeaderOffset := FEndFileData;
 
@@ -1623,13 +1686,27 @@ begin
   DataStart := Data.Position;
   LocalHeader^.UncompressedSize := Data.Size - DataStart;
 
-  // 计算原始的 CRC32 值
+  // 计算原始的 CRC32 值：从 DataStart 起把剩下的数据读一遍，按剩余字节数控制循环。
+  // 原先拿流的当前位置（绝对位置）去比剩余长度，流的位置不在开头、或者每次 Read
+  // 返回的不足一块时，会少算
   SetLength(Buffer, $4000);
-  while Data.Position < Int64(LocalHeader^.UncompressedSize) do
+  CRC := 0;
+  Remaining := LocalHeader^.UncompressedSize;
+  while Remaining > 0 do
   begin
-    C := Data.Read(Buffer[0], Length(Buffer));
-    LocalHeader^.CRC32 := CRC32Calc(LocalHeader^.CRC32, Buffer[0], C);
+    // 最后一块只读剩下的那几个字节：流里的数据比它声明的大小多时（比如只是一个大流上的窗口），
+    // 多读进来的会被算进 CRC，写进归档的却只有声明的那一段
+    if Remaining < Length(Buffer) then
+      C := Data.Read(Buffer[0], Remaining)
+    else
+      C := Data.Read(Buffer[0], Length(Buffer));
+    // 输入流在它声明的大小读满之前就不给数据了，再读只会一直返回 0
+    if C <= 0 then
+      raise ECnZipException.CreateRes(@SCnZipErrorRead);
+    CRC := CRC32Calc(CRC, Buffer[0], C);
+    Dec(Remaining, C);
   end;
+  LocalHeader^.CRC32 := CRC;
 
   // 重新回到原位，压缩
   Data.Position := DataStart;
@@ -1640,6 +1717,9 @@ begin
   finally
     CompressStream.Free;
   end;
+  // 压缩后的大小同样受 32 位限制：压不动的内容用 Deflate 反而会略大一点，加密还要再加 12 字节
+  if FOutStream.Position - LStartPos >= CN_ZIP_MAX_SIZE then
+    raise ECnZipException.CreateResFmt(@SCnZipEntryTooLarge, [RawToString(LocalHeader^.FileName)]);
   LocalHeader^.CompressedSize := FOutStream.Position - LStartPos;
 
   FEndFileData := FOutStream.Position;
@@ -1729,6 +1809,12 @@ var
   I: Integer;
   Sig: Cardinal;
 begin
+  // 条目数是 16 位的，中央目录的位置是 32 位的，超出了写出的归档读不回来
+  if FileCount > $FFFF then
+    raise ECnZipException.CreateRes(@SCnZipTooManyFiles);
+  if FEndFileData >= CN_ZIP_MAX_SIZE then
+    raise ECnZipException.CreateRes(@SCnZipArchiveTooLarge);
+
   FOutStream.Position := FEndFileData;
   Sig := CN_SIGNATURE_CENTRALHEADER;
 
@@ -1782,6 +1868,11 @@ begin
 
   if EndOfHeader.CommentLength > 0 then
     VerifyWrite(FOutStream, FComment[1], EndOfHeader.CommentLength);
+
+  // 再次 Save 时如果中央目录或注释比上一次短，文件尾会留着上一次的中央目录尾巴和旧的 EOCD，
+  // 读取方从文件尾往前找会先找到旧的，整个归档就坏了。写完把流截断到当前位置
+  if FOutStream.Size > FOutStream.Position then
+    FOutStream.Size := FOutStream.Position;
 end;
 
 { TCnZipCryptKeys }
@@ -1829,14 +1920,31 @@ begin
   FKey2 := CalcCRC32Byte(FKey2, FKey1 shr 24);
 end;
 
+procedure VerifyZipCryptHeader(Stream: TStream; Keys: TCnZipCryptKeys;
+  const Header: PCnZipHeader);
+var
+  H: array[0..CN_ZIP_CRYPT_HEAD_SIZE - 1] of Byte;
+  I: Integer;
+  Pass: Boolean;
+begin
+  // 读出条目开头 12 字节的加密头并解密，用最后一个字节判断密码对不对
+  VerifyRead(Stream, H, Sizeof(H));
+  for I := 0 to CN_ZIP_CRYPT_HEAD_SIZE - 1 do
+    Keys.DecryptByte(H[I]);
+
+  Pass := H[CN_ZIP_CRYPT_HEAD_SIZE - 1] = Byte(Header^.CRC32 shr 24);
+  // 带数据描述符（标志位 3）的条目写加密头时 CRC 还没算出来，规范规定这里放的是
+  // 修改时间的高字节。两种都认；万一放过了一个错的密码，后面还有 CRC32 校验
+  if not Pass and ((Header^.Flag and CN_DATA_DESCRIPTOR_MASK) <> 0) then
+    Pass := H[CN_ZIP_CRYPT_HEAD_SIZE - 1] = Byte(Header^.ModifiedDateTime shr 8);
+  if not Pass then
+    raise ECnZipException.CreateRes(@SCnZipInvalidPassword);
+end;
+
 { TCnDecryptStoredStream }
 
 constructor TCnDecryptStoredStream.Create(AStream: TStream;
   const APassword: AnsiString; const AZipHeader: PCnZipHeader);
-var
-  I: Integer;
-  C: Byte;
-  H: array [0..CN_ZIP_CRYPT_HEAD_SIZE - 1] of Byte;
 begin
   inherited Create;
   FStream := AStream;
@@ -1845,18 +1953,7 @@ begin
   FKeys := TCnZipCryptKeys.Create;
   FKeys.InitKeys(FPassword);
 
-  // 读 12 字节头并解出来比对 CRC 以判断密码是否正确，注意有些 zip 文件不比对 CRC
-  FStream.Read(H, Sizeof(H));
-
-  for I := 0 to CN_ZIP_CRYPT_HEAD_SIZE - 1 do
-  begin
-    C := H[I] xor FKeys.CalcDecryptByte;
-    FKeys.UpdateKeys(C);
-    H[I] := C;
-  end;
-
-  if H[CN_ZIP_CRYPT_HEAD_SIZE - 1] <> (FZipHeader^.CRC32 shr 24) then
-    raise ECnZipException.CreateRes(@SCnZipInvalidPassword);
+  VerifyZipCryptHeader(FStream, FKeys, FZipHeader);
 end;
 
 destructor TCnDecryptStoredStream.Destroy;
@@ -1905,8 +2002,8 @@ begin
   FKeys := TCnZipCryptKeys.Create;
   FKeys.InitKeys(FPassword);
 
-  // 随机凑 12 个字节的头
-  if not CnRandomFillBytes2(@H[0], CN_ZIP_CRYPT_HEAD_SIZE - 2) then
+  // 加密头的前 11 个字节是随机数，最后一个字节用来给读取方校验密码。
+  if not CnRandomFillBytes2(@H[0], CN_ZIP_CRYPT_HEAD_SIZE - 1) then
     raise ECnRandomAPIError.Create(SCnErrorNoSecureRandom);
   H[CN_ZIP_CRYPT_HEAD_SIZE - 1] := (FZipHeader^.CRC32 shr 24);
 
@@ -1934,18 +2031,16 @@ begin
 end;
 
 function TCnEncryptStoredStream.Write(const Buffer; Count: Longint): Longint;
-const
-  MaxBufSize = $F000;
 var
   B: TBytes;
   C, I: Integer;
   P: PByte;
 begin
   Result := 0;
-  if Count < MaxBufSize then
+  if Count < CN_ZIP_CRYPT_BUFSIZE then
     SetLength(B, Count)
   else
-    SetLength(B, MaxBufSize);
+    SetLength(B, CN_ZIP_CRYPT_BUFSIZE);
 
   P := @Buffer;
   while Count > 0 do
@@ -1986,8 +2081,8 @@ begin
   FZip := TCompressionStream.Create(clDefault, FZipped {$IFDEF FPC}, True {$ENDIF});
 {$ENDIF}
 
-  // 随机凑 12 个字节的头
-  if not CnRandomFillBytes2(@H[0], CN_ZIP_CRYPT_HEAD_SIZE - 2) then
+  // 加密头的前 11 个字节是随机数，最后一个字节用来给读取方校验密码。
+  if not CnRandomFillBytes2(@H[0], CN_ZIP_CRYPT_HEAD_SIZE - 1) then
     raise ECnRandomAPIError.Create(SCnErrorNoSecureRandom);
   H[CN_ZIP_CRYPT_HEAD_SIZE - 1] := (FZipHeader^.CRC32 shr 24);
 
@@ -1999,21 +2094,32 @@ end;
 
 destructor TCnEncryptZipCompressStream.Destroy;
 var
-  I: Integer;
-  P: PByte;
+  I, N: Integer;
+  P, Q: PByte;
+  Remaining: Int64;
 begin
   FZip.Free;
 
-  // FZipped 现在是压缩内容，需要加密并写出至 FOutStream
-  P := FZipped.Memory;
-  if (P <> nil) and (FZipped.Size > 0) then
+  // FZipped 现在是压缩内容，需要加密并写出至 FOutStream：就地加密，一块一块地写出。
+  // 原先逐字节加密、逐字节 Write，压不动的大文件要调用几千万次 Write；
+  // 循环变量还是 Integer，压缩内容超过 2GB 就溢出了
+  Q := FZipped.Memory;
+  Remaining := FZipped.Size;
+  while Remaining > 0 do
   begin
-    for I := 0 to FZipped.Size - 1 do
+    if Remaining > CN_ZIP_CRYPT_BUFSIZE then
+      N := CN_ZIP_CRYPT_BUFSIZE
+    else
+      N := Remaining;
+    P := Q;
+    for I := 0 to N - 1 do
     begin
       FKeys.EncryptByte(P^);
-      FOutStream.Write(P^, 1);
       Inc(P);
     end;
+    FOutStream.Write(Q^, N);
+    Inc(Q, N);
+    Dec(Remaining, N);
   end;
 
   FZipped.Free;
@@ -2047,8 +2153,6 @@ constructor TCnDecryptZipCompressStream.Create(InStream: TStream;
 var
   I: Integer;
   P: PByte;
-  C: Byte;
-  H: array [0..CN_ZIP_CRYPT_HEAD_SIZE - 1] of Byte;
 begin
   inherited Create;
   FInStream := InStream;
@@ -2057,18 +2161,13 @@ begin
   FKeys := TCnZipCryptKeys.Create;
   FKeys.InitKeys(FPassword);
 
-  // 读 12 字节头并解出来比对 CRC 以判断密码是否正确，注意有些 zip 文件不比对 CRC
-  FInStream.Read(H, Sizeof(H));
+  VerifyZipCryptHeader(FInStream, FKeys, FZipHeader);
 
-  for I := 0 to CN_ZIP_CRYPT_HEAD_SIZE - 1 do
-  begin
-    C := H[I] xor FKeys.CalcDecryptByte;
-    FKeys.UpdateKeys(C);
-    H[I] := C;
-  end;
-
-  if H[CN_ZIP_CRYPT_HEAD_SIZE - 1] <> (FZipHeader^.CRC32 shr 24) then
-    raise ECnZipException.CreateRes(@SCnZipInvalidPassword);
+  // 加密条目的压缩大小至少要装得下 12 字节的加密头，不够说明大小字段或归档已经损坏。
+  // 再往下减会下溢，CopyFrom 的长度成了负数或者 40 亿：要么读不进数据，
+  // 要么把后面的内容整个读进内存
+  if FZipHeader^.CompressedSize < CN_ZIP_CRYPT_HEAD_SIZE then
+    raise ECnZipException.CreateRes(@SCnZipErrorRead);
 
   // 先从 FInStream 密文流中读出内容到 FDecrypted 并解密得到压缩后内容
   FDecrypted := TMemoryStream.Create;
