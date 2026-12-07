@@ -116,6 +116,7 @@ function TestCombineFloatMantissaChecks: Boolean;
 function TestCombineFloatExtendedContract: Boolean;
 function TestUInt64ToFloatRounding: Boolean;
 function TestStrToExtendedStrict: Boolean;
+function TestCombineFloatExponentLowerBound: Boolean;
 
 // ============================== Strings ======================================
 
@@ -2120,6 +2121,7 @@ begin
   MyAssert(TestCombineFloatExtendedContract, 'TestCombineFloatExtendedContract');
   MyAssert(TestUInt64ToFloatRounding, 'TestUInt64ToFloatRounding');
   MyAssert(TestStrToExtendedStrict, 'TestStrToExtendedStrict');
+  MyAssert(TestCombineFloatExponentLowerBound, 'TestCombineFloatExponentLowerBound');
 
 // ============================== Strings ======================================
 
@@ -4251,9 +4253,10 @@ begin
 
   if not Result then Exit;
 
-  // 指数越界同样必须拒绝
+  // 指数越界同样必须拒绝：-150 时真值是 2^-150，不到最小非规格化数。
+  // -128 原先也在这一条里，现在 2^-128 能精确表示，另见 TestCombineFloatExponentLowerBound
   try
-    CombineFloatSingle(False, -128, 1 shl 23, SW);
+    CombineFloatSingle(False, -150, 1 shl 23, SW);
   except
     on Ex: ECnFloatRangeError do
       Result := True; // 期望的异常
@@ -4514,7 +4517,8 @@ begin
   FillChar(Buf, SizeOf(Buf), $AA);
   if Combine10(False, 0, 123) then Exit;                                   // 未修复时不报错
   if Combine10(False, CN_EXTENDED_MIN_NORMAL_EXPONENT - 1, 5) then Exit;  // 未修复时不报错
-  if Combine10(False, CN_EXTENDED_MIN_EXPONENT - 1, TUInt64($8000000000000000)) then Exit;
+  if Combine10(False, CN_EXTENDED_MIN_NORMAL_EXPONENT - CN_EXTENDED_SIGNIFICAND_BITLENGTH - 1,
+    TUInt64($8000000000000000)) then Exit;                  // 比最小非规格化数还小
   if Combine10(False, CN_EXTENDED_MAX_EXPONENT + 1, TUInt64($8000000000000000)) then Exit;
   for I := 0 to 15 do
     if Buf[I] <> $AA then Exit;
@@ -4728,6 +4732,129 @@ begin
   if not ExtendedIsInfinite(V) or (V >= 0) then Exit;
   V := StrToExtended(ExtendedToStr(ExtendedNan));
   if not ExtendedIsNan(V) then Exit;
+
+  Result := True;
+end;
+
+function TestCombineFloatExponentLowerBound: Boolean;
+{ 回归用例：CombineFloatSingle / CombineFloatDouble / CombineFloatExtended 对规格化形态的指数预检到
+  -127 / -1023 / -16383 就拒绝，可按约定指数能低到 -149 / -1074 / -16445（尾数右移 23 / 52 / 63 位
+  正好是最小非规格化数），非规格化分支里写的是移位位数不超过有效位数，两处对不上：
+  CombineFloatSingle(False, -128, 1 shl 23) 的真值 2^-128 能精确表示，原先却抛 ECnFloatRangeError；
+  有效数字为 0 时只是想要个零，指数超出范围同样抛异常。
+  现在三个函数的预检下限分别是 -149 / -1074 / -16445，零与指数无关。
+  Extended 的 10 字节格式用按地址的重载测，任何平台上都走同一份代码；按值的重载只在 10/16 字节平台上测。 }
+var
+  S: Single;
+  D: Double;
+  V: Extended;
+  N: Boolean;
+  E, LowExp: Integer;
+  M, Top: TUInt64;
+  Buf: array[0..15] of Byte;
+
+  function BadSingle(Neg: Boolean; AExp: Integer; AM: Cardinal): Boolean;
+  begin
+    Result := False;
+    try
+      CombineFloatSingle(Neg, AExp, AM, S);
+    except
+      on Ex: ECnFloatRangeError do
+        Result := True;
+    end;
+  end;
+
+  function BadDouble(Neg: Boolean; AExp: Integer; AM: TUInt64): Boolean;
+  begin
+    Result := False;
+    try
+      CombineFloatDouble(Neg, AExp, AM, D);
+    except
+      on Ex: ECnFloatRangeError do
+        Result := True;
+    end;
+  end;
+
+  // 按地址的重载拼 10 字节的 Extended，报错时返回 True
+  function BadExt(AExp: Integer; AM: TUInt64): Boolean;
+  begin
+    Result := False;
+    try
+      CombineFloatExtended(False, AExp, AM, @Buf[0], CN_EXTENDED_SIZE_10);
+    except
+      on Ex: ECnFloatRangeError do
+        Result := True;
+    end;
+  end;
+
+begin
+  Result := False;
+
+  // -------- 原先被拒绝、其实能精确表示的 --------
+  S := 0;
+  CombineFloatSingle(False, -128, 1 shl 23, S);              // 2^-128
+  if PCardinal(@S)^ <> $00200000 then Exit;                  // 未修复时抛 ECnFloatRangeError
+  S := 0;
+  CombineFloatSingle(True, -149, 1 shl 23, S);               // -2^-149，负的最小非规格化数
+  if PCardinal(@S)^ <> $80000001 then Exit;                  // 未修复时抛 ECnFloatRangeError
+  S := 0;
+  CombineFloatSingle(False, -148, 3 shl 22, S);              // 3 * 2^22 * 2^(-148 - 23) = 3 * 2^-149
+  if PCardinal(@S)^ <> $00000003 then Exit;
+
+  D := 0;
+  CombineFloatDouble(False, -1024, TUInt64(1) shl 52, D);    // 2^-1024
+  if PUInt64(@D)^ <> TUInt64($0004000000000000) then Exit;   // 未修复时抛 ECnFloatRangeError
+  D := 0;
+  CombineFloatDouble(True, -1074, TUInt64(1) shl 52, D);     // -2^-1074
+  if PUInt64(@D)^ <> TUInt64($8000000000000001) then Exit;   // 未修复时抛 ECnFloatRangeError
+
+  // -------- Extended：10 字节的格式，按地址的重载在任何平台上都走同一份代码 --------
+  LowExp := CN_EXTENDED_MIN_NORMAL_EXPONENT - CN_EXTENDED_SIGNIFICAND_BITLENGTH;   // -16445
+  Top := TUInt64($8000000000000000);
+  FillChar(Buf, SizeOf(Buf), 0);
+  CombineFloatExtended(False, LowExp, Top, @Buf[0], CN_EXTENDED_SIZE_10);         // 2^-16445，最小非规格化数
+  if (PCnExtendedRec10(@Buf[0])^.Mantissa <> 1) or
+    (PCnExtendedRec10(@Buf[0])^.ExpSign <> 0) then Exit;                      // 未修复时抛 ECnFloatRangeError
+  CombineFloatExtended(True, CN_EXTENDED_MIN_NORMAL_EXPONENT - 20, TUInt64($F000000000000000),
+    @Buf[0], CN_EXTENDED_SIZE_10);                    // 15 * 2^60 * 2^(-16402 - 63) = -15 * 2^-16405
+  if (PCnExtendedRec10(@Buf[0])^.Mantissa <> TUInt64($F0000000000)) or      // 15 * 2^40
+    (PCnExtendedRec10(@Buf[0])^.ExpSign <> CN_SIGN_EXTENDED_MASK) then Exit;       // 未修复时抛 ECnFloatRangeError
+
+  // -------- 零与指数无关 --------
+  S := 1;
+  CombineFloatSingle(False, -200, 0, S);
+  if PCardinal(@S)^ <> $00000000 then Exit;                  // 未修复时抛 ECnFloatRangeError
+  CombineFloatSingle(True, 100000, 0, S);
+  if PCardinal(@S)^ <> $80000000 then Exit;
+  D := 1;
+  CombineFloatDouble(True, -5000, 0, D);
+  if PUInt64(@D)^ <> TUInt64($8000000000000000) then Exit;
+  CombineFloatExtended(False, -200, 0, @Buf[0], CN_EXTENDED_SIZE_10);
+  if (PCnExtendedRec10(@Buf[0])^.Mantissa <> 0) or
+    (PCnExtendedRec10(@Buf[0])^.ExpSign <> 0) then Exit;                      // 未修复时抛 ECnFloatRangeError
+  V := 1;
+  CombineFloatExtended(False, -200, 0, V);
+  ExtractFloatExtended(V, N, E, M);
+  if N or (M <> 0) then Exit;
+
+  // -------- 真表示不了的仍然报错 --------
+  if not BadSingle(False, -150, 1 shl 23) then Exit;         // 2^-150，不到最小非规格化数
+  if not BadSingle(False, -149, (1 shl 23) + 1) then Exit;   // 右移会丢位
+  if not BadSingle(False, 128, 1 shl 23) then Exit;          // 上溢
+  if not BadDouble(False, -1075, TUInt64(1) shl 52) then Exit;
+  if not BadDouble(False, -1074, (TUInt64(1) shl 52) + 1) then Exit;
+  if not BadDouble(False, 1024, TUInt64(1) shl 52) then Exit;
+  if not BadExt(LowExp - 1, Top) then Exit;                  // 2^-16446，不到最小非规格化数
+  if not BadExt(LowExp, TUInt64($8000000000000001)) then Exit;  // 右移会丢位
+  if not BadExt(CN_EXTENDED_MAX_EXPONENT + 1, Top) then Exit;   // 上溢
+
+  // -------- 按值的重载跟着本平台的 Extended 格式走：10/16 字节时下限同样是 -16445 --------
+  if SizeOf(Extended) <> CN_EXTENDED_SIZE_8 then
+  begin
+    CombineFloatExtended(False, LowExp, Top, V);             // 最小非规格化数
+    ExtractFloatExtended(V, N, E, M);
+    if N or (E <> CN_EXTENDED_MIN_NORMAL_EXPONENT) or (M <> 1) then Exit;   // 未修复时抛 ECnFloatRangeError
+  end;
 
   Result := True;
 end;

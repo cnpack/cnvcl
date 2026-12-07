@@ -27,9 +27,13 @@ unit CnFloat;
 * 单元作者：王乾元(wqyfavor@163.com)
 * 备    注：该单元实现了单精度、双精度、扩展精度浮点数的解析与转换。
 *
-*           注意 Extended 只有 Win32 下是 10 字节，MacOS/Linux x64 下均是 16 字节，Win64 和 ARM 平台均是 8 字节
-*           而且，MacOS64 下的 16 字节扩展精度并非  IEEE 754-2008 中规定的 Quadruple 格式，而是前 10 字节截断，
-*           内部结构同 Win32 下的扩展 10 字节。
+*           注意 Extended 的长度随平台变化：Delphi 下 Win32 是 10 字节，macOS/Linux x64 是 16 字节，
+*           Win64 和 ARM 是 8 字节；FPC 下 Linux x64 是 16 字节，macOS x64 是 10 字节，Win64 和 ARM 也是 8 字节。
+*           16 字节的扩展精度并非 IEEE 754-2008 中规定的 Quadruple 格式，只是前 10 字节有效，
+*           内部结构同 Win32 下的扩展 10 字节，后 6 字节是填充。
+*           本单元对 Extended 的解析、拼装和判断（ExtractFloatExtended、CombineFloatExtended、ExtendedIsNan 等）
+*           都按上面的格式来，Extended 确实是四倍精度的平台（例如 FPC 的 aarch64 Linux）上不能用，
+*           也没有编译期的检查。
 *
 * 开发平台：WinXP + Delphi 2009
 * 兼容测试：Delphi 2007，且 Extended 或以上只支持小端模式
@@ -160,13 +164,13 @@ type
 
 const
   CN_EXTENDED_SIZE_8  =          8;
-  {* Win64 下的 Extended 类型的长度，只有 8 字节}
+  {* Extended 为 8 字节 Double 的平台（Win64、ARM）上 Extended 类型的长度}
 
   CN_EXTENDED_SIZE_10 =          10;
-  {* Win32 下的 Extended 类型的长度，是标准的 10 字节}
+  {* Extended 为 10 字节的平台（Win32、FPC 的 macOS x64）上 Extended 类型的长度}
 
   CN_EXTENDED_SIZE_16 =          16;
-  {* MACOS64/Linux64 下的 Extended 类型的长度，是 16 字节}
+  {* Extended 为 16 字节的平台（Delphi 的 macOS/Linux x64、FPC 的 Linux x64）上 Extended 类型的长度}
 
   CN_SIGN_SINGLE_MASK =          $80000000;
   {* 单精度浮点数的符号位掩码}
@@ -300,9 +304,12 @@ procedure ExtractFloatExtended(Value: Extended; out SignNegative: Boolean;
   out Exponent: Integer; out Mantissa: TUInt64); overload;
 {* 从扩展精度浮点数中解出符号位、指数、去除了小数点的完整有效数字，支持 8 字节、10 字节、
    以及 16 字节截断为 10 字节的 Extended 格式。该函数实现依赖平台的 Extended 尺寸。
-   注意：指数为真实指数；有效数字为全部 64 位，最高位 63 位为自带的 1。
-   非规格化数（指数域为 0）没有隐含的整数位，指数取最小规格化指数 -16382，
+   注意：指数为真实指数；规格化数的有效数字共 64 位，最高位 63 位是自带的整数位。
+   非规格化数（指数域为 0）没有整数位，指数取最小规格化指数 -16382，
    使统一公式 值 = 有效数字 * 2^(指数 - 63) 仍然精确成立，与 Single/Double 版一致。
+   8 字节平台上 Extended 实为 Double，结果按 ExtractFloatDouble 的约定给出：有效数字共 53 位，
+   最高位 52 位是补上去的前导 1，非规格化数的指数取 -1022，公式是 值 = 有效数字 * 2^(指数 - 52)。
+   调用方要自己按 SizeOf(Extended) 分辨是哪一种约定。无穷与非数不在约定范围内。
 
    参数：
      Value: Extended                      - 待解开的扩展精度浮点数
@@ -317,8 +324,11 @@ procedure ExtractFloatExtended(ValueAddr: Pointer; ExtendedSize: Integer;
   out SignNegative: Boolean; out Exponent: Integer; out Mantissa: TUInt64); overload;
 {* 从不定长度的扩展精度浮点数所在地址中解出符号位、指数、去除了小数点的完整有效数字，支持 8 字节、10 字节、
    以及 16 字节截断为 10 字节的 Extended 格式。该函数实现与本平台的 Extended 尺寸无关。
-   注意：指数为真实指数；有效数字为全部 64 位，最高位 63 位为自带的 1。
-   非规格化数（指数域为 0）的指数取最小规格化指数 -16382，与 Single/Double 版一致。
+   注意：指数为真实指数；规格化数的有效数字共 64 位，最高位 63 位是自带的整数位。
+   非规格化数（指数域为 0）没有整数位，指数取最小规格化指数 -16382，与 Single/Double 版一致。
+   ExtendedSize 为 8 时结果按 ExtractFloatDouble 的约定给出：有效数字共 53 位，最高位 52 位是
+   补上去的前导 1，非规格化数的指数取 -1022，公式是 值 = 有效数字 * 2^(指数 - 52)。
+   无穷与非数不在约定范围内。
 
    参数：
      ValueAddr: Pointer                   - 待解开的扩展精度浮点数所在地址
@@ -353,10 +363,12 @@ procedure CombineFloatSingle(SignNegative: Boolean; Exponent: Integer;
    有效数字共 24 位且第 23 位为 1 时表示规格化数（该位即隐含前导 1，写入时去除）；
    第 23 位为 0 时表示非规格化数，整个有效数字就是小数部分。这时真值只由有效数字决定，
    按上面的公式指数必须是 -126，取别的值得不到公式给出的真值，因此抛 ECnFloatRangeError。
-   有效数字为 0 时结果为带符号零。
-   在以上约定下，Combine(Extract(V)) 对全部有限单精度值位精确成立。
+   有效数字为 0 时结果为带符号零，与指数无关。
+   在以上约定下，Combine(Extract(V)) 对全部有限单精度值便精确成立。
+   规格化形态的指数范围是 -149 到 127（-149 = 最小规格化指数 - 23）。指数低于 -126 时真值落在
+   非规格化区间，尾数右移后写进小数域，移出去的位必须都是 0。
    无法精确表示时抛 ECnFloatRangeError：有效数字超过 24 位（第 24 位及以上必须是 0）；
-   指数超出 -127 到 127 的范围；规格化形态的值按指数算出来上溢或下溢。
+   指数超出 -149 到 127 的范围；规格化形态的值按指数算出来下溢（移出去的位里有 1）。
 
    参数：
      SignNegative: Boolean                - 符号位，True 为负
@@ -374,10 +386,12 @@ procedure CombineFloatDouble(SignNegative: Boolean; Exponent: Integer;
    有效数字共 53 位且第 52 位为 1 时表示规格化数（该位即隐含前导 1，写入时去除）；
    第 52 位为 0 时表示非规格化数，整个有效数字就是小数部分。这时真值只由有效数字决定，
    按上面的公式指数必须是 -1022，取别的值得不到公式给出的真值，因此抛 ECnFloatRangeError。
-   有效数字为 0 时结果为带符号零。
-   在以上约定下，Combine(Extract(V)) 对全部有限双精度值位精确成立。
+   有效数字为 0 时结果为带符号零，与指数无关。
+   在以上约定下，Combine(Extract(V)) 对全部有限双精度值便精确成立。
+   规格化形态的指数范围是 -1074 到 1023（-1074 = 最小规格化指数 - 52）。指数低于 -1022 时真值落在
+   非规格化区间，尾数右移后写进小数域，移出去的位必须都是 0。
    无法精确表示时抛 ECnFloatRangeError：有效数字超过 53 位（第 53 位及以上必须是 0）；
-   指数超出 -1023 到 1023 的范围；规格化形态的值按指数算出来上溢或下溢。
+   指数超出 -1074 到 1023 的范围；规格化形态的值按指数算出来下溢（移出去的位里有 1）。
 
    参数：
      SignNegative: Boolean                - 符号位，True 为负
@@ -395,10 +409,12 @@ procedure CombineFloatExtended(SignNegative: Boolean; Exponent: Integer;
    重要约定：10 与 16 字节时生成的真值 = (-1)^符号位 × 有效数字 × 2^(指数 - 63)。
    有效数字最高位为 1 时表示规格化数；最高位为 0 时表示非规格化数，尾数原样写入指数域为 0 的格式。
    这时真值只由有效数字决定，按上面的公式指数必须是 -16382，取别的值抛 ECnFloatRangeError。
-   有效数字为 0 时结果为带符号零。
+   有效数字为 0 时结果为带符号零，与指数无关。
    在以上约定下，Combine(Extract(V)) 对全部有限的扩展精度值均精确成立。
-   无法精确表示时抛 ECnFloatRangeError：指数超出 -16383 到 16383 的范围；非规格化数的指数
-   不是 -16382；规格化形态的值按指数算出来上溢或下溢。
+   规格化形态的指数范围是 -16445 到 16383（-16445 = 最小规格化指数 - 63）。指数低于 -16382 时真值
+   落在非规格化区间，尾数右移后写进指数域为 0 的格式，移出去的位必须都是 0。
+   无法精确表示时抛 ECnFloatRangeError：指数超出 -16445 到 16383 的范围；非规格化数的指数
+   不是 -16382；规格化形态的值按指数算出来下溢（移出去的位里有 1）。
    8 字节平台上 Extended 实为 Double，指数与有效数字按 CombineFloatDouble 的约定解释
    （真值 = 有效数字 × 2^(指数 - 52)，非规格化数的指数取 -1022）。
 
@@ -418,12 +434,14 @@ procedure CombineFloatExtended(SignNegative: Boolean; Exponent: Integer;
    重要约定：10 与 16 字节时生成的真值 = (-1)^符号位 × 有效数字 × 2^(指数 - 63)。
    有效数字最高位为 1 时表示规格化数；最高位为 0 时表示非规格化数，尾数原样写入指数域为 0 的格式。
    这时真值只由有效数字决定，按上面的公式指数必须是 -16382，取别的值抛 ECnFloatRangeError。
-   有效数字为 0 时结果为带符号零。
+   有效数字为 0 时结果为带符号零，与指数无关。
    在以上约定下，Combine(Extract(V)) 对全部有限的扩展精度值均精确成立。
-   无法精确表示时抛 ECnFloatRangeError：指数超出 -16383 到 16383 的范围；非规格化数的指数
-   不是 -16382；规格化形态的值按指数算出来上溢或下溢。
+   规格化形态的指数范围是 -16445 到 16383（-16445 = 最小规格化指数 - 63）。指数低于 -16382 时真值
+   落在非规格化区间，尾数右移后写进指数域为 0 的格式，移出去的位必须都是 0。
+   无法精确表示时抛 ECnFloatRangeError：指数超出 -16445 到 16383 的范围；非规格化数的指数
+   不是 -16382；规格化形态的值按指数算出来下溢（移出去的位里有 1）。
    ExtendedSize 为 8 时按 CombineFloatDouble 的约定解释：真值 = 有效数字 × 2^(指数 - 52)，
-   非规格化数的指数取 -1022，指数范围是 -1023 到 1023。
+   非规格化数的指数取 -1022，指数范围是 -1074 到 1023。
 
    参数：
      SignNegative: Boolean                - 符号位，True 为负
@@ -530,8 +548,8 @@ function DoubleInfinity(Negative: Boolean = False): Double;
 
 function ExtendedInfinity(Negative: Boolean = False): Extended;
 {* 构造扩展精度浮点数的正或负无穷大。Win32 与 macOS/Linux x86 平台上 Extended 是
-   10 字节扩展精度（macOS/Linux x86_64 的 16 字节格式截取前 10 字节），其无穷为
-   "伪无穷"，即指数域全 1 且尾数的显式整数位为 1；Win64 与 ARM 平台上 Extended 实为
+   10 字节扩展精度（macOS/Linux x86_64 的 16 字节格式截取前 10 字节），其无穷大是
+   指数域全 1、尾数的显式整数位为 1、其余尾数位为 0；Win64 与 ARM 平台上 Extended 实为
    8 字节 Double，按双精度构造。判定请用同单元的 ExtendedIsInfinite。
 
    参数：
@@ -560,9 +578,9 @@ function DoubleNan: Double;
 }
 
 function ExtendedNan: Extended;
-{* 构造扩展精度浮点数的静默 NaN。10 字节与 16 字节平台上为"伪 NaN"，即指数域全 1
-   且尾数含显式整数位与静默位；Win64 与 ARM 平台上 Extended 实为 8 字节 Double，
-   按双精度构造。请用同单元的 ExtendedIsNan 判定。
+{* 构造扩展精度浮点数的静默 NaN。10 字节与 16 字节平台上是指数域全 1、尾数的
+   显式整数位和静默位（次高位）为 1、其余尾数位为 0；Win64 与 ARM 平台上 Extended
+   实为 8 字节 Double，按双精度构造。请用同单元的 ExtendedIsNan 判定。
 
    参数：（无）
 
@@ -616,6 +634,9 @@ function DoubleIsNan(AValue: Double): Boolean;
 
 function ExtendedIsNan(AValue: Extended): Boolean;
 {* 扩展精度浮点数是否非实数。
+   10 与 16 字节时只认指数域全 1、且尾数去掉显式整数位后还有非零位的编码，
+   静默 NaN 和信号 NaN 都算。整数位为 0 的 unnormal 和伪无穷不算 NaN，
+   这类编码本身是非法的，不能参与运算；CombineFloatExtended 不会生成它们。
 
    参数：
      AValue: Extended                     - 待判断的扩展精度浮点数
@@ -629,7 +650,7 @@ function ExtendedToStr(AValue: Extended): string;
    返回结果固定使用 '.' 作为小数点，不受当前区域设置影响。
 
    参数：
-     AValue: Extended                     - 待判断的扩展精度浮点数
+     AValue: Extended                     - 待转换的扩展精度浮点数
 
    返回值：string                         - 返回转换结果
 }
@@ -766,17 +787,20 @@ var
   Frac: Cardinal;
   Shift: Integer;
 begin
-  if (Exponent < CN_SINGLE_MIN_EXPONENT) or (Exponent > CN_SINGLE_MAX_EXPONENT) then
-    raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
-
+  // 零与指数无关
   if Mantissa = 0 then
   begin
-    // 零
     PCardinal(@Value)^ := 0;
     if SignNegative then
       PCardinal(@Value)^ := CN_SIGN_SINGLE_MASK;
     Exit;
   end;
+
+  // 规格化形态的指数最低到 CN_SINGLE_MIN_NORMAL_EXPONENT - CN_SINGLE_SIGNIFICAND_BITLENGTH（-149），
+  // 那时尾数右移 23 位正好是最小非规格化数。原先预检到 -127 就拒绝，-128 以下能精确表示的值也报错
+  if (Exponent < CN_SINGLE_MIN_NORMAL_EXPONENT - CN_SINGLE_SIGNIFICAND_BITLENGTH) or
+    (Exponent > CN_SINGLE_MAX_EXPONENT) then
+    raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
 
   // 尾数超宽：原先第 23 位是 1 时只取低 24 位，高位被静默丢掉，指数取最大值时也不报上溢
   if Mantissa >= Cardinal(1 shl (CN_SINGLE_SIGNIFICAND_BITLENGTH + 1)) then
@@ -801,7 +825,7 @@ begin
     // 尾数呈规格化形态但指数低于最小规格化指数，真值落在非规格化区间：
     // 右移变成小数部分，不能整除说明无法精确表示
     Shift := CN_SINGLE_MIN_NORMAL_EXPONENT - Exponent;
-    if Shift >= CN_SINGLE_SIGNIFICAND_BITLENGTH then
+    if Shift > CN_SINGLE_SIGNIFICAND_BITLENGTH then    // 原先是 >=，把正好移成最小非规格化数的也拒绝了
       raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
     Frac := Mantissa shr Shift;
     if (Mantissa and ((Cardinal(1) shl Shift) - 1)) <> 0 then
@@ -823,12 +847,9 @@ var
   Frac: TUInt64;
   Shift: Integer;
 begin
-  if (Exponent < CN_DOUBLE_MIN_EXPONENT) or (Exponent > CN_DOUBLE_MAX_EXPONENT) then
-    raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
-
+  // 零与指数无关
   if Mantissa = 0 then
   begin
-    // 零
     PUInt64(@Value)^ := 0;
     if SignNegative then
     begin
@@ -840,6 +861,12 @@ begin
     end;
     Exit;
   end;
+
+  // 规格化形态的指数最低到 CN_DOUBLE_MIN_NORMAL_EXPONENT - CN_DOUBLE_SIGNIFICAND_BITLENGTH（-1074），
+  // 那时尾数右移 52 位正好是最小非规格化数。原先预检到 -1023 就拒绝，-1024 以下能精确表示的值也报错
+  if (Exponent < CN_DOUBLE_MIN_NORMAL_EXPONENT - CN_DOUBLE_SIGNIFICAND_BITLENGTH) or
+    (Exponent > CN_DOUBLE_MAX_EXPONENT) then
+    raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
 
   // 尾数超宽：原先第 52 位是 1 时只取低 53 位，高位被静默丢掉，指数取最大值时也不报上溢
   if Mantissa >= (TUInt64(1) shl (CN_DOUBLE_SIGNIFICAND_BITLENGTH + 1)) then
@@ -864,7 +891,7 @@ begin
     // 尾数呈规格化形态但指数低于最小规格化指数，真值落在非规格化区间：
     // 右移变成小数部分，不能整除说明无法精确表示
     Shift := CN_DOUBLE_MIN_NORMAL_EXPONENT - Exponent;
-    if Shift >= CN_DOUBLE_SIGNIFICAND_BITLENGTH then
+    if Shift > CN_DOUBLE_SIGNIFICAND_BITLENGTH then    // 原先是 >=，把正好移成最小非规格化数的也拒绝了
       raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
     Frac := Mantissa shr Shift;
     if (Mantissa and ((TUInt64(1) shl Shift) - 1)) <> 0 then
@@ -890,12 +917,23 @@ procedure InternalCombineExtended10(SignNegative: Boolean; Exponent: Integer;
 var
   Shift: Integer;
 begin
-  if (Exponent < CN_EXTENDED_MIN_EXPONENT) or (Exponent > CN_EXTENDED_MAX_EXPONENT) then
+  // 零与指数无关
+  if Mantissa = 0 then
+  begin
+    Dst^.Mantissa := 0;
+    Dst^.ExpSign := 0;
+    if SignNegative then
+      Dst^.ExpSign := CN_SIGN_EXTENDED_MASK;
+    Exit;
+  end;
+
+  // 规格化形态的指数最低到 CN_EXTENDED_MIN_NORMAL_EXPONENT - CN_EXTENDED_SIGNIFICAND_BITLENGTH（-16445），
+  // 那时尾数右移 63 位正好是最小非规格化数。原先预检到 -16383 就拒绝，-16384 以下能精确表示的值也报错
+  if (Exponent < CN_EXTENDED_MIN_NORMAL_EXPONENT - CN_EXTENDED_SIGNIFICAND_BITLENGTH) or
+    (Exponent > CN_EXTENDED_MAX_EXPONENT) then
     raise ECnFloatRangeError.CreateFmt(SCnErrorFloatExponentFmt, [Exponent]);
 
-  if Mantissa = 0 then
-    Exponent := 0                                   // 零
-  else if (Mantissa and TUInt64($8000000000000000)) = 0 then
+  if (Mantissa and TUInt64($8000000000000000)) = 0 then
   begin
     // 非规格化数：尾数原样写入，指数域为 0。原先最高位为 0 时不检查，指数加 16383 后照写，
     // 得到的是整数位为 0 的非法编码（参与运算时成为 NaN 或引发无效操作异常）。按约定这时
@@ -1126,7 +1164,7 @@ begin
       FillChar(Result, SizeOf(Extended), 0); // 16 字节格式的低 6 字节是填充，必须先清零
 
     P := PCnExtendedRec10(@Result);
-    P.Mantissa := TUInt64($8000000000000000); // 伪无穷：尾数最高位是显式整数位
+    P.Mantissa := TUInt64($8000000000000000); // 尾数最高位是显式整数位，x87 的无穷大要求它是 1
     P.ExpSign := CN_EXPONENT_EXTENDED_MASK;   // 指数域全 1
     if Negative then
       P.ExpSign := P.ExpSign or CN_SIGN_EXTENDED_MASK;
@@ -1223,6 +1261,8 @@ begin
   // FloatToText 在 Delphi 5/6/7 和 FPC 中均可能使用当前区域设置的
   // DecimalSeparator。这里仅规范化返回文本，不修改全局设置，避免影响其他线程。
 {$IFDEF FPC}
+  // FPC 3.2.2 下 DefaultFormatSettings 和 FormatSettings 是同一块内存，FloatToText 用的就是
+  // 这里的设置。将来的版本如果两者不再是同一份数据，这里要改成读当前线程的设置
   LDecimalSeparator := DefaultFormatSettings.DecimalSeparator;
 {$ELSE}
   {$IFDEF SUPPORT_GLOBAL_FORMAT_SETTINGS}
