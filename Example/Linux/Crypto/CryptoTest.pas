@@ -7987,11 +7987,19 @@ end;
 // 同一段内容重复 ACount 遍
 function ZipMemRepeat(const ASample: AnsiString; ACount: Integer): AnsiString;
 var
-  I: Integer;
+  I, L: Integer;
 begin
-  Result := '';
-  for I := 1 to ACount do
-    Result := Result + ASample;
+  if (ACount <= 0) or (ASample = '') then
+  begin
+    Result := '';
+    Exit;
+  end;
+
+  // 一次性分配到位后逐段拷贝，避免 Result := Result + ASample 在 D5 旧内存管理器下的平方级重分配
+  L := Length(ASample);
+  SetLength(Result, L * ACount);
+  for I := 0 to ACount - 1 do
+    Move(ASample[1], Result[I * L + 1], L);
 end;
 
 // 十六进制的文本还原成字节
