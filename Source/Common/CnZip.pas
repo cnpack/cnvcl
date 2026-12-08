@@ -137,6 +137,7 @@ type
   {* Zip 工具类基类}
   private
     FUtf8: Boolean;
+    FUtf8Forced: Boolean;  // 调用方把 Utf8 设成了 True：没有标志的条目和归档注释也按 UTF-8 解
     FFileList: TList;
     FComment: AnsiString;
     FPassword: AnsiString;
@@ -153,6 +154,7 @@ type
     FEndFileData: Int64;
     procedure ClearFiles;
     function RawToString(Raw: AnsiString): string;
+    function EntryRawToString(Index: Integer; Raw: AnsiString): string;
     function StringToRaw(Str: string): AnsiString;
     function GetHasPassword: Boolean; virtual;
     procedure SetPassword(const Value: AnsiString); virtual;
@@ -188,7 +190,8 @@ type
     property Comment: string read GetComment write SetComment;
     {* 该 Zip 文件包含的注释}
     property Utf8: Boolean read FUtf8 write SetUtf8;
-    {* 该 Zip 文件是否支持 Utf8}
+    {* 该 Zip 文件是否支持 Utf8。打开归档后，条目的名字和注释各按各的标志解码；
+       设成 True 则没有标志的条目和归档注释也按 UTF-8 解}
   end;
 
   TCnZipAbstractCompressionHandler = class(TObject)
@@ -211,9 +214,10 @@ type
   private
     FInStream: TStream;
     FEndOfCentralOffset: Int64;   // EOCD 记录在流里的位置
-    procedure OpenZipStream;
     procedure ReadCentralHeader;
     function PrepareStream(Index: Integer; LocalHeader: PCnZipHeader): TStream;
+    procedure ReadEntryToStream(CompressionStream: TStream; Index: Integer;
+      OutStream: TStream; const AName: string);
   protected
     function GetHasPassword: Boolean; override;
     function SearchEndOfCentralHeader(Stream: TStream;
@@ -229,6 +233,15 @@ type
 
        参数：
          const ZipFileName: string        - 待打开的 Zip 文件名
+
+       返回值：（无）
+    }
+
+    procedure OpenZipStream(AStream: TStream);
+    {* 打开一个放在流里的 Zip 归档，比如从内存、资源里读出来的。归档关闭之前流不能释放，关闭时由 Reader 释放。
+
+       参数：
+         AStream: TStream                   - 存放 Zip 归档的流，从当前位置读起
 
        返回值：（无）
     }
@@ -264,6 +277,16 @@ type
        返回值：（无）
     }
 
+    procedure ExtractToStream(Index: Integer; OutStream: TStream);
+    {* 把指定序号的条目解压到一个流里，不经过文件；内容和 CRC32 的校验与解压到文件相同。
+
+       参数：
+         Index: Integer                   - 待解压的文件序号
+         OutStream: TStream               - 接收解压内容的流，从当前位置写起
+
+       返回值：（无）
+    }
+
     procedure Close;
     {* 关闭该 Zip 文件}
 
@@ -284,8 +307,9 @@ type
     procedure FindFileCallback(const FileName: string; const Info: TSearchRec;
       var Abort: Boolean);
 {$ENDIF}
+    procedure PackFileData;
   protected
-    procedure AddStream(Data: TStream; LocalHeader: PCnZipHeader);
+    procedure AddStream(Data: TStream; LocalHeader: PCnZipHeader); overload;
   public
     destructor Destroy; override;
 
@@ -298,9 +322,33 @@ type
        返回值：（无）
     }
 
+    procedure CreateZipStream(AStream: TStream);
+    {* 在一个流里生成 Zip 归档，比如生成到内存里；之后的 AddStream、Save 都写在这个流上，流由 Writer 释放。
+
+       参数：
+         AStream: TStream                 - 接收 Zip 归档的流，从当前位置写起
+
+       返回值：（无）
+    }
+
+    procedure AddStream(Data: TStream; const ArchiveFileName: string;
+      Compression: TCnZipCompressionMethod = zcDeflate); overload;
+    {* 把一段流里的内容当成一个条目加进 Zip，内容可以来自内存、资源、数据字段，不经过文件。
+       条目的修改时间取当前时间。流由调用方释放，加进去的是流里从当前位置到末尾的内容。
+
+       参数：
+         Data: TStream                     - 内容所在的流
+         const ArchiveFileName: string     - 要写入 Zip 的内部文件名，不能为空，目录用 / 分隔
+         Compression: TCnZipCompressionMethod - 压缩方式
+
+       返回值：（无）
+    }
+
     procedure AddFile(const FileName: string; const ArchiveFileName: string = '';
       Compression: TCnZipCompressionMethod = zcDeflate);
     {* 向 Zip 文件中添加指定内容，FileName 为具体文件，ArchiveFileName 为要写入 Zip 内部的文件名。
+       ArchiveFileName 为空时存入的就是传入的路径，Windows 上连盘符和反斜杠一起；
+       不想带路径可以把 RemovePath 设为 True。
 
        参数：
          const FileName: string                           - 待添加的外部文件
@@ -313,6 +361,7 @@ type
     function RemoveFile(const FileName: string): Boolean;
     {* 从 Zip 文件内删除一个文件，返回删除是否成功。
        文件名参数需根据 RemovePath 的值以对应是否包含路径。
+       这里只把它从条目列表里去掉，Save 的时候才把它在文件里占的位置挪掉。
 
        参数：
          const FileName: string           - 待删除的文件名
@@ -322,6 +371,7 @@ type
 
     function RemoveFileByIndex(FileIndex: Integer): Boolean;
     {* 从 Zip 文件内删除一个指定序号的文件，返回删除是否成功。
+       这里只把它从条目列表里去掉，Save 的时候才把它在文件里占的位置挪掉。
 
        参数：
          FileIndex: Integer               - 待删除的文件序号，从 0 开始
@@ -386,7 +436,7 @@ function CnZipDirectory(const DirName: string; const FileName: string;
      Compression: TCnZipCompressionMethod                 - 压缩方式
      const Password: string                               - Zip 文件密码
 
-   返回值：Boolean                                        - 返回压缩是否成功
+   返回值：Boolean                                        - 返回压缩是否成功，出错时返回 False，不抛异常
 }
 
 {$ENDIF}
@@ -400,7 +450,7 @@ function CnZipExtractTo(const FileName: string; const DirName: string;
      const DirName: string                - 解压目标目录名
      const Password: string               - Zip 文件密码
 
-   返回值：Boolean                        - 返回解压是否成功
+   返回值：Boolean                        - 返回解压是否成功，出错时返回 False，不抛异常
 }
 
 procedure CnZipCompressStream(InStream, OutZipStream: TStream;
@@ -439,6 +489,7 @@ const
   CN_SIGNATURE_ZIPENDOFHEADER: Cardinal = $06054B50;
   CN_SIGNATURE_CENTRALHEADER:  Cardinal = $02014B50;
   CN_SIGNATURE_LOCALHEADER:    Cardinal = $04034B50;
+  CN_SIGNATURE_ZIP64LOCATOR:   Cardinal = $07064B50;
 
   CN_KEY0_INIT: Cardinal = 305419896;
   CN_KEY1_INIT: Cardinal = 591751049;
@@ -452,6 +503,8 @@ const
   CN_ZIP_CRYPT_HEAD_SIZE = 12;
   CN_ZIP_MAX_SIZE = $100000000;  // 4GB：条目的大小和偏移都是 32 位字段，到了这个数就装不下
   CN_ZIP_CRYPT_BUFSIZE = $F000;  // 加密写出时每块的字节数
+  CN_ZIP64_LOCATOR_SIZE = 20;    // ZIP64 结束记录的定位器：签名 4 + 磁盘 4 + 偏移 8 + 磁盘总数 4
+  CN_ZIP_COPY_BUFSIZE = $100000; // Save 时挪动条目数据，每块的字节数
 
 resourcestring
   SCnZipErrorRead = 'Error Reading Zip File';
@@ -469,6 +522,8 @@ resourcestring
   SCnZipArchiveTooLarge = 'Zip Archive Data Must Be Less Than 4 GB';
   SCnZipTooManyFiles = 'Too Many Files in Zip Archive (Max 65535)';
   SCnZipNameTooLong = 'File Name or Extra Field Too Long in Zip Archive (Max 65535 Bytes)';
+  SCnZipZip64NotSupport = 'Zip64 Archive NOT Supported';
+  SCnZipFileEmpty = 'Zip File Is Empty';
 
 var
   FZipCompressionHandlers: TClassList = nil;
@@ -682,6 +737,22 @@ begin
 {$ENDIF}
 end;
 
+function ZipRawToString(Raw: AnsiString; IsUtf8: Boolean): string;
+begin
+  if IsUtf8 then
+  begin
+  {$IFDEF FPC}
+    // FPC/Lazarus 下 string 默认即为 UTF-8 编码的 AnsiString,
+    // Raw 中的字节已是 UTF-8,直接类型转换即可,避免 Utf8ToAnsi 二次编码导致乱码
+    Result := string(Raw);
+  {$ELSE}
+    Result := ZipUtf8ToString(Raw);
+  {$ENDIF}
+  end
+  else
+    Result := string(Raw);
+end;
+
 function ZipStringToUtf8(const Text: string): AnsiString;
 begin
 {$IFDEF UNICODE}
@@ -709,13 +780,21 @@ begin
     try
       Z := TCnZipReader.Create;
       Stream := TFileStream.Create(FileName, fmOpenRead or fmShareDenyWrite);
+      // 0 字节的文件 OpenZipFile 也当空归档接受，所以先要求找得到 EOCD 记录。
+      // 只找到签名还不算数，再把中央目录整个读一遍：签名坏了、条目被截断、ZIP64 的都会报错
       Result := Z.SearchEndOfCentralHeader(Stream, @Header);
+      if Result then
+      begin
+        FreeAndNil(Stream);
+        Z.OpenZipFile(FileName);
+      end;
     finally
       Stream.Free;
       Z.Free;
     end;
-  except on E: EStreamError do
-    ;
+  except
+    // 文件打不开、不是 Zip、中央目录读不出来，都算不合法
+    Result := False;
   end;
 end;
 
@@ -731,14 +810,19 @@ begin
     Exit;
 
   Zip := TCnZipWriter.Create;
-
   try
-    Zip.Utf8 := True;
-    Zip.Password := Password;
-    Zip.CreateZipFile(FileName);
-    Zip.AddDirectory(DirName, Compression);
-    Zip.Save;
-    Result := True;
+    try
+      Zip.Utf8 := True;
+      Zip.Password := Password;
+      Zip.CreateZipFile(FileName);
+      Zip.AddDirectory(DirName, Compression);
+      Zip.Save;
+      Result := True;
+    except
+      // 声明的返回值就是成不成功：目标文件建不了、里面的文件读不了，这些出错也用 False 表示，不抛给调用方。
+      // 要知道具体是哪种错，直接用 TCnZipWriter
+      Result := False;
+    end;
   finally
     Zip.Free;
   end;
@@ -757,12 +841,59 @@ begin
 
   Zip := TCnZipReader.Create;
   try
-    Zip.Password := Password;
-    Zip.OpenZipFile(FileName);
-    Zip.ExtractAllTo(DirName);
-    Result := True;
+    try
+      Zip.Password := Password;
+      Zip.OpenZipFile(FileName);
+      Zip.ExtractAllTo(DirName);
+      Result := True;
+    except
+      // 同上：归档损坏、文件写不了这些出错都返回 False。要知道具体是哪种错，直接用 TCnZipReader
+      Result := False;
+    end;
   finally
     Zip.Free;
+  end;
+end;
+
+procedure SetExtractedFileTime(const AFileName: string; ADateTime: Cardinal);
+var
+  Year, Month, Day, Hour, Min, Sec: Word;
+  FileTime: TDateTime;
+  FileDate: Integer;
+{$IFDEF MSWINDOWS}
+  Handle: Integer;
+{$ENDIF}
+begin
+  // ADateTime 是 ZIP 里的 DOS 日期时间：低 16 位是时间，高 16 位是日期
+  Sec := (ADateTime and 31) * 2;
+  Min := (ADateTime shr 5) and 63;
+  Hour := (ADateTime shr 11) and 31;
+  Day := (ADateTime shr 16) and 31;
+  Month := (ADateTime shr 21) and 15;
+  Year := (ADateTime shr 25) + 1980;
+  // 归档里没记时间（全是 0）或者记得不对的，保持解出来的当前时间
+  if (Month = 0) or (Month > 12) or (Day = 0) or (Day > 31) or (Hour > 23) or (Min > 59) or (Sec > 59) then
+    Exit;
+  try
+    FileTime := EncodeDate(Year, Month, Day) + EncodeTime(Hour, Min, Sec, 0);
+    // Windows 上文件时间本来就是这个格式，绕一下 TDateTime 是为了各个平台用同一种算法
+    FileDate := DateTimeToFileDate(FileTime);
+    // 换算回去对不上的，是这个时间超出了平台能表示的范围（比如 2038 年以后），不改了
+    if Abs(FileDateToDateTime(FileDate) - FileTime) > 1 / 86400 then
+      Exit;
+{$IFDEF MSWINDOWS}
+    Handle := FileOpen(AFileName, fmOpenWrite or fmShareDenyWrite);
+    if Handle <> -1 then
+    begin
+      FileSetDate(Handle, FileDate);
+      FileClose(Handle);
+    end;
+{$ELSE}
+    // 这里的按句柄设时间在 macOS 上不起作用，按文件名设
+    FileSetDate(AFileName, FileDate);
+{$ENDIF}
+  except
+    // 改不了时间不影响解出来的内容
   end;
 end;
 
@@ -881,7 +1012,7 @@ end;
 
 function TCnZipBase.GetFileComment(Index: Integer): string;
 begin
-  Result := RawToString(FileInfo[Index]^.FileComment);
+  Result := EntryRawToString(Index, FileInfo[Index]^.FileComment);
 end;
 
 function TCnZipBase.GetFileCount: Integer;
@@ -896,7 +1027,7 @@ end;
 
 function TCnZipBase.GetFileName(Index: Integer): string;
 begin
-  Result := RawToString(FileInfo[Index]^.FileName);
+  Result := EntryRawToString(Index, FileInfo[Index]^.FileName);
 end;
 
 function TCnZipBase.GetHasPassword: Boolean;
@@ -913,7 +1044,7 @@ begin
   Result := -1;
   for I := 0 to FFileList.Count - 1 do
   begin
-    if RawToString(FileInfo[I].FileName) = FileName then
+    if EntryRawToString(I, FileInfo[I].FileName) = FileName then
     begin
       Result := I;
       Exit;
@@ -923,7 +1054,7 @@ begin
   // 没有完全一致的，再退回不分大小写的比较，原先不分大小写也能找到的用法保持可用
   for I := 0 to FFileList.Count - 1 do
   begin
-    if SameText(RawToString(FileInfo[I].FileName), FileName) then
+    if SameText(EntryRawToString(I, FileInfo[I].FileName), FileName) then
     begin
       Result := I;
       Exit;
@@ -933,18 +1064,16 @@ end;
 
 function TCnZipBase.RawToString(Raw: AnsiString): string;
 begin
-  if FUtf8 then
-  begin
-  {$IFDEF FPC}
-    // FPC/Lazarus 下 string 默认即为 UTF-8 编码的 AnsiString,
-    // Raw 中的字节已是 UTF-8,直接类型转换即可,避免 Utf8ToAnsi 二次编码导致乱码
-    Result := string(Raw);
-  {$ELSE}
-    Result := ZipUtf8ToString(Raw);
-  {$ENDIF}
-  end
-  else
-    Result := string(Raw);
+  // 归档注释没有自己的编码标志：打开归档之后 Utf8 属性反映的是归档里有没有带标志的条目，
+  // 调用方设成 True 的也算
+  Result := ZipRawToString(Raw, FUtf8 or FUtf8Forced);
+end;
+
+function TCnZipBase.EntryRawToString(Index: Integer; Raw: AnsiString): string;
+begin
+  // 编码标志在每一项自己的 Flag 里，各按各的解：整个归档按最后一项的标志来解的话，
+  // 标志不一样的那些条目名字就是乱码。调用方强制过 UTF-8 的，没有标志的也按 UTF-8 解
+  Result := ZipRawToString(Raw, ((FileInfo[Index]^.Flag and CN_UTF8_MASK) <> 0) or FUtf8Forced);
 end;
 
 procedure TCnZipBase.SetComment(const Value: string);
@@ -973,6 +1102,7 @@ end;
 procedure TCnZipBase.SetUtf8(const Value: Boolean);
 begin
   FUtf8 := Value;
+  FUtf8Forced := Value;
 end;
 
 function TCnZipBase.StringToRaw(Str: string): AnsiString;
@@ -997,6 +1127,10 @@ procedure TCnZipReader.Close;
 begin
   ClearFiles;
   FreeAndNil(FInStream);
+  // 注释和编码标志是跟着归档走的：关掉归档、或者打开失败之后，不能还留着上一个归档的
+  FComment := '';
+  if not FUtf8Forced then
+    FUtf8 := False;
 end;
 
 function TCnZipReader.PrepareStream(Index: Integer;
@@ -1104,10 +1238,6 @@ var
   CompressionStream, OutStream: TStream;
   LocalHeader: TCnZipHeader;
   Dir, AFileName: string;
-  Buffer: TBytes;
-  CRC: Cardinal;
-  Remaining: Int64;
-  C: Integer;
   Success: Boolean;
 begin
   CompressionStream := PrepareStream(Index, @LocalHeader);
@@ -1115,12 +1245,31 @@ begin
     raise ECnZipException.CreateResFmt(@SCnZipNotSupportFmt, [LocalHeader.CompressionMethod]);
 
   try
-    AFileName := RawToString(FileInfo[Index].FileName);
+    AFileName := EntryRawToString(Index, FileInfo[Index].FileName);
     if AFileName = '' then
       Exit;
 
+    // 名字里有 NUL 的：拿去当文件名会从 NUL 处被截断（a + NUL + evil.txt 解出来叫 a），
+    // 两个不同名的条目还会落到同一个文件上
+    if Pos(#0, AFileName) > 0 then
+      raise ECnZipException.Create(SCnZipInvalidFileName);
+
+    // 有的工具（包括本单元 AddFile 不指定归档内名字时在 Windows 上的写法）把绝对路径连盘符
+    // 一起存进来。开头是“盘符:\”或“盘符:/”的把盘符和这个分隔符去掉，剩下的按路径处理；
+    // 形状不是这样的名字照旧拒绝，后面再出现冒号也拒绝
+    if (Length(AFileName) >= 3) and (AFileName[2] = ':') and (AFileName[3] in ['\', '/']) and
+      (UpCase(AFileName[1]) in ['A'..'Z']) then
+    begin
+      Delete(AFileName, 1, 3);
+      if AFileName = '' then
+        Exit;
+    end;
+
 {$IFDEF MSWINDOWS}
     AFileName := StringReplace(AFileName, '/', '\', [rfReplaceAll]);
+{$ELSE}
+    // 反斜杠也当目录分隔符：Windows 上做的归档里常有这种名字，Info-ZIP 的 unzip 也是这么处理的
+    AFileName := StringReplace(AFileName, '\', '/', [rfReplaceAll]);
 {$ENDIF}
 
     if (Pos('..', AFileName) > 0) or (Pos(':', AFileName) > 0) then
@@ -1131,8 +1280,14 @@ begin
     else
       AFileName := IncludeTrailingBackslash(Path) + ExtractFileName(AFileName);
 
+    // 名字以分隔符结尾的是目录项：把目录建出来，空目录也能保留
     if AFileName[Length(AFileName)] in ['\', '/'] then
+    begin
+      Dir := ExcludeTrailingBackslash(AFileName);
+      if Dir <> '' then
+        ForceDirectories(Dir);
       Exit;
+    end;
 
     Dir := ExtractFileDir(AFileName);
     if CreateSubdirs and (Dir <> '') then
@@ -1141,31 +1296,7 @@ begin
     Success := False;
     OutStream := TFileStream.Create(AFileName, fmCreate);
     try
-      // 解压时按块读出并流式累计 CRC32，结束后与中央目录的声明值比对：
-      // raw deflate 数据没有内嵌校验和，CRC32 是 ZIP 唯一的完整性防线，
-      // 不校验则数据损坏、被篡改或长度不符（静默截断）都无法被发现
-      SetLength(Buffer, $4000);
-      CRC := 0;
-      Remaining := FileInfo[Index].UncompressedSize;
-      while Remaining > 0 do
-      begin
-        if Remaining > Length(Buffer) then
-          C := Length(Buffer)
-        else
-          C := Remaining;
-        C := CompressionStream.Read(Buffer[0], C);
-        if C <= 0 then
-          // 实际数据少于声明长度：中断解压（旧版由 CopyFrom 内部抛 EReadError）
-          raise ECnZipException.CreateRes(@SCnZipErrorRead);
-        OutStream.WriteBuffer(Buffer[0], C);
-        CRC := CRC32Calc(CRC, Buffer[0], C);
-        Dec(Remaining, C);
-      end;
-
-      // 空文件也校验（零字节的 CRC 期望为 0）；UncompressedSize 为 0 时不能
-      // 调用 CopyFrom——Count <= 0 会重置源流位置并复制整条流
-      if CRC <> FileInfo[Index].CRC32 then
-        raise ECnZipException.CreateResFmt(@SCnZipCRCMismatch, [AFileName]);
+      ReadEntryToStream(CompressionStream, Index, OutStream, AFileName);
       Success := True;
     finally
       OutStream.Free;
@@ -1174,18 +1305,79 @@ begin
       if not Success then
         SysUtils.DeleteFile(AFileName);
     end;
+    if Success then
+      // 解出来的文件本来是当前时间，换成归档里记着的修改时间
+      SetExtractedFileTime(AFileName, FileInfo[Index].ModifiedDateTime);
   finally
     CompressionStream.Free;
   end;
 end;
 
+procedure TCnZipReader.ExtractToStream(Index: Integer; OutStream: TStream);
+var
+  CompressionStream: TStream;
+  LocalHeader: TCnZipHeader;
+begin
+  CompressionStream := PrepareStream(Index, @LocalHeader);
+  if CompressionStream = nil then
+    raise ECnZipException.CreateResFmt(@SCnZipNotSupportFmt, [LocalHeader.CompressionMethod]);
+
+  try
+    ReadEntryToStream(CompressionStream, Index, OutStream, RawToString(FileInfo[Index].FileName));
+  finally
+    CompressionStream.Free;
+  end;
+end;
+
+procedure TCnZipReader.ReadEntryToStream(CompressionStream: TStream;
+  Index: Integer; OutStream: TStream; const AName: string);
+var
+  Buffer: TBytes;
+  CRC: Cardinal;
+  Remaining: Int64;
+  C: Integer;
+begin
+  // 解压时按块读出并流式累计 CRC32，结束后与中央目录的声明值比对：
+  // raw deflate 数据没有内嵌校验和，CRC32 是 ZIP 唯一的完整性防线，
+  // 不校验则数据损坏、被篡改或长度不符（静默截断）都无法被发现
+  SetLength(Buffer, $4000);
+  CRC := 0;
+  Remaining := FileInfo[Index].UncompressedSize;
+  while Remaining > 0 do
+  begin
+    if Remaining > Length(Buffer) then
+      C := Length(Buffer)
+    else
+      C := Remaining;
+    C := CompressionStream.Read(Buffer[0], C);
+    if C <= 0 then
+      // 实际数据少于声明长度：中断解压（旧版由 CopyFrom 内部抛 EReadError）
+      raise ECnZipException.CreateRes(@SCnZipErrorRead);
+    OutStream.WriteBuffer(Buffer[0], C);
+    CRC := CRC32Calc(CRC, Buffer[0], C);
+    Dec(Remaining, C);
+  end;
+
+  // 空文件也校验（零字节的 CRC 期望为 0）；UncompressedSize 为 0 时不能
+  // 调用 CopyFrom——Count <= 0 会重置源流位置并复制整条流
+  if CRC <> FileInfo[Index].CRC32 then
+    raise ECnZipException.CreateResFmt(@SCnZipCRCMismatch, [AName]);
+end;
+
 procedure TCnZipReader.OpenZipFile(const ZipFileName: string);
 begin
   Close;
+  OpenZipStream(TFileStream.Create(ZipFileName, fmOpenRead or fmShareDenyWrite));
+end;
 
-  FInStream := TFileStream.Create(ZipFileName, fmOpenRead or fmShareDenyWrite);
+procedure TCnZipReader.OpenZipStream(AStream: TStream);
+begin
+  Close;
+
+  FInStream := AStream;
   try
-    OpenZipStream;
+    FStartFileData := FInStream.Position;
+    ReadCentralHeader;
   except
     // 读到一半失败：不能留下一份残缺的文件列表配着一个 nil 的流，
     // 否则接着调用 ExtractTo 会访问违规。关干净再把异常抛出去
@@ -1194,28 +1386,59 @@ begin
   end;
 end;
 
-procedure TCnZipReader.OpenZipStream;
-begin
-  FStartFileData := FInStream.Position;
-  ReadCentralHeader;
-end;
-
 procedure TCnZipReader.ReadCentralHeader;
 var
   I: Integer;
   Signature: Cardinal;
   EndHeader: TCnZipEndOfCentralHeader;
   Header: PCnZipHeader;
+  HasUtf8: Boolean;
+  DataOffset: Int64;
 begin
   ClearFiles;
+  // 0 字节文件不是 Zip 归档：合法的空归档也有一段 EOCD 记录
   if FInStream.Size = 0 then
-    Exit;
+    raise ECnZipException.CreateRes(@SCnZipFileEmpty);
 
   if not SearchEndOfCentralHeader(FInStream, @EndHeader) then
     raise ECnZipException.CreateRes(@SCnZipErrorRead);
 
-  FInStream.Position := EndHeader.CentralDirOffset;
-  FEndFileData := EndHeader.CentralDirOffset;
+  // ZIP64 归档的中央目录大小或位置在 32 位字段里装不下，EOCD 里写的是 $FFFFFFFF，真实值在
+  // ZIP64 的结束记录里，它前面紧挨着 EOCD 的是定位器。这种归档这里读不了
+  if ((EndHeader.CentralDirSize = $FFFFFFFF) or (EndHeader.CentralDirOffset = $FFFFFFFF)) and
+    (FEndOfCentralOffset >= CN_ZIP64_LOCATOR_SIZE) then
+  begin
+    FInStream.Position := FEndOfCentralOffset - CN_ZIP64_LOCATOR_SIZE;
+    VerifyRead(FInStream, Signature, Sizeof(Signature));
+    if Signature = CN_SIGNATURE_ZIP64LOCATOR then
+      raise ECnZipException.CreateRes(@SCnZipZip64NotSupport);
+  end;
+
+  // 自解压包这类归档前面有一段不是 Zip 的数据，EOCD 里的偏移是从这段数据之后算起的。
+  // EOCD 的位置减去中央目录的偏移和大小就是这段数据的长度，正常归档是 0
+  DataOffset := FEndOfCentralOffset - EndHeader.CentralDirOffset - EndHeader.CentralDirSize;
+  if DataOffset > 0 then
+  begin
+    // 中央目录和 EOCD 之间夹着别的记录时这个差值也不为 0。
+    // 按它算过去的位置不是中央目录，就当没有附加数据
+    if (EndHeader.CentralDirEntries > 0) and
+      (Int64(EndHeader.CentralDirOffset) + DataOffset + Sizeof(Signature) <= FEndOfCentralOffset) then
+    begin
+      FInStream.Position := Int64(EndHeader.CentralDirOffset) + DataOffset;
+      VerifyRead(FInStream, Signature, Sizeof(Signature));
+      if Signature <> CN_SIGNATURE_CENTRALHEADER then
+        DataOffset := 0;
+    end
+    else if EndHeader.CentralDirEntries > 0 then
+      DataOffset := 0;
+  end
+  else
+    DataOffset := 0;
+
+  FStartFileData := DataOffset;
+  FInStream.Position := Int64(EndHeader.CentralDirOffset) + DataOffset;
+  FEndFileData := Int64(EndHeader.CentralDirOffset) + DataOffset;
+  HasUtf8 := False;
 
   for I := 0 to EndHeader.CentralDirEntries - 1 do
   begin
@@ -1258,10 +1481,10 @@ begin
         VerifyRead(FInStream, Header^.FileComment[1], Header^.FileCommentLength);
       end;
 
+      // 编码标志在每一项自己的 Flag 里，取名字和注释时各按各的解（EntryRawToString）。
+      // 这里只记下归档里有没有带 UTF-8 标志的条目，归档注释没有标志可依据，按它来解
       if (Header^.Flag and CN_UTF8_MASK) <> 0 then
-        FUtf8 := True
-      else
-        FUtf8 := False;
+        HasUtf8 := True;
 
       // 条目不能越过 EOCD 记录：读到一半的条目会被 EOCD 记录的字节补齐，
       // 各字段都读得出来，却是垃圾值
@@ -1275,6 +1498,17 @@ begin
     end;
     FFileList.Add(Header);
   end;
+
+  // 16 位的条目数装不下全部条目的 ZIP64 归档，EOCD 里写的是 65535，照旧只读得出这么多，
+  // 解压时却报成功，后面的悄悄丢了。读完之后紧接着又是中央目录的签名，说明后面还有
+  if FInStream.Position + Sizeof(Signature) <= FEndOfCentralOffset then
+  begin
+    VerifyRead(FInStream, Signature, Sizeof(Signature));
+    if Signature = CN_SIGNATURE_CENTRALHEADER then
+      raise ECnZipException.CreateRes(@SCnZipTooManyFiles);
+  end;
+
+  FUtf8 := HasUtf8;
 end;
 
 function TCnZipReader.SearchEndOfCentralHeader(Stream: TStream;
@@ -1502,6 +1736,22 @@ end;
 
 {$ENDIF}
 
+// Zip 似乎专用 Win 格式的 FileDate，MacOS 等平台下不能使用系统自带版本
+function WinDateTimeToFileDate(DateTime: TDateTime): Cardinal;
+var
+  Year, Month, Day, Hour, Min, Sec, MSec: Word;
+begin
+  DecodeDate(DateTime, Year, Month, Day);
+  if (Year < 1980) or (Year > 2107) then
+    Result := 0
+  else
+  begin
+    DecodeTime(DateTime, Hour, Min, Sec, MSec);
+    LongRec(Result).Lo := (Sec shr 1) or (Min shl 5) or (Hour shl 11);
+    LongRec(Result).Hi := Day or (Month shl 5) or ((Year - 1980) shl 9);
+  end;
+end;
+
 procedure TCnZipWriter.AddFile(const FileName, ArchiveFileName: string;
   Compression: TCnZipCompressionMethod);
 var
@@ -1566,22 +1816,6 @@ var
     // 设置毫秒为 0，因为 Unix 时间戳只有秒级精度
     Result := EncodeDate(Year, Month, Day) + EncodeTime(Hour, Min, Sec, 0);
   {$ENDIF}
-  end;
-
-  // Zip 似乎专用 Win 格式的 FileDate，MacOS 等平台下不能使用系统自带版本
-  function WinDateTimeToFileDate(DateTime: TDateTime): Cardinal;
-  var
-    Year, Month, Day, Hour, Min, Sec, MSec: Word;
-  begin
-    DecodeDate(DateTime, Year, Month, Day);
-    if (Year < 1980) or (Year > 2107) then
-      Result := 0
-    else
-    begin
-      DecodeTime(DateTime, Hour, Min, Sec, MSec);
-      LongRec(Result).Lo := (Sec shr 1) or (Min shl 5) or (Hour shl 11);
-      LongRec(Result).Hi := Day or (Month shl 5) or ((Year - 1980) shl 9);
-    end;
   end;
 
 begin
@@ -1737,6 +1971,41 @@ begin
   FFileList.Add(LocalHeader);
 end;
 
+procedure TCnZipWriter.AddStream(Data: TStream; const ArchiveFileName: string;
+  Compression: TCnZipCompressionMethod);
+var
+  LocalHeader: PCnZipHeader;
+begin
+  if not SupportCompressionMethod(Compression) then
+    raise ECnZipException.CreateResFmt(@SCnZipNotSupportFmt, [Ord(Compression)]);
+  if ArchiveFileName = '' then
+    raise ECnZipException.Create(SCnZipInvalidFileName);
+
+  New(LocalHeader);
+  try
+    FillChar(LocalHeader^, SizeOf(LocalHeader^), 0);
+    LocalHeader^.CompressionMethod := Word(Compression);
+    // 内容不在文件里，没有文件时间可取，记当前时间
+    LocalHeader^.ModifiedDateTime := WinDateTimeToFileDate(Now);
+    // 和 AddFile 一样：带不带 UTF-8 标志、加不加密，都记在条目头的 Flag 里
+    if FUtf8 then
+      LocalHeader^.Flag := LocalHeader^.Flag or CN_UTF8_MASK;
+    if HasPassword then
+      LocalHeader^.Flag := LocalHeader^.Flag or 1;
+    LocalHeader^.FileName := StringToRaw(ArchiveFileName);
+    LocalHeader^.FileNameLength := Length(LocalHeader^.FileName);
+    LocalHeader^.ExtraFieldLength := 0;
+
+    AddStream(Data, LocalHeader);
+    // 成功之后头归条目列表所有，不能再释放
+    LocalHeader := nil;
+  finally
+    // 出错时头还没移交，由这里释放
+    if LocalHeader <> nil then
+      Dispose(LocalHeader);
+  end;
+end;
+
 procedure TCnZipWriter.Close;
 begin
   ClearFiles;
@@ -1746,8 +2015,14 @@ end;
 procedure TCnZipWriter.CreateZipFile(const ZipFileName: string);
 begin
   Close;
+  CreateZipStream(TFileStream.Create(ZipFileName, fmCreate));
+end;
 
-  FOutStream := TFileStream.Create(ZipFileName, fmCreate);
+procedure TCnZipWriter.CreateZipStream(AStream: TStream);
+begin
+  Close;
+
+  FOutStream := AStream;
   FStartFileData := FOutStream.Position;
   FEndFileData := FStartFileData;
 end;
@@ -1802,6 +2077,56 @@ begin
   end;
 end;
 
+procedure TCnZipWriter.PackFileData;
+var
+  I, C: Integer;
+  Header: PCnZipHeader;
+  Buffer: TBytes;
+  BufferReady: Boolean;
+  NewPos, DataPos, Target, Remaining, DataSize: Int64;
+begin
+  // RemoveFile 只是把条目从列表里去掉，它的本地头和数据还留在文件里。
+  // 把后面每一项挪到紧挨着上一项的位置，文件里就不留空隙了
+  NewPos := FStartFileData;
+  BufferReady := False;
+  for I := 0 to FileCount - 1 do
+  begin
+    Header := FileInfo[I];
+    DataSize := CN_LOCAL_HEADERSIZE + SizeOf(Cardinal) + Header^.FileNameLength +
+      Header^.ExtraFieldLength + Header^.CompressedSize;
+    if Header^.LocalHeaderOffset > NewPos then
+    begin
+      if not BufferReady then
+      begin
+        SetLength(Buffer, CN_ZIP_COPY_BUFSIZE);
+        BufferReady := True;
+      end;
+      DataPos := Header^.LocalHeaderOffset;
+      Target := NewPos;
+      Remaining := DataSize;
+      // 目的位置不会超过来源，从前往后一块一块地挪，不会盖掉还没读到的数据
+      while Remaining > 0 do
+      begin
+        if Remaining > Length(Buffer) then
+          C := Length(Buffer)
+        else
+          C := Remaining;
+        FOutStream.Position := DataPos;
+        VerifyRead(FOutStream, Buffer[0], C);
+        FOutStream.Position := Target;
+        VerifyWrite(FOutStream, Buffer[0], C);
+        Inc(DataPos, C);
+        Inc(Target, C);
+        Dec(Remaining, C);
+      end;
+      // 挪完再改偏移：中途出错的话，下一次 Save 还能从原来的位置重新挪
+      Header^.LocalHeaderOffset := NewPos;
+    end;
+    Inc(NewPos, DataSize);
+  end;
+  FEndFileData := NewPos;
+end;
+
 procedure TCnZipWriter.Save;
 var
   Header: PCnZipHeader;
@@ -1809,9 +2134,12 @@ var
   I: Integer;
   Sig: Cardinal;
 begin
-  // 条目数是 16 位的，中央目录的位置是 32 位的，超出了写出的归档读不回来
+  // 条目数是 16 位的，超出了写出的归档读不回来
   if FileCount > $FFFF then
     raise ECnZipException.CreateRes(@SCnZipTooManyFiles);
+
+  // 先把删掉的条目留下的数据挪掉，再看数据区的位置有没有超出 32 位字段
+  PackFileData;
   if FEndFileData >= CN_ZIP_MAX_SIZE then
     raise ECnZipException.CreateRes(@SCnZipArchiveTooLarge);
 

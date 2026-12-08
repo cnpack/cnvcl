@@ -55,7 +55,7 @@ uses
   CnPemUtils, CnInt128, CnRC4, CnPDFCrypt, CnDSA, CnBLAKE, CnBLAKE2, CnBLAKE3,
   CnXXH, CnWideStrings, CnContainers, CnMLKEM, CnMLDSA, CnSLHDSA, CnCalendar,
   CnBigDecimal, CnBigRational, CnComplex, CnDFT, CnMath, CnMatrix, CnQRCode, CnRandom,
-  CnOTP, CnStrings, CnHashMap, CnFloat, CnSEA, CnTree;
+  CnOTP, CnStrings, CnHashMap, CnFloat, CnSEA, CnTree, CnZip;
 
 // 2009 ~ XE3 有 Local Const Too Many 的 Bug
 {$IFDEF VER200}
@@ -197,6 +197,22 @@ function TestCalendarReviewGanZhiInvalidInput: Boolean;
 function TestCalendarReviewStrictDateValidation: Boolean;
 function TestCalendarReviewSunRiseSet: Boolean;
 function TestCalendarReviewSunRiseSetQuad: Boolean;
+
+// ================================ Zip ========================================
+
+function TestZipMemStreamRoundTrip: Boolean;
+function TestZipMemStreamVector: Boolean;
+function TestZipMemWriterReader: Boolean;
+function TestZipMemFixedArchive: Boolean;
+function TestZipMemEncryptedVector: Boolean;
+function TestZipMemExtractErrors: Boolean;
+function TestZipMemOpenErrors: Boolean;
+function TestZipMemPrefixData: Boolean;
+function TestZipMemRemoveFile: Boolean;
+function TestZipMemIndexOf: Boolean;
+function TestZipMemUtf8Flags: Boolean;
+function TestZipMemLimits: Boolean;
+function TestZipMemAddStreamStuck: Boolean;
 
 // ============================== Complex ======================================
 
@@ -2202,6 +2218,22 @@ begin
   MyAssert(TestCalendarReviewStrictDateValidation, 'TestCalendarReviewStrictDateValidation');
   MyAssert(TestCalendarReviewSunRiseSet, 'TestCalendarReviewSunRiseSet');
   MyAssert(TestCalendarReviewSunRiseSetQuad, 'TestCalendarReviewSunRiseSetQuad');
+
+// ================================ Zip ========================================
+
+  MyAssert(TestZipMemStreamRoundTrip, 'TestZipMemStreamRoundTrip');
+  MyAssert(TestZipMemStreamVector, 'TestZipMemStreamVector');
+  MyAssert(TestZipMemWriterReader, 'TestZipMemWriterReader');
+  MyAssert(TestZipMemFixedArchive, 'TestZipMemFixedArchive');
+  MyAssert(TestZipMemEncryptedVector, 'TestZipMemEncryptedVector');
+  MyAssert(TestZipMemExtractErrors, 'TestZipMemExtractErrors');
+  MyAssert(TestZipMemOpenErrors, 'TestZipMemOpenErrors');
+  MyAssert(TestZipMemPrefixData, 'TestZipMemPrefixData');
+  MyAssert(TestZipMemRemoveFile, 'TestZipMemRemoveFile');
+  MyAssert(TestZipMemIndexOf, 'TestZipMemIndexOf');
+  MyAssert(TestZipMemUtf8Flags, 'TestZipMemUtf8Flags');
+  MyAssert(TestZipMemLimits, 'TestZipMemLimits');
+  MyAssert(TestZipMemAddStreamStuck, 'TestZipMemAddStreamStuck');
 
 // =============================== Complex =====================================
 
@@ -7805,6 +7837,1167 @@ begin
     if not TimeOK(ST) then Exit;
   end;
 
+  Result := True;
+end;
+
+// ================================ Zip ========================================
+
+// CnZip 的用例全部走内存（TMemoryStream），不碰文件，各个平台上的表现一样。
+// 用到 CnZip 的四个入口：TCnZipWriter.CreateZipStream、TCnZipWriter.AddStream（按名字加一段流）、
+// TCnZipReader.OpenZipStream、TCnZipReader.ExtractToStream。
+// 测试向量是别的工具（Python 的 zipfile / zlib）生成好再抄进来的确定字节，见下面的常量。
+
+// Delphi 5 ~ XE 的 ZLib 不支持 WindowBits（CnPack.inc 里的 SUPPORT_ZLIB_WINDOWBITS），
+// CnZip 在这些编译器上压缩、解压的都是带 zlib 头的流：自己压的自己能解，但解不了测试向量里
+// 标准的 Deflate 数据（CnZip.pas 开头有说明）。这里不能包含 CnPack.inc，按编译器版本定义
+// ZIPMEM_OLD_ZLIB：定义之后只有解出向量里 Deflate 条目内容的几步不做，其余的检查照常
+{$IFDEF VER130}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+{$IFDEF VER140}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+{$IFDEF VER150}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+{$IFDEF VER160}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+{$IFDEF VER170}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+{$IFDEF VER180}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+{$IFDEF VER185}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+{$IFDEF VER190}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+{$IFDEF VER200}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+{$IFDEF VER210}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+{$IFDEF VER220}
+  {$DEFINE ZIPMEM_OLD_ZLIB}
+{$ENDIF}
+
+const
+  // ---- 测试向量。都是用别的工具（Python 的 zipfile / zlib）生成好再抄进来的确定字节 ----
+  // ZIPMEM_VEC_PLAIN：普通归档，4 个条目。a.txt 存储 18 字节、文件注释 first；d/b.bin Deflate，
+  //   原始 10240 字节（0~255 重复 40 遍）；empty.dat 空文件；c.txt Deflate，原始 1930 字节
+  //   （"line of text N" 120 行），修改时间 2003-04-05 06:07:08。归档注释 vec comment
+  ZIPMEM_VEC_PLAIN: AnsiString =
+  '504B0304140000000000CE65885DE30E0A21120000001200000005000000612E74787448656C6C6F2C206D656D6F7279205A697021504B0304140000' +
+  '000800CE65885D9D3BCEBB6E0100000028000007000000642F622E62696E6360646266616563E7E0E4E2E6E1E5E31710141216111513979094929691' +
+  '95935750545256515553D7D0D4D2D6D1D5D33730343236313533B7B0B4B2B6B1B5B37770747276717573F7F0F4F2F6F1F5F30F080C0A0E090D0B8F88' +
+  '8C8A8E898D8B4F484C4A4E494D4BCFC8CCCACEC9CDCB2F282C2A2E292D2BAFA8ACAAAEA9ADAB6F686C6A6E696D6BEFE8ECEAEEE9EDEB9F3071D2E429' +
+  '53A74D9F3173D6EC3973E7CD5FB070D1E2254B972D5FB172D5EA356BD7ADDFB071D3E62D5BB76DDFB173D7EE3D7BF7ED3F70F0D0E123478F1D3F71F2' +
+  'D4E93367CF9DBF70F1D2E52B57AF5DBF71F3D6ED3B77EFDD7FF0F0D1E3274F9F3D7FF1F2D5EB376FDFBDFFF0F1D3E72F5FBF7DFFF1F3D7EF3F7FFFFD' +
+  '6718F5FFA8FF47FD3FEAFF51FF8FFA7FD4FFA3FE1FF5FFA8FF47FD3FEAFF51FF8FFA7FD4FFA3FE1FF5FFA8FF47FD3FEAFF51FF8FFA7FD4FFA3FE1FF5' +
+  'FFA8FF47FD3FEAFF51FF8FFA7FD4FFA3FE1FF5FFA8FF47FD3FEAFF51FF8FFA7F08FA1F00504B0304140000000000CE65885D00000000000000000000' +
+  '000009000000656D7074792E646174504B0304140000000800E430852ECDFBDA090C0100008A07000005000000632E74787465D5B96D43311404C05C' +
+  '55FC12783E9205498000414E14B87C3B1487E166031EBBAFE7FB7EFD3CAECFFDF773A5DBEB3BE63D963DD63DB63DF63DC61EC71EE71E170C59B832B0' +
+  '8C2C43CBD832B88C2EC3CBF80ABEE2B9E12BF80ABE82AFE02BF80ABE82AFE2ABF8AA178BAFE2ABF82ABE8AAFE2ABF81ABE86AFE16BBE3C7C0D5FC3D7' +
+  'F0357C0D5FC7D7F1757C1D5FF76BE0EBF83ABE8EAFE30B7C812FF005BEC017FE5D7C812FF005BE816FE01BF806BE816FE01B960BBE816FE09BF826BE' +
+  '896FE29BF826BE896FDA7EF826BE856FE15BF816BE856FE15BF816BE653D1FFD6C41271B3A59D1C98E4E9674B2A593359DECE9645127A5E794283DC6' +
+  'E45893634E8E3D3906E558946352FE37E50F504B01021400140000000000CE65885DE30E0A2112000000120000000500000005000000000000000000' +
+  '00000000612E7478746669727374504B01021400140000000800CE65885D9D3BCEBB6E01000000280000070000000000000000000000000035000000' +
+  '642F622E62696E504B01021400140000000000CE65885D0000000000000000000000000900000000000000000000000000C8010000656D7074792E64' +
+  '6174504B01021400140000000800E430852ECDFBDA090C0100008A0700000500000000000000000000000000EF010000632E747874504B0506000000' +
+  '0004000400D70000001E0300000B0076656320636F6D6D656E74';
+
+  // ZIPMEM_VEC_CRYPT：传统加密，密码 pw。e.bin 存储 300 字节、带数据描述符（加密头的校验字节是
+  //   修改时间的高字节）；f.bin Deflate，原始内容和 c.txt 一样。两个加密头都是固定的字节
+  ZIPMEM_VEC_CRYPT: AnsiString =
+  '504B0304140009000000E430852E00000000000000000000000005000000652E62696EE2E717CF722432066BF60506573C424590FD3D9FEC28BC6558' +
+  '32DADBC3823F4191A8CABF137FFAF80F35954C00E352B5FAFC41009DC0FC0E2671B624BC634E48A8C7F575E83C7AD12B2857EE720A3B5B0DB738047F' +
+  '9E07B3A941BC98998B09640D7175816388DD73B8BB6D3654E041BF2B7EE37C96CE76B8D584516535984694D7BAFFB93440473A8EFEB6568ECB58D99F' +
+  'FD790DAB0344074287AE5E1932AC5B33615B146B5B3B7C7335ADBB6900C9FC0193399A5B7AF5ED153B99678141B984C3CCA223FDD1EDD67366AFB856' +
+  'EA33765D7CD9AC97DB1CCC62218F7340AD00ADC614885439B416BB711BB9C9957DAE5ABFF09E498B9A00C6DD77DB7F82A7FFB07FBC50C4D138AA199B' +
+  '883F33A370ECC2BA0E754119D577231E9DD80CDD5587229C7210795015029CD5280C4DC33853121F9C03987657D5E08F9C43A0380100002C01000050' +
+  '4B0304140001000800CE65885DCDFBDA09180100008A07000005000000662E62696E1C11467204203508257054EE6EF58D62F905F29766B06043AB6E' +
+  '70C2D1CE623A943EE796256F0C74A647CDD673A53CEFB3B2D381BD003A3D01007524BEDC8A426B40124F6AA7CE23DBC9A7A4CFCC07C2DB283A4DD3C1' +
+  '41F219991E66435CBAAD530A7DF102DA5FE4ADC6690CED85E5EC986A8C7AF40757663A16D263D1D8750C64CE1EFEC0ADFE627FFC5F99F7DEB7EDB42D' +
+  '3DCB043939E29905FBC829415F3DA5FC5E5E22A0F3C4777DD76C6CA3A3A29AB19879FBCB9F98E24FFAA6988BC3C0FC8026C57B65ECFE7818FF96242D' +
+  '5E2FB7073288FAAD5BB129C24A6F126F87FEA2F7CCCE444AC439EF13F994321E02097E9F93942EAA1B09FAC6A8E70DBB9FCF5D4E2A941DDFFDBCA5C7' +
+  '083CE0C2943A5C2841E64F34F6C4504B01021400140009000000E430852E8F9C43A0380100002C010000050000000000000000000000000000000000' +
+  '652E62696E504B01021400140001000800CE65885DCDFBDA09180100008A070000050000000000000000000000000067010000662E62696E504B0506' +
+  '000000000200020066000000A20200000000';
+
+  // ZIPMEM_VEC_DESCRIPTOR：不加密、带数据描述符。第一项名字是 UTF-8 的"中文.txt"（带 UTF-8 标志），
+  //   原始内容是 "utf8 named " 重复 30 遍；第二项 x/y.txt 存储，"plain " 重复 50 遍
+  ZIPMEM_VEC_DESCRIPTOR: AnsiString =
+  '504B0304140008080800CE65885D0000000000000000000000000A000000E4B8ADE696872E7478742B2D49B350C84BCC4D4D51281D6552C20400B91C' +
+  '00EB120000004A010000504B0304140008000000CE65885D00000000000000000000000007000000782F792E747874706C61696E20706C61696E2070' +
+  '6C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E2070' +
+  '6C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E2070' +
+  '6C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E2070' +
+  '6C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E2070' +
+  '6C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E20706C61696E2005B21BFE2C0100002C01000050' +
+  '4B01021400140008080800CE65885DB91C00EB120000004A0100000A0000000000000000000000000000000000E4B8ADE696872E747874504B010214' +
+  '00140008000000CE65885D05B21BFE2C0100002C010000070000000000000000000000000046000000782F792E747874504B05060000000002000200' +
+  '6D000000A30100000000';
+
+  // ZIPMEM_VEC_ZLIB：Python zlib.compress 压出来的流，原文是
+  //   "The quick brown fox jumps over the lazy dog. " 重复 40 遍（1800 字节）
+  ZIPMEM_VEC_ZLIB: AnsiString =
+  '789C0BC94855282CCD4CCE56482ACA2FCF5348CBAF50C82ACD2D2856C82F4B2D5228014AE72456552AA4E4A7EB29848C2A1E553CAA7854F1A8E251C5' +
+  'C34B3100880A8637';
+
+
+type
+  // 只肯交出 AAvail 个字节的流，对外声明的 Size 是 ASize（可以比实际数据大，也可以小）
+  TZipMemPartStream = class(TStream)
+  private
+    FData: AnsiString;
+    FPos: Integer;
+    FAvail, FSize: Integer;
+  public
+    constructor Create(const AData: AnsiString; AAvail, ASize: Integer);
+    function Read(var Buffer; Count: Longint): Longint; override;
+    function Write(const Buffer; Count: Longint): Longint; override;
+    function Seek(Offset: Longint; Origin: Word): Longint; override;
+  end;
+
+// ---------------------------- 公用的小函数 ----------------------------
+
+// 由字节拼出来的串。不要写成 #nnn 的字符字面量：Unicode 版的 Delphi 里那是 WideChar，
+// 转成 AnsiString 时还经过代码页，中文 Windows 上得到的不一定是要的字节
+function ZipMemBytes(const ABytes: array of Integer): AnsiString;
+var
+  I: Integer;
+begin
+  SetLength(Result, Length(ABytes));
+  for I := 0 to High(ABytes) do
+    Result[I + 1] := AnsiChar(ABytes[I]);
+end;
+
+// ACount 个相同的字节
+function ZipMemFill(AByte, ACount: Integer): AnsiString;
+begin
+  SetLength(Result, ACount);
+  if ACount > 0 then
+    FillChar(Result[1], ACount, AByte);
+end;
+
+// 同一段内容重复 ACount 遍
+function ZipMemRepeat(const ASample: AnsiString; ACount: Integer): AnsiString;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to ACount do
+    Result := Result + ASample;
+end;
+
+// 十六进制的文本还原成字节
+function ZipMemHex(const AHex: AnsiString): AnsiString;
+var
+  I: Integer;
+
+  function HexVal(C: AnsiChar): Byte;
+  begin
+    if C <= '9' then
+      Result := Ord(C) - Ord('0')
+    else
+      Result := Ord(C) - Ord('A') + 10;
+  end;
+
+begin
+  SetLength(Result, Length(AHex) div 2);
+  for I := 1 to Length(Result) do
+    Result[I] := AnsiChar((HexVal(AHex[I * 2 - 1]) shl 4) or HexVal(AHex[I * 2]));
+end;
+
+// 伪随机内容：同样的参数每次都得到同样的字节，各个平台上一样
+function ZipMemNoise(N, ASeed: Integer): AnsiString;
+var
+  I: Integer;
+begin
+  SetLength(Result, N);
+  for I := 1 to N do
+    Result[I] := AnsiChar((I * 37 + ASeed * 101) mod 251);
+end;
+
+// 0~255 重复 40 遍，共 10240 字节。向量里 d/b.bin 的原文
+function ZipMemPattern: AnsiString;
+var
+  I: Integer;
+begin
+  SetLength(Result, 10240);
+  for I := 1 to 10240 do
+    Result[I] := AnsiChar((I - 1) mod 256);
+end;
+
+// "line of text N" 120 行，共 1930 字节。向量里 c.txt、f.bin 的原文
+function ZipMemTextLines: AnsiString;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to 119 do
+    Result := Result + 'line of text ' + IntToStr(I) + #10;
+end;
+
+function ZipMemStream(const AData: AnsiString): TMemoryStream;
+begin
+  Result := TMemoryStream.Create;
+  if Length(AData) > 0 then
+    Result.WriteBuffer(AData[1], Length(AData));
+  Result.Position := 0;
+end;
+
+// 整个流的内容，从头读
+function ZipMemRead(AStream: TStream): AnsiString;
+var
+  N: Integer;
+begin
+  N := AStream.Size;
+  SetLength(Result, N);
+  AStream.Position := 0;
+  if N > 0 then
+    AStream.ReadBuffer(Result[1], N);
+end;
+
+// 把一段内存里的内容当成一个条目加进归档：内容先放进一个流，走公开的 AddStream
+procedure ZipMemAdd(W: TCnZipWriter; const AName, AData: AnsiString;
+  AMethod: TCnZipCompressionMethod);
+var
+  M: TMemoryStream;
+begin
+  M := ZipMemStream(AData);
+  try
+    W.AddStream(M, AName, AMethod);
+  finally
+    M.Free;
+  end;
+end;
+
+// 打开内存里的一份归档。返回的 Reader 拥有那个流；打不开时抛异常、不返回半截的 Reader
+function ZipMemOpen(const AData: AnsiString): TCnZipReader;
+begin
+  Result := TCnZipReader.Create;
+  try
+    Result.OpenZipStream(ZipMemStream(AData));
+  except
+    Result.Free;
+    Result := nil;
+    raise;
+  end;
+end;
+
+function ZipMemContent(R: TCnZipReader; AIndex: Integer): AnsiString;
+var
+  M: TMemoryStream;
+begin
+  M := TMemoryStream.Create;
+  try
+    R.ExtractToStream(AIndex, M);
+    Result := ZipMemRead(M);
+  finally
+    M.Free;
+  end;
+end;
+
+// 从 AFrom 起找子串，返回它在 AData 里的位置，找不到是 0
+function ZipMemPosFrom(const AData, ASub: AnsiString; AFrom: Integer): Integer;
+begin
+  Result := 0;
+  if (AFrom < 1) or (AFrom > Length(AData)) then
+    Exit;
+  Result := Pos(ASub, Copy(AData, AFrom, Length(AData)));
+  if Result > 0 then
+    Result := Result + AFrom - 1;
+end;
+
+function ZipMemLastPos(const AData, ASub: AnsiString): Integer;
+var
+  P: Integer;
+begin
+  Result := Pos(ASub, AData);
+  P := Result;
+  while P > 0 do
+  begin
+    Result := P;
+    P := ZipMemPosFrom(AData, ASub, P + 1);
+  end;
+end;
+
+// 解压第 AIndex 项应当抛出 ECnZipException、消息里带着 AMsg。没抛、抛了别的类型、消息不对，都返回 False
+function ZipMemExpectError(R: TCnZipReader; AIndex: Integer; const AMsg: AnsiString): Boolean;
+var
+  M: TMemoryStream;
+begin
+  Result := False;
+  M := TMemoryStream.Create;
+  try
+    try
+      R.ExtractToStream(AIndex, M);
+      Exit;
+    except
+      on E: Exception do
+      begin
+        if not (E is ECnZipException) then
+          Exit;
+        if Pos(AMsg, AnsiString(E.Message)) = 0 then
+          Exit;
+      end;
+    end;
+    Result := True;
+  finally
+    M.Free;
+  end;
+end;
+
+// 打开 AData 应当抛出 ECnZipException、消息里带着 AMsg
+function ZipMemExpectOpenError(const AData: AnsiString; const AMsg: AnsiString): Boolean;
+var
+  R: TCnZipReader;
+begin
+  Result := False;
+  R := nil;
+  try
+    R := ZipMemOpen(AData);
+    R.Free;
+    Exit;
+  except
+    on E: Exception do
+    begin
+      if not (E is ECnZipException) then
+        Exit;
+      if Pos(AMsg, AnsiString(E.Message)) = 0 then
+        Exit;
+    end;
+  end;
+  Result := True;
+end;
+
+// 异常 E 是 ECnZipException，消息里带着 AMsg
+function ZipMemMessageHas(E: Exception; const AMsg: AnsiString): Boolean;
+begin
+  Result := (E is ECnZipException) and (Pos(AMsg, AnsiString(E.Message)) > 0);
+end;
+
+// ---------------------------- TZipMemPartStream ----------------------------
+
+constructor TZipMemPartStream.Create(const AData: AnsiString; AAvail, ASize: Integer);
+begin
+  inherited Create;
+  FData := AData;
+  FAvail := AAvail;
+  FSize := ASize;
+end;
+
+function TZipMemPartStream.Read(var Buffer; Count: Longint): Longint;
+begin
+  Result := FAvail - FPos;
+  if Result > Count then
+    Result := Count;
+  if Result <= 0 then
+  begin
+    // 能交的都交了，之后一直读到 0
+    Result := 0;
+    Exit;
+  end;
+  Move(FData[FPos + 1], Buffer, Result);
+  Inc(FPos, Result);
+end;
+
+function TZipMemPartStream.Write(const Buffer; Count: Longint): Longint;
+begin
+  Result := 0;
+end;
+
+function TZipMemPartStream.Seek(Offset: Longint; Origin: Word): Longint;
+begin
+  case Origin of
+    soFromBeginning: FPos := Offset;
+    soFromCurrent: FPos := FPos + Offset;
+    soFromEnd: FPos := FSize + Offset;
+  end;
+  Result := FPos;
+end;
+
+function TestZipMemStreamRoundTrip: Boolean;
+var
+  I, N: Integer;
+  Src, Dst: AnsiString;
+  SrcSt, ZipSt, OutSt: TMemoryStream;
+begin
+  Result := False;
+  // 长度取空、1 字节、内部缓冲的边界附近和大块；内容分压得动（全 0）和压不动（伪随机）两种
+  for I := 0 to 5 do
+  begin
+    case I of
+      0: N := 0;
+      1: N := 1;
+      2: N := 16383;
+      3: N := 16384;
+      4: N := 65536;
+    else
+      N := 300000;
+    end;
+    if I mod 2 = 0 then
+      Src := ZipMemFill(0, N)
+    else
+      Src := ZipMemNoise(N, 7);
+
+    SrcSt := ZipMemStream(Src);
+    ZipSt := TMemoryStream.Create;
+    OutSt := TMemoryStream.Create;
+    try
+      CnZipCompressStream(SrcSt, ZipSt);
+      ZipSt.Position := 0;
+      CnZipUncompressStream(ZipSt, OutSt);
+      // 解压完输出流的位置被设回 0（要在读它的内容之前看）
+      if OutSt.Position <> 0 then
+        Exit;
+      Dst := ZipMemRead(OutSt);
+      if Dst <> Src then
+        Exit;
+    finally
+      OutSt.Free;
+      ZipSt.Free;
+      SrcSt.Free;
+    end;
+  end;
+
+  // 源流的位置不在 0：CnZipCompressStream 不管它，总是从头压缩整个流
+  Src := ZipMemNoise(1000, 3);
+  SrcSt := ZipMemStream('HEAD' + Src);
+  ZipSt := TMemoryStream.Create;
+  OutSt := TMemoryStream.Create;
+  try
+    SrcSt.Position := 4;
+    CnZipCompressStream(SrcSt, ZipSt);
+    ZipSt.Position := 0;
+    CnZipUncompressStream(ZipSt, OutSt);
+    Dst := ZipMemRead(OutSt);
+    if (Copy(Dst, 1, 4) <> 'HEAD') or (Copy(Dst, 5, Length(Dst)) <> Src) then
+      Exit;
+  finally
+    OutSt.Free;
+    ZipSt.Free;
+    SrcSt.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemStreamVector: Boolean;
+var
+  InSt, OutSt: TMemoryStream;
+  Expect, Dst: AnsiString;
+begin
+  Result := False;
+  Expect := ZipMemRepeat('The quick brown fox jumps over the lazy dog. ', 40);
+  InSt := ZipMemStream(ZipMemHex(ZIPMEM_VEC_ZLIB));
+  OutSt := TMemoryStream.Create;
+  try
+    CnZipUncompressStream(InSt, OutSt);
+    Dst := ZipMemRead(OutSt);
+  finally
+    OutSt.Free;
+    InSt.Free;
+  end;
+  if (Length(Dst) <> 1800) or (Dst <> Expect) then
+    Exit;                                        // 解出来的和 Python 压之前的原文不一样
+  Result := True;
+end;
+
+function TestZipMemWriterReader: Boolean;
+var
+  W: TCnZipWriter;
+  R: TCnZipReader;
+  OutSt: TMemoryStream;
+  Data, Sample, Bin: AnsiString;
+begin
+  Result := False;
+  Sample := ZipMemRepeat('A', 70000) + ZipMemNoise(500, 1);
+  Bin := ZipMemNoise(70000, 2);
+
+  W := TCnZipWriter.Create;
+  OutSt := TMemoryStream.Create;
+  try
+    // OutSt 归 Writer 所有。存储、Deflate 各来几种，长度跨过内部的分块大小
+    W.CreateZipStream(OutSt);
+    ZipMemAdd(W, 'a.txt', Sample, zcStored);
+    ZipMemAdd(W, 'd/b.bin', Bin, zcDeflate);
+    W.Password := 'pw';
+    ZipMemAdd(W, 'e.bin', Bin, zcDeflate);
+    ZipMemAdd(W, 'e2.bin', Sample, zcStored);
+    W.Comment := 'comment';
+    W.FileComment[0] := 'first';
+    W.Save;
+    if (W.FileCount <> 4) or (OutSt.Size <= 22) then
+      Exit;
+    Data := ZipMemRead(OutSt);
+  finally
+    W.Free;
+  end;
+
+  R := ZipMemOpen(Data);
+  try
+    if (R.FileCount <> 4) or (R.Comment <> 'comment') or (R.FileComment[0] <> 'first') then
+      Exit;
+    if (R.FileName[0] <> 'a.txt') or (R.FileName[1] <> 'd/b.bin') or
+      (R.FileName[2] <> 'e.bin') or (R.FileName[3] <> 'e2.bin') then
+      Exit;
+    if (R.FileInfo[0]^.UncompressedSize <> 70500) or (R.FileInfo[1]^.UncompressedSize <> 70000) or
+      (R.FileInfo[3]^.UncompressedSize <> 70500) then
+      Exit;
+    if (R.FileInfo[0]^.CompressionMethod <> 0) or (R.FileInfo[1]^.CompressionMethod <> 8) then
+      Exit;
+    if (R.FileInfo[0]^.CRC32 <> CRC32Calc(0, Sample[1], 70500)) or
+      (R.FileInfo[1]^.CRC32 <> CRC32Calc(0, Bin[1], 70000)) then
+      Exit;
+    // 设了 Password 之后加的条目带加密标志，之前的不带；修改时间记的是加进去的时间
+    if ((R.FileInfo[0]^.Flag and 1) <> 0) or ((R.FileInfo[1]^.Flag and 1) <> 0) or
+      ((R.FileInfo[2]^.Flag and 1) = 0) or ((R.FileInfo[3]^.Flag and 1) = 0) then
+      Exit;
+    if R.FileInfo[0]^.ModifiedDateTime = 0 then
+      Exit;
+    if not R.HasPassword then
+      Exit;
+    if (ZipMemContent(R, 0) <> Sample) or (ZipMemContent(R, 1) <> Bin) then
+      Exit;
+    // 不给密码解不出加密的条目，给了才能解出
+    if ZipMemExpectError(R, 2, 'Invalid Password') = False then
+      Exit;
+    R.Password := 'pw';
+    if (ZipMemContent(R, 2) <> Bin) or (ZipMemContent(R, 3) <> Sample) then
+      Exit;
+  finally
+    R.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemFixedArchive: Boolean;
+var
+  R: TCnZipReader;
+  Pattern, Lines, Hello: AnsiString;
+begin
+  Result := False;
+  // 各个条目的原文自己拼出来，用来核对内容、长度和 CRC32
+  Hello := 'Hello, memory Zip!';
+  Pattern := ZipMemPattern;
+  Lines := ZipMemTextLines;
+
+  R := ZipMemOpen(ZipMemHex(ZIPMEM_VEC_PLAIN));
+  try
+    if R.FileCount <> 4 then
+      Exit;
+    if (R.FileName[0] <> 'a.txt') or (R.FileName[1] <> 'd/b.bin') or
+      (R.FileName[2] <> 'empty.dat') or (R.FileName[3] <> 'c.txt') then
+      Exit;
+    if (R.FileInfo[0]^.UncompressedSize <> 18) or (R.FileInfo[1]^.UncompressedSize <> 10240) or
+      (R.FileInfo[2]^.UncompressedSize <> 0) or (R.FileInfo[3]^.UncompressedSize <> 1930) then
+      Exit;
+    if (R.FileInfo[0]^.CompressionMethod <> 0) or (R.FileInfo[1]^.CompressionMethod <> 8) or
+      (R.FileInfo[2]^.CompressionMethod <> 0) or (R.FileInfo[3]^.CompressionMethod <> 8) then
+      Exit;
+    if (R.FileInfo[0]^.CRC32 <> CRC32Calc(0, Hello[1], 18)) or
+      (R.FileInfo[1]^.CRC32 <> CRC32Calc(0, Pattern[1], 10240)) or
+      (R.FileInfo[2]^.CRC32 <> 0) or
+      (R.FileInfo[3]^.CRC32 <> CRC32Calc(0, Lines[1], 1930)) then
+      Exit;
+    // c.txt 的修改时间 2003-04-05 06:07:08，DOS 日期时间是 $2E8530E4
+    if R.FileInfo[3]^.ModifiedDateTime <> $2E8530E4 then
+      Exit;
+    if (R.Comment <> 'vec comment') or (R.FileComment[0] <> 'first') or (R.FileComment[1] <> '') then
+      Exit;
+    if R.HasPassword then
+      Exit;
+    if (ZipMemContent(R, 0) <> Hello) or (ZipMemContent(R, 2) <> '') then
+      Exit;
+{$IFNDEF ZIPMEM_OLD_ZLIB}
+    if (ZipMemContent(R, 1) <> Pattern) or (ZipMemContent(R, 3) <> Lines) then
+      Exit;
+{$ENDIF}
+  finally
+    R.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemEncryptedVector: Boolean;
+var
+  R: TCnZipReader;
+  EBin: AnsiString;
+begin
+  Result := False;
+
+  // 密码不对：两项都解不出来
+  R := ZipMemOpen(ZipMemHex(ZIPMEM_VEC_CRYPT));
+  try
+    if not R.HasPassword then
+      Exit;
+    if ZipMemExpectError(R, 0, 'Invalid Password') = False then
+      Exit;
+    if ZipMemExpectError(R, 1, 'Invalid Password') = False then
+      Exit;
+  finally
+    R.Free;
+  end;
+
+  // 密码对了：存储的（带数据描述符，校验字节是时间）和 Deflate 的都能解出来
+  R := ZipMemOpen(ZipMemHex(ZIPMEM_VEC_CRYPT));
+  try
+    R.Password := 'pw';
+    EBin := ZipMemContent(R, 0);
+    // 300 个字节是 Python 的伪随机数生成的，首字节 191、末字节 211
+    if (Length(EBin) <> 300) or (EBin[1] <> AnsiChar(191)) or (EBin[300] <> AnsiChar(211)) or
+      (R.FileInfo[0]^.CRC32 <> CRC32Calc(0, EBin[1], 300)) then
+      Exit;                                      // 未修复时带数据描述符的加密条目报 Invalid Password
+{$IFNDEF ZIPMEM_OLD_ZLIB}
+    if ZipMemContent(R, 1) <> ZipMemTextLines then
+      Exit;
+{$ENDIF}
+  finally
+    R.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemExtractErrors: Boolean;
+var
+  R: TCnZipReader;
+  Data, Good, Hello: AnsiString;
+  P: Integer;
+  V: Word;
+  C: Cardinal;
+  M: TMemoryStream;
+begin
+  Result := False;
+  Good := ZipMemHex(ZIPMEM_VEC_PLAIN);
+  // 要找的文本放在 AnsiString 变量里：直接写字面量的话，Unicode 版 Delphi 会先把
+  // 二进制的 Data 转成 UnicodeString 再找
+  Hello := 'Hello, memory Zip!';
+
+  // 1) 存储的那一条数据被改了一个字节：内容照样写满 18 个字节，然后 CRC32 校验报错
+  Data := Good;
+  P := Pos(Hello, Data);
+  if P = 0 then
+    Exit;
+  Data[P] := 'h';
+  R := ZipMemOpen(Data);
+  try
+    M := TMemoryStream.Create;
+    try
+      try
+        R.ExtractToStream(0, M);
+        Exit;                                    // 没报错
+      except
+        on E: Exception do
+        begin
+          if not ZipMemMessageHas(E, 'CRC32') then
+            raise;
+        end;
+      end;
+      if M.Size <> 18 then
+        Exit;
+    finally
+      M.Free;
+    end;
+    // 别的条目不受影响
+    if ZipMemContent(R, 2) <> '' then
+      Exit;
+{$IFNDEF ZIPMEM_OLD_ZLIB}
+    if Length(ZipMemContent(R, 1)) <> 10240 then
+      Exit;
+{$ENDIF}
+  finally
+    R.Free;
+  end;
+
+  // 2) 不支持的压缩方法（Reader 按本地头里的算）
+  Data := Good;
+  P := Pos(ZipMemBytes([$50, $4B, 3, 4]), Data);
+  V := 12;
+  Move(V, Data[P + 8], 2);
+  R := ZipMemOpen(Data);
+  try
+    if ZipMemExpectError(R, 0, 'NOT Support') = False then
+      Exit;
+  finally
+    R.Free;
+  end;
+
+  // 3) 声明的长度比实际的大：多读进来的一个字节让 CRC32 对不上
+  Data := Good;
+  P := Pos(ZipMemBytes([$50, $4B, 1, 2]), Data);
+  C := 19;
+  Move(C, Data[P + 24], 4);
+  R := ZipMemOpen(Data);
+  try
+    if ZipMemExpectError(R, 0, 'CRC32') = False then
+      Exit;
+  finally
+    R.Free;
+  end;
+
+  // 4) 下标越界
+  R := ZipMemOpen(Good);
+  try
+    if ZipMemExpectError(R, 99, 'Error Finding File') = False then
+      Exit;
+  finally
+    R.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemOpenErrors: Boolean;
+var
+  R: TCnZipReader;
+  Good, Bad, Locator: AnsiString;
+  P, E: Integer;
+  V: Word;
+  C: Cardinal;
+begin
+  Result := False;
+  Good := ZipMemHex(ZIPMEM_VEC_PLAIN);
+
+  // 空的流、不是归档、只截到一半的归档
+  if ZipMemExpectOpenError('', 'Zip File Is Empty') = False then
+    Exit;
+  if ZipMemExpectOpenError('this is not a zip file', 'Error Reading') = False then
+    Exit;
+  if ZipMemExpectOpenError(Copy(Good, 1, 100), 'Error Reading') = False then
+    Exit;
+
+  // 中央目录的签名坏了
+  Bad := Good;
+  P := Pos(ZipMemBytes([$50, $4B, 1, 2]), Bad);
+  Bad[P + 3] := 'X';
+  if ZipMemExpectOpenError(Bad, 'Invalid Zip Central Header') = False then
+    Exit;
+
+  // EOCD 里的条目数写少了：读完声明的个数之后又是中央目录的签名
+  Bad := Good;
+  E := ZipMemLastPos(Bad, ZipMemBytes([$50, $4B, 5, 6]));
+  V := 1;
+  Move(V, Bad[E + 8], 2);
+  Move(V, Bad[E + 10], 2);
+  if ZipMemExpectOpenError(Bad, 'Too Many Files') = False then
+    Exit;
+
+  // ZIP64：EOCD 里中央目录的大小是 $FFFFFFFF，前面紧挨着 ZIP64 的定位器
+  Locator := ZipMemBytes([$50, $4B, 6, 7]) + ZipMemFill(0, 16);
+  Bad := Copy(Good, 1, E - 1) + Locator + Copy(Good, E, Length(Good));
+  C := $FFFFFFFF;
+  Move(C, Bad[E + 20 + 12], 4);
+  if ZipMemExpectOpenError(Bad, 'Zip64') = False then
+    Exit;
+
+  // 已经打开着归档的 Reader 再去打开一个坏的：报错之后不能还留着上一个归档的内容
+  R := ZipMemOpen(Good);
+  try
+    try
+      R.OpenZipStream(ZipMemStream('this is not a zip file'));
+      Exit;
+    except
+      on E: ECnZipException do
+        ;
+    end;
+    if (R.FileCount <> 0) or (R.Comment <> '') then
+      Exit;
+    // 关掉之后也是干净的
+    R.OpenZipStream(ZipMemStream(Good));
+    if R.FileCount <> 4 then
+      Exit;
+    R.Close;
+    if (R.FileCount <> 0) or (R.Comment <> '') then
+      Exit;
+  finally
+    R.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemPrefixData: Boolean;
+var
+  R: TCnZipReader;
+  Good, Prefix, Hello: AnsiString;
+  E: Integer;
+begin
+  Result := False;
+  Good := ZipMemHex(ZIPMEM_VEC_PLAIN);
+  Hello := 'Hello, memory Zip!';
+
+  // 1) 自解压包的样子：前面有一段不是 Zip 的数据
+  Prefix := 'MZ' + ZipMemFill($90, 300);
+  R := ZipMemOpen(Prefix + Good);
+  try
+    if (R.FileCount <> 4) or (ZipMemContent(R, 0) <> Hello) then
+      Exit;                                      // 未修复时按 EOCD 里的偏移去找中央目录，找到的是前导数据
+{$IFNDEF ZIPMEM_OLD_ZLIB}
+    if ZipMemContent(R, 1) <> ZipMemPattern then
+      Exit;
+{$ENDIF}
+  finally
+    R.Free;
+  end;
+
+  // 2) 前导数据里也有 EOCD 的签名
+  R := ZipMemOpen(ZipMemBytes([$50, $4B, 5, 6]) + ZipMemFill(0, 20) + Good);
+  try
+    if R.FileCount <> 4 then
+      Exit;
+  finally
+    R.Free;
+  end;
+
+  // 3) 中央目录和 EOCD 之间夹着 16 个字节：这不是前导数据，不能把它算到偏移里去
+  E := ZipMemLastPos(Good, ZipMemBytes([$50, $4B, 5, 6]));
+  R := ZipMemOpen(Copy(Good, 1, E - 1) + ZipMemFill(0, 16) + Copy(Good, E, Length(Good)));
+  try
+    // 偏移算错了的话，存储的那一条也找不到本地头
+    if (R.FileCount <> 4) or (ZipMemContent(R, 0) <> Hello) then
+      Exit;
+{$IFNDEF ZIPMEM_OLD_ZLIB}
+    if ZipMemContent(R, 1) <> ZipMemPattern then
+      Exit;
+{$ENDIF}
+  finally
+    R.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemRemoveFile: Boolean;
+var
+  W: TCnZipWriter;
+  R: TCnZipReader;
+  OutSt: TMemoryStream;
+  Data, Data2, Big1, Big2: AnsiString;
+begin
+  Result := False;
+  Big1 := ZipMemNoise(50000, 1);
+  Big2 := ZipMemNoise(70000, 2);
+
+  W := TCnZipWriter.Create;
+  OutSt := TMemoryStream.Create;
+  try
+    W.CreateZipStream(OutSt);
+    ZipMemAdd(W, 'a', Big1, zcStored);
+    ZipMemAdd(W, 'b', 'small', zcStored);
+    ZipMemAdd(W, 'c', Big2, zcStored);
+    ZipMemAdd(W, 'd', 'tail', zcStored);
+    if not W.RemoveFile('b') then
+      Exit;
+    if W.RemoveFile('zz') then
+      Exit;
+    W.Save;
+    if W.FileCount <> 3 then
+      Exit;
+    Data := ZipMemRead(OutSt);
+    // 紧凑的大小：每个条目 30 + 名字 1 + 数据；中央目录每项 46 + 名字 1；EOCD 22
+    if Length(Data) <> 22 + 50031 + 70031 + 35 + 3 * 47 then
+      Exit;                                      // 未修复时 b 的数据还留在归档里，多出 36 个字节
+    // 再存一次内容不变
+    W.Save;
+    if ZipMemRead(OutSt) <> Data then
+      Exit;
+    W.RemoveFileByIndex(0);
+    W.Save;
+    Data2 := ZipMemRead(OutSt);
+  finally
+    W.Free;
+  end;
+  if Length(Data2) <> 22 + 70031 + 35 + 2 * 47 then
+    Exit;
+
+  R := ZipMemOpen(Data);
+  try
+    if (R.FileCount <> 3) or (R.FileName[0] <> 'a') or (R.FileName[1] <> 'c') or (R.FileName[2] <> 'd') then
+      Exit;
+    if (ZipMemContent(R, 0) <> Big1) or (ZipMemContent(R, 1) <> Big2) or (ZipMemContent(R, 2) <> 'tail') then
+      Exit;
+  finally
+    R.Free;
+  end;
+  R := ZipMemOpen(Data2);
+  try
+    if (R.FileCount <> 2) or (R.FileName[0] <> 'c') or (ZipMemContent(R, 0) <> Big2) then
+      Exit;
+  finally
+    R.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemIndexOf: Boolean;
+var
+  W: TCnZipWriter;
+  R: TCnZipReader;
+  OutSt: TMemoryStream;
+  Data: AnsiString;
+begin
+  Result := False;
+  W := TCnZipWriter.Create;
+  OutSt := TMemoryStream.Create;
+  try
+    W.Utf8 := True;
+    W.CreateZipStream(OutSt);
+    ZipMemAdd(W, 'A.txt', 'UPPER', zcStored);
+    ZipMemAdd(W, 'a.txt', 'lower', zcStored);
+    ZipMemAdd(W, 'ReadMe.txt', 'x', zcStored);
+    W.Save;
+    Data := ZipMemRead(OutSt);
+  finally
+    W.Free;
+  end;
+
+  R := ZipMemOpen(Data);
+  try
+    // Writer 的 Utf8 为 True 时加进去的条目带 UTF-8 标志
+    if ((R.FileInfo[0]^.Flag and $0800) = 0) or ((R.FileInfo[2]^.Flag and $0800) = 0) then
+      Exit;
+    if not R.Utf8 then
+      Exit;
+    // 先按完全一致的名字找
+    if (R.IndexOf('a.txt') <> 1) or (R.IndexOf('A.txt') <> 0) then
+      Exit;                                      // 未修复时不分大小写，两个都返回 0
+    if (R.IndexOf('readme.txt') <> 2) or (R.IndexOf('zz') <> -1) then
+      Exit;                                      // 没有完全一致的时候退回不分大小写；找不到是 -1
+    if ZipMemContent(R, R.IndexOf('a.txt')) <> 'lower' then
+      Exit;
+  finally
+    R.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemUtf8Flags: Boolean;
+var
+  R: TCnZipReader;
+  Utf8Name, PlainData: AnsiString;
+begin
+  Result := False;
+  Utf8Name := ZipMemBytes([$E4, $B8, $AD, $E6, $96, $87]) + '.txt';   // UTF-8 的 "中文.txt"
+  PlainData := ZipMemRepeat('plain ', 50);
+
+  R := ZipMemOpen(ZipMemHex(ZIPMEM_VEC_DESCRIPTOR));
+  try
+    if (R.FileCount <> 2) or (R.FileInfo[0]^.FileName <> Utf8Name) or (R.FileInfo[1]^.FileName <> 'x/y.txt') then
+      Exit;
+    // 第一项带 UTF-8 标志，第二项不带；两项都带数据描述符的标志
+    if ((R.FileInfo[0]^.Flag and $0800) = 0) or ((R.FileInfo[1]^.Flag and $0800) <> 0) then
+      Exit;
+    if ((R.FileInfo[0]^.Flag and 8) = 0) or ((R.FileInfo[1]^.Flag and 8) = 0) then
+      Exit;
+    // 归档里有带标志的条目，Utf8 属性就是 True；原先看的是最后一项
+    if not R.Utf8 then
+      Exit;
+    if R.HasPassword then
+      Exit;
+    if ZipMemContent(R, 1) <> PlainData then
+      Exit;
+{$IFNDEF ZIPMEM_OLD_ZLIB}
+    if ZipMemContent(R, 0) <> ZipMemRepeat('utf8 named ', 30) then
+      Exit;
+{$ENDIF}
+    if R.IndexOf('x/y.txt') <> 1 then
+      Exit;
+  finally
+    R.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemLimits: Boolean;
+var
+  W: TCnZipWriter;
+  R: TCnZipReader;
+  OutSt, SrcSt: TMemoryStream;
+  Data, Name, One: AnsiString;
+  I, N: Integer;
+begin
+  Result := False;
+
+  // 1) 空的名字、不支持的压缩方式、名字超过 65535 字节：都报错，这一项不算进去，之后还能接着用
+  Name := ZipMemRepeat('a', 65536);
+  W := TCnZipWriter.Create;
+  OutSt := TMemoryStream.Create;
+  try
+    W.CreateZipStream(OutSt);
+    SrcSt := ZipMemStream('x');
+    try
+      I := 0;
+      try
+        W.AddStream(SrcSt, '', zcStored);
+        Exit;                                    // 没报错
+      except
+        on E: Exception do
+        begin
+          if not ZipMemMessageHas(E, 'Invalid File Name') then
+            raise;
+          I := 1;
+        end;
+      end;
+      if (I <> 1) or (W.FileCount <> 0) then
+        Exit;
+
+      SrcSt.Position := 0;
+      I := 0;
+      try
+        W.AddStream(SrcSt, 'bad.txt', TCnZipCompressionMethod(12));
+        Exit;
+      except
+        on E: Exception do
+        begin
+          if not ZipMemMessageHas(E, 'NOT Support') then
+            raise;
+          I := 1;
+        end;
+      end;
+      if (I <> 1) or (W.FileCount <> 0) then
+        Exit;
+
+      I := 0;
+      try
+        ZipMemAdd(W, Name, 'x', zcStored);
+        Exit;                                    // 名字太长没报错
+      except
+        on E: Exception do
+        begin
+          if not ZipMemMessageHas(E, 'Too Long') then
+            raise;
+          I := 1;
+        end;
+      end;
+    finally
+      SrcSt.Free;
+    end;
+    if (I <> 1) or (W.FileCount <> 0) then
+      Exit;
+    ZipMemAdd(W, 'ok.txt', 'after the failure', zcStored);
+    W.Save;
+    Data := ZipMemRead(OutSt);
+  finally
+    W.Free;
+  end;
+  R := ZipMemOpen(Data);
+  try
+    if (R.FileCount <> 1) or (ZipMemContent(R, 0) <> 'after the failure') then
+      Exit;
+  finally
+    R.Free;
+  end;
+
+  // 2) 条目数超过 65535：Save 报错；删到 65535 个再存就正常
+  W := TCnZipWriter.Create;
+  OutSt := TMemoryStream.Create;
+  try
+    W.CreateZipStream(OutSt);
+    One := 'x';
+    for I := 1 to 65536 do
+      ZipMemAdd(W, 'f' + IntToStr(I), One, zcStored);
+    if W.FileCount <> 65536 then
+      Exit;
+    I := 0;
+    try
+      W.Save;
+      Exit;
+    except
+      on E: Exception do
+      begin
+        if not ZipMemMessageHas(E, 'Too Many Files') then
+          raise;
+        I := 1;
+      end;
+    end;
+    if I <> 1 then
+      Exit;
+    if not W.RemoveFileByIndex(W.FileCount - 1) then
+      Exit;
+    W.Save;
+    Data := ZipMemRead(OutSt);
+  finally
+    W.Free;
+  end;
+  R := ZipMemOpen(Data);
+  try
+    if R.FileCount <> 65535 then
+      Exit;
+    N := R.IndexOf('f65535');
+    if (N <> 65534) or (ZipMemContent(R, N) <> One) then
+      Exit;
+  finally
+    R.Free;
+  end;
+  Result := True;
+end;
+
+function TestZipMemAddStreamStuck: Boolean;
+var
+  W: TCnZipWriter;
+  R: TCnZipReader;
+  OutSt: TMemoryStream;
+  St: TStream;
+  Src, Data: AnsiString;
+  I: Integer;
+begin
+  Result := False;
+  Src := ZipMemNoise(1000, 5);
+  W := TCnZipWriter.Create;
+  OutSt := TMemoryStream.Create;
+  try
+    W.CreateZipStream(OutSt);
+
+    // 1) 输入流读到 400 个字节就不给了，Size 却说有 1000 个：应当抛异常
+    St := TZipMemPartStream.Create(Src, 400, 1000);
+    try
+      I := 0;
+      try
+        W.AddStream(St, 'x.bin', zcStored);
+        Exit;                                    // 没报错
+      except
+        on E: Exception do
+        begin
+          if not ZipMemMessageHas(E, 'Error Reading') then
+            raise;
+          I := 1;
+        end;
+      end;
+    finally
+      St.Free;
+    end;
+    if (I <> 1) or (W.FileCount <> 0) then
+      Exit;                                      // 未修复时上面的调用会死循环
+
+    // 2) 报错之后 Writer 还能用
+    ZipMemAdd(W, 'ok.txt', 'ok', zcStored);
+
+    // 3) 输入流声明的大小比实际数据小，像只是大流上的一个窗口：只把声明的 300 个字节算进去
+    St := TZipMemPartStream.Create(Src, 1000, 300);
+    try
+      W.AddStream(St, 'w.bin', zcStored);
+    finally
+      St.Free;
+    end;
+    W.Save;
+    Data := ZipMemRead(OutSt);
+  finally
+    W.Free;
+  end;
+
+  R := ZipMemOpen(Data);
+  try
+    if (R.FileCount <> 2) or (R.FileName[0] <> 'ok.txt') or (R.FileName[1] <> 'w.bin') then
+      Exit;
+    if ZipMemContent(R, 0) <> 'ok' then
+      Exit;
+    if ZipMemContent(R, 1) <> Copy(Src, 1, 300) then
+      Exit;                                      // 未修复时 CRC 把多读进来的也算进去了，这一项解不出来
+  finally
+    R.Free;
+  end;
   Result := True;
 end;
 
