@@ -334,7 +334,7 @@ function HexToFloat(const Hex: string): Extended;
 
 function CnIntAbs(N: Integer): Integer;
 {* 计算整数的绝对值。
-   注意：N 为 Low(Integer) 时无法在 Integer 内表示其绝对值，抛出 ERangeError 异常
+   注意：N 为 Low(Integer) 时无法在 Integer 内表示其绝对值，抛出 ERangeError 异常。
 
    参数：
      N: Integer                           - 待计算绝对值的整数
@@ -344,7 +344,7 @@ function CnIntAbs(N: Integer): Integer;
 
 function CnInt64Abs(N: Int64): Int64;
 {* 计算 Int64 的绝对值。
-   注意：N 为 Low(Int64) 时无法在 Integer 内表示其绝对值，抛出 ERangeError 异常
+   注意：N 为 Low(Int64) 时无法在 Integer 内表示其绝对值，抛出 ERangeError 异常。
 
    参数：
      N: Int64                             - 待计算绝对值的整数

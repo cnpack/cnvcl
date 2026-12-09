@@ -2967,11 +2967,31 @@ end;
 
 procedure TCnXMLDocument.SaveToFile(const FileName: string; Indent: Boolean);
 var
+  XMLString: string;
   FileStream: TFileStream;
+{$IFDEF UNICODE}
+  StringStream: TStringStream;
+{$ELSE}
+  UTF8Str: AnsiString;
+{$ENDIF}
 begin
+  // Serialize first: if the document contains invalid content, raise before
+  // the target file is created, so an existing file is never truncated.
+  XMLString := SaveToString(Indent);
   FileStream := TFileStream.Create(FileName, fmCreate);
   try
-    SaveToStream(FileStream, Indent);
+{$IFDEF UNICODE}
+    StringStream := TStringStream.Create(XMLString, TEncoding.UTF8);
+    try
+      FileStream.CopyFrom(StringStream, 0);
+    finally
+      StringStream.Free;
+    end;
+{$ELSE}
+    UTF8Str := CnAnsiToUtf8(XMLString);
+    if Length(UTF8Str) > 0 then
+      FileStream.Write(UTF8Str[1], Length(UTF8Str));
+{$ENDIF}
   finally
     FileStream.Free;
   end;
@@ -3198,12 +3218,28 @@ begin
   try
     NextToken;  // Get first token
 
+    // With PreserveWhitespace, whitespace before the declaration/root arrives
+    // as a whitespace-only text token. It has no DOM representation at
+    // document level, so skip it instead of mistaking it for the root.
+    while (FCurrentToken.TokenType = xttText) and
+          (FCurrentToken.Value <> '') and
+          (Trim(FCurrentToken.Value) = '') do
+      NextToken;
+
     // Parse optional XML declaration
     ParseXMLDecl;
 
-    // Skip comments and other non-element tokens before root element
-    while FCurrentToken.TokenType in [xttComment, xttPI] do
-      NextToken;
+    // Skip comments, PIs and whitespace before the root element
+    while True do
+    begin
+      if (FCurrentToken.TokenType in [xttComment, xttPI]) or
+         ((FCurrentToken.TokenType = xttText) and
+          (FCurrentToken.Value <> '') and
+          (Trim(FCurrentToken.Value) = '')) then
+        NextToken
+      else
+        Break;
+    end;
 
     // Parse root element
     if FCurrentToken.TokenType in [xttStartTag, xttEmptyTag] then

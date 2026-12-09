@@ -1161,7 +1161,7 @@ begin
   else
   begin
     if SizeOf(Extended) = CN_EXTENDED_SIZE_16 then
-      FillChar(Result, SizeOf(Extended), 0); // 16 字节格式的低 6 字节是填充，必须先清零
+      FillChar(Result, SizeOf(Extended), 0);  // 16 字节格式的低 6 字节是填充，必须先清零
 
     P := PCnExtendedRec10(@Result);
     P.Mantissa := TUInt64($8000000000000000); // 尾数最高位是显式整数位，x87 的无穷大要求它是 1

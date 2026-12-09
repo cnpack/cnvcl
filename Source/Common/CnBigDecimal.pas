@@ -3496,7 +3496,7 @@ begin
   if (Size > 0) and (Size - SizeOf(Integer) * 2 < CN_MIN_BIGNUMBER_MEM_SIZE) then
     raise ECnBigDecimalException.Create(SCnErrorBigDecimalMemSize);
 
-  FValue.LoadFromMem(P1, Size - SizeOf(Integer) * 2);      // 有效数字
+  FValue.LoadFromMem(P1, Size - SizeOf(Integer) * 2);       // 有效数字
   FScale := NewScale;
 end;
 
