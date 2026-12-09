@@ -736,6 +736,7 @@ type
     procedure ParseXMLDecl;                          // Parse XML declaration
     procedure ParseElement(ParentNode: TCnXMLNode);  // Parse element
     procedure ParseContent(ParentNode: TCnXMLNode);  // Parse content
+    procedure ParsePI(ParentNode: TCnXMLNode);       // Parse processing instruction
   public
     constructor Create(const ASource: string);
     {* ππ‘Ï∫Ø ˝°£
@@ -1500,16 +1501,11 @@ begin
   // Skip whitespace
   SkipWhitespace;
 
-  // End of file
-  if FCurrentChar = #0 then
-  begin
-    Result.TokenType := xttEOF;
-    Exit;
-  end;
-
-  // When PreserveWhitespace is set, emit whitespace-only text that sits
-  // before a '<' as a text token, so the parser can keep it.
-  if FPreserveWhitespace and (FCurrentChar = '<') and (FPosition > SavedPosition) then
+  // Hand back any skipped whitespace as a text token. Whitespace between
+  // tags is text content; the parser decides whether to keep it. This must
+  // run before the EOF check so trailing whitespace is not lost.
+  if (FPosition > SavedPosition) and
+     ((FCurrentChar = '<') or (FCurrentChar = #0)) then
   begin
     FPosition := SavedPosition;
     FLine := SavedLine;
@@ -1517,6 +1513,13 @@ begin
     FCurrentChar := SavedChar;
     Result.TokenType := xttText;
     Result.Value := ReadText;
+    Exit;
+  end;
+
+  // End of file
+  if FCurrentChar = #0 then
+  begin
+    Result.TokenType := xttEOF;
     Exit;
   end;
 
@@ -2496,7 +2499,7 @@ procedure TCnXMLDocument.LoadFromString(const XMLString: string);
 var
   Parser: TCnXMLParser;
   TempDoc: TCnXMLDocument;
-  TempElement: TCnXMLElement;
+  Node: TCnXMLNode;
   I: Integer;
   S: string;
 begin
@@ -2539,13 +2542,13 @@ begin
       FEncoding := TempDoc.Encoding;
       FStandalone := TempDoc.Standalone;
 
-      // Move document element
-      if TempDoc.DocumentElement <> nil then
+      // Move all children (prolog processing instructions, the document
+      // element and epilog processing instructions) in their original order.
+      while TempDoc.ChildCount > 0 do
       begin
-        TempElement := TempDoc.DocumentElement;
-        TempDoc.InternalRemoveChild(TempElement);
-        TempElement.SetOwnerDocumentRecursive(Self);
-        AppendChild(TempElement);
+        Node := TempDoc.Children[0];
+        TempDoc.InternalRemoveChild(Node);
+        AppendChild(Node);
       end;
     finally
       TempDoc.Free;
@@ -2695,6 +2698,7 @@ end;
 function TCnXMLDocument.SaveToString(Indent: Boolean): string;
 var
   DepthLimit: Integer;
+  I: Integer;
 
   function EscapeText(const Text: string): string;
   var
@@ -2795,6 +2799,21 @@ var
         Result := Result + ' ';
   end;
 
+  function HasChildElement(Node: TCnXMLNode): Boolean;
+  var
+    I: Integer;
+  begin
+    Result := False;
+    if Node = nil then
+      Exit;
+    for I := 0 to Node.ChildCount - 1 do
+      if Node.Children[I].NodeType = xntElement then
+      begin
+        Result := True;
+        Exit;
+      end;
+  end;
+
   procedure SerializeNode(Node: TCnXMLNode; Level: Integer; var Output: string);
   var
     I: Integer;
@@ -2871,10 +2890,14 @@ var
       xntText:
         begin
           CheckContent(Node.NodeValue);
-          // Only output non-empty text nodes
+          // Whitespace-only text between child elements is indentation and is
+          // not written. When the parent has no child element it is data, so
+          // write it verbatim (this keeps all-whitespace values intact).
           // Don't add indentation or newlines for text content
           // to preserve the original text formatting
-          if Trim(Node.NodeValue) <> '' then
+          if (Trim(Node.NodeValue) <> '') or
+             (Node.ParentNode = nil) or
+             not HasChildElement(Node.ParentNode) then
             Output := Output + EscapeText(Node.NodeValue);
         end;
 
@@ -2910,8 +2933,12 @@ var
               CN_XML_ERR_INVALID_CHAR, 0, 0);
           if Node.NodeName <> '' then
             CheckName(Node.NodeName);
-          Output := Output + GetIndentString(Level) + '<?' +
-                   Node.NodeName + ' ' + Node.NodeValue + '?>';
+          Output := Output + GetIndentString(Level) + '<?' + Node.NodeName;
+          // The space before the data is only needed when there is data;
+          // otherwise '<?target ?>' would be emitted with a stray space.
+          if Node.NodeValue <> '' then
+            Output := Output + ' ' + Node.NodeValue;
+          Output := Output + '?>';
           if Indent then
             Output := Output + #13#10;
         end;
@@ -2935,9 +2962,10 @@ begin
       Result := Result + #13#10;
   end;
 
-  // Serialize document element
-  if FDocumentElement <> nil then
-    SerializeNode(FDocumentElement, 0, Result);
+  // Serialize all document children in order: prolog processing
+  // instructions, the document element and epilog processing instructions.
+  for I := 0 to ChildCount - 1 do
+    SerializeNode(Children[I], 0, Result);
 end;
 
 procedure TCnXMLDocument.SaveToStream(Stream: TStream; Indent: Boolean);
@@ -3092,6 +3120,8 @@ var
   I: Integer;
   AttrStr, AttrName, AttrValue: string;
   EqualPos: Integer;
+  HasChildElement: Boolean;
+  Child: TCnXMLNode;
 begin
   // Recursive descent: bound both nesting depth and total node count so
   // untrusted XML cannot exhaust the stack or the heap.
@@ -3139,6 +3169,34 @@ begin
     NextToken;
     ParseContent(Element);
 
+    // Whitespace-only text next to child elements is indentation, not data.
+    // Drop it when the element has element children; keep it for text-only
+    // elements so values made up solely of whitespace survive a round trip.
+    if not FPreserveWhitespace then
+    begin
+      HasChildElement := False;
+      for I := 0 to Element.ChildCount - 1 do
+        if Element.Children[I].NodeType = xntElement then
+        begin
+          HasChildElement := True;
+          Break;
+        end;
+      if HasChildElement then
+      begin
+        I := Element.ChildCount - 1;
+        while I >= 0 do
+        begin
+          Child := Element.Children[I];
+          if (Child.NodeType = xntText) and (Trim(Child.NodeValue) = '') then
+          begin
+            Element.RemoveChild(Child);
+            Child.Free;
+          end;
+          Dec(I);
+        end;
+      end;
+    end;
+
     // Expect end tag
     if FCurrentToken.TokenType <> xttEndTag then
       RaiseError(SCnErrorExpectedEndTag);
@@ -3165,7 +3223,7 @@ begin
 
       xttText:
         begin
-          if FPreserveWhitespace or (Trim(FCurrentToken.Value) <> '') then
+          if FCurrentToken.Value <> '' then
           begin
             CheckNodeCount;
             Node := FDocument.CreateTextNode(FCurrentToken.Value);
@@ -3191,12 +3249,7 @@ begin
         end;
 
       xttPI:
-        begin
-          CheckNodeCount;
-          Node := FDocument.CreateProcessingInstruction('', FCurrentToken.Value);
-          ParentNode.AppendChild(Node);
-          NextToken;
-        end;
+        ParsePI(ParentNode);
 
       xttEndTag:
         Break;  // End of content
@@ -3205,6 +3258,28 @@ begin
       RaiseError(SCnErrorUnexpectedTokenInContent);
     end;
   end;
+end;
+
+procedure TCnXMLParser.ParsePI(ParentNode: TCnXMLNode);
+var
+  Node: TCnXMLNode;
+  P: Integer;
+  Target: string;
+  Data: string;
+begin
+  CheckNodeCount;
+  // The lexer stores the raw text between '<?' and '?>' in Value, which
+  // contains both the target name and the data. Split them at the first
+  // whitespace character so the target name is not lost.
+  P := 1;
+  while (P <= Length(FCurrentToken.Value)) and
+        (FCurrentToken.Value[P] > ' ') do
+    Inc(P);
+  Target := Copy(FCurrentToken.Value, 1, P - 1);
+  Data := Trim(Copy(FCurrentToken.Value, P, Length(FCurrentToken.Value) - P + 1));
+  Node := FDocument.CreateProcessingInstruction(Target, Data);
+  ParentNode.AppendChild(Node);
+  NextToken;
 end;
 
 function TCnXMLParser.Parse: TCnXMLDocument;
@@ -3229,13 +3304,17 @@ begin
     // Parse optional XML declaration
     ParseXMLDecl;
 
-    // Skip comments, PIs and whitespace before the root element
+    // Skip comments and whitespace before the root element. Processing
+    // instructions are kept as document children so they survive a
+    // load/save round trip.
     while True do
     begin
-      if (FCurrentToken.TokenType in [xttComment, xttPI]) or
-         ((FCurrentToken.TokenType = xttText) and
-          (FCurrentToken.Value <> '') and
-          (Trim(FCurrentToken.Value) = '')) then
+      if FCurrentToken.TokenType = xttPI then
+        ParsePI(FDocument)
+      else if (FCurrentToken.TokenType = xttComment) or
+              ((FCurrentToken.TokenType = xttText) and
+               (FCurrentToken.Value <> '') and
+               (Trim(FCurrentToken.Value) = '')) then
         NextToken
       else
         Break;
@@ -3243,21 +3322,20 @@ begin
 
     // Parse root element
     if FCurrentToken.TokenType in [xttStartTag, xttEmptyTag] then
-    begin
-      ParseElement(FDocument);
-      FDocument.DocumentElement := TCnXMLElement(FDocument.FirstChild);
-    end
+      ParseElement(FDocument)
     else
       RaiseError(SCnErrorExpectedRootElement);
 
     // After the root element only Misc (comments, PIs, whitespace) is legal.
     // A second element or any other token must not be silently discarded.
+    // Keep processing instructions as document children so they are saved.
     while True do
     begin
-      if FCurrentToken.TokenType in [xttComment, xttPI] then
-        NextToken
-      else if (FCurrentToken.TokenType = xttText) and
-              (Trim(FCurrentToken.Value) = '') then
+      if FCurrentToken.TokenType = xttPI then
+        ParsePI(FDocument)
+      else if (FCurrentToken.TokenType = xttComment) or
+              ((FCurrentToken.TokenType = xttText) and
+               (Trim(FCurrentToken.Value) = '')) then
         NextToken
       else
         Break;
@@ -3575,6 +3653,9 @@ begin
   if FOwnsDocument and (FDocument <> nil) then
     FDocument.Free;
 
+  // æ…Œƒµµ“— Õ∑≈£¨œ»÷√ø’±‹√‚º”‘ÿ ß∞‹ ± RootNode –¸ø’
+  FRootNode := nil;
+
   FDocument := TCnXMLDocument.Create;
   FOwnsDocument := True;
   FDocument.LoadFromString(Value);
@@ -3840,6 +3921,9 @@ begin
   if FOwnsDocument and (FDocument <> nil) then
     FDocument.Free;
 
+  // æ…Œƒµµ“— Õ∑≈£¨œ»÷√ø’±‹√‚º”‘ÿ ß∞‹ ± RootNode –¸ø’
+  FRootNode := nil;
+
   FDocument := TCnXMLDocument.Create;
   FOwnsDocument := True;
   FDocument.LoadFromString(Value);
@@ -4052,6 +4136,9 @@ procedure TCnXMLReader.LoadFromFile(const FileName: string);
 begin
   if FOwnsDocument and (FDocument <> nil) then
     FDocument.Free;
+
+  // æ…Œƒµµ“— Õ∑≈£¨œ»÷√ø’±‹√‚º”‘ÿ ß∞‹ ± RootNode –¸ø’
+  FRootNode := nil;
 
   FDocument := TCnXMLDocument.Create;
   FOwnsDocument := True;
