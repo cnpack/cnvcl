@@ -465,6 +465,7 @@ type
     procedure Assign(Source: TPersistent); override;
     procedure AddRef;
     procedure Release;
+
     property Data: TMemoryStream read FData;
     property Width: Integer read FWidth;
     property Height: Integer read FHeight;
@@ -472,6 +473,7 @@ type
     property Progressive: Boolean read FProgressive;
     property ColorSpace: TCnJPEGColorSpace read FColorSpace;
     property BitDepth: Integer read FBitDepth;
+    property RefCount: Integer read FRefCount;
   end;
 
   //============================================================================
@@ -632,7 +634,8 @@ resourcestring
 
 const
   CN_JPEG_MAX_COMPONENTS = 4;
-  CN_JPEG_BLOCK_SIZE = 64;  // 8x8
+  CN_JPEG_BLOCK_SIZE = 64;    // 8x8
+  CN_JPEG_MAX_ABS_BITS = 15;  // 8-bit 精度下最大为 11，留余量；保证 1 shl N 在 Integer 内
 
   // IDCT 余弦表（定点，缩放因子 2^15 = 32768）
   // idct_cos[u][x] = round(C(u) * cos((2x+1)*u*PI/16) * 32768)
@@ -1576,7 +1579,8 @@ begin
   for L := 1 to 16 do
   begin
     Code := (Code shl 1) or FBitReader.GetBit;
-    if (Table.Bits[L] > 0) and (Code <= Table.MaxCode[L]) then
+    if (Table.Bits[L] > 0) and (Code >= Table.MinCode[L]) and
+      (Code <= Table.MaxCode[L]) then
     begin
       Result := Table.HuffVal[Table.ValPtr[L] + Code - Table.MinCode[L]];
       Exit;
@@ -1625,6 +1629,9 @@ begin
 
   // 解码 DC 系数
   S := HuffmanDecode(DCTable^);
+  if S > CN_JPEG_MAX_ABS_BITS then
+    raise ECnJPEGException.Create(SCnErrorInvalidHuffmanCode);
+
   if S = 0 then
     Diff := 0
   else
@@ -2015,6 +2022,9 @@ begin
             begin
               // 首次扫描：Huffman 解码 DC 差分值
               S := HuffmanDecode(DCTable^);
+              if S > CN_JPEG_MAX_ABS_BITS then
+                raise ECnJPEGException.Create(SCnErrorInvalidHuffmanCode);
+
               if S = 0 then
                 Diff := 0
               else
@@ -2068,6 +2078,7 @@ var
   BlocksPerRow, BlocksPerCol: Integer;
   BlockCount, TotalBlocks: Integer;
   EOBRun: Integer;
+  Val64: Int64;
 begin
   CompIdx := FScanCompIdx[0];  // AC 扫描为非交错（单分量）
   if CompIdx < 0 then Exit;
@@ -2122,7 +2133,14 @@ begin
             if Val < (1 shl (Size - 1)) then
               Val := Val - (1 shl Size) + 1;
 
-            CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] := SmallInt(Val shl FScanAl);
+            // Shift in Int64 to avoid overflow, then clamp to SmallInt
+            Val64 := Int64(Val) shl FScanAl;
+            if Val64 > High(SmallInt) then
+              Val64 := High(SmallInt);
+            if Val64 < Low(SmallInt) then
+              Val64 := Low(SmallInt);
+
+            CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] := SmallInt(Val64);
             Inc(K);
           end;
         end;
@@ -4178,6 +4196,7 @@ begin
     FProgressive := TCnJPEGData(Source).FProgressive;
     FColorSpace := TCnJPEGData(Source).FColorSpace;
     FBitDepth := TCnJPEGData(Source).FBitDepth;
+    FRefCount := 1;
   end
   else
     inherited Assign(Source);
@@ -4674,10 +4693,19 @@ var
   Encoder: TCnJPEGEncoder;
 begin
   if FBitmap = nil then Exit;
+
+  // Detach from shared TCnJPEGData before writing, so Assign copies stay independent
+  if (FData <> nil) and (FData.RefCount > 1) then
+  begin
+    FData.Release;
+    FData := nil;
+  end;
+
   if FData = nil then
     FData := TCnJPEGData.Create
   else
     FData.Data.Clear;
+
   Encoder := TCnJPEGEncoder.Create;
   try
     Encoder.Encode(FBitmap, FData.Data, FCompressionQuality,
