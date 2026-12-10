@@ -335,7 +335,6 @@ type
     procedure DequantizeAndIDCT(var Coef: array of SmallInt;
       QuantID: Integer; var OutPixels: array of Byte;
       CompIdx: Integer; AScale: TCnJPEGScale);
-    procedure UpsampleAndConvert(OutBmp: TBitmap);
     procedure ApplySmoothing(OutBmp: TBitmap);
     function ScaledOutWidth: Integer;
     function ScaledOutHeight: Integer;
@@ -608,7 +607,6 @@ implementation
 
 resourcestring
   SCnErrorUnexpectedEndOfJpegData = 'Unexpected End of JPEG Data';
-  SCnErrorInvalidMarkerInMarkerContext = 'Invalid Marker: FF00 in Marker Context';
   SCnErrorInvalidSegmentLength = 'Invalid Segment Length';
   SCnErrorInvalidQuantizationTableId = 'Invalid Quantization Table ID';
   SCnErrorInvalidHuffmanTableId = 'Invalid Huffman Table ID';
@@ -717,35 +715,6 @@ var
 //============================================================================
 // 辅助函数
 //============================================================================
-
-function CnJPEGYCbCrToRGB(Y, Cb, Cr: Integer): TColor;
-var
-  R, G, B: Integer;
-begin
-  R := Y + Round(1.402 * (Cr - 128));
-  G := Y - Round(0.34414 * (Cb - 128)) - Round(0.71414 * (Cr - 128));
-  B := Y + Round(1.772 * (Cb - 128));
-  if R < 0 then R := 0;
-  if R > 255 then R := 255;
-  if G < 0 then G := 0;
-  if G > 255 then G := 255;
-  if B < 0 then B := 0;
-  if B > 255 then B := 255;
-  Result := RGB(R, G, B);
-end;
-
-procedure CnJPEGRGBToYCbCr(R, G, B: Integer; var Y, Cb, Cr: Integer);
-begin
-  Y  := Round(0.299 * R + 0.587 * G + 0.114 * B);
-  Cb := Round(-0.16874 * R - 0.33126 * G + 0.5 * B) + 128;
-  Cr := Round(0.5 * R - 0.41869 * G - 0.08131 * B) + 128;
-  if Y < 0 then Y := 0;
-  if Y > 255 then Y := 255;
-  if Cb < 0 then Cb := 0;
-  if Cb > 255 then Cb := 255;
-  if Cr < 0 then Cr := 0;
-  if Cr > 255 then Cr := 255;
-end;
 
 function CnJPEGCheckedMulInt(A, B: Integer): Integer;
 var
@@ -1203,23 +1172,23 @@ end;
 
 constructor TCnJPEGDecoder.Create;
 begin
-inherited Create;
-FScale := jsFullSize;
-FPerformance := jpBestQuality;
-FSmoothing := False;
-FProgressiveDisplay := False;
-FWidth := 0;
-FHeight := 0;
-FBitDepth := 8;
-FNumComponents := 3;
-FColorSpace := jcRGB;
-FProgressive := False;
+  inherited Create;
+  FScale := jsFullSize;
+  FPerformance := jpBestQuality;
+  FSmoothing := False;
+  FProgressiveDisplay := False;
+  FWidth := 0;
+  FHeight := 0;
+  FBitDepth := 8;
+  FNumComponents := 3;
+  FColorSpace := jcRGB;
+  FProgressive := False;
   FRestartInterval := 0;
   FillChar(FQuantTableDefined[0], SizeOf(FQuantTableDefined), 0);
   FillChar(FDCTableDefined[0], SizeOf(FDCTableDefined), 0);
   FillChar(FACTableDefined[0], SizeOf(FACTableDefined), 0);
   FBitReader := nil;
-FAdobeTransform := 0;
+  FAdobeTransform := 0;
 end;
 
 destructor TCnJPEGDecoder.Destroy;
@@ -1239,11 +1208,13 @@ var
 begin
   if SegLen < 2 then
     raise ECnJPEGException.Create(SCnErrorInvalidSegmentLength);
+
   Remaining := SegLen - 2;
   while Remaining > 0 do
   begin
     if Remaining < 1 then
       raise ECnJPEGException.Create(SCnErrorInvalidSegmentLength);
+
     B := Marker.ReadByte;
     Dec(Remaining);
     Prec := B shr 4;       // 精度：0=8bit, 1=16bit
@@ -2593,11 +2564,6 @@ begin
 
   // 所有扫描完成：反量化 + IDCT + 色彩转换
   FinalizeProgressive(OutBmp);
-end;
-
-procedure TCnJPEGDecoder.UpsampleAndConvert(OutBmp: TBitmap);
-begin
-  // 已内联在 DecodeMCU 中
 end;
 
 procedure TCnJPEGDecoder.ApplySmoothing(OutBmp: TBitmap);
@@ -4279,6 +4245,7 @@ begin
         FBitDepth := Precision;
 
         // 跳过分量信息
+        FillChar(CompIDs[0], SizeOf(CompIDs), 0);
         for I := 0 to Nf - 1 do
         begin
           B := Marker.ReadByte; // ID
