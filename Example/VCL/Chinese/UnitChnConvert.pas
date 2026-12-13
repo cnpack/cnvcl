@@ -44,8 +44,8 @@ begin
   BtnS2T.Caption := '简到繁';
   BtnT2S.Caption := '繁到简';
   MemoSrc.Lines.Clear;
-  MemoSrc.Lines.Add('简体中文转换测试，面包与皇后，乾隆与干燥。');
-  MemoSrc.Lines.Add('干干净净做事，头发和发型，台面和餐桌。');
+  MemoSrc.Lines.Add('头发和发财不同，面包与面条有别，皇后出宫，后果自负。');
+  MemoSrc.Lines.Add('乾隆的宫殿干燥，一公里外的台面上，老板冲茶计划划船，面孔干干净净。');
   MemoDst.Lines.Clear;
 end;
 
