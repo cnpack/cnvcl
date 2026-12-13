@@ -13,6 +13,7 @@
       ..\..\Source\Common\CnCalClass.obj 
       ..\..\Source\Common\CnCalendar.obj 
       ..\..\Source\Common\CnCallBack.obj 
+      ..\..\Source\Common\CnChinese.obj 
       ..\..\Source\Common\CnClasses.obj 
       ..\..\Source\Common\CnCommon.obj 
       ..\..\Source\Common\CnCompUtils.obj 

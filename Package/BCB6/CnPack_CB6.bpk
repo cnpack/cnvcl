@@ -13,6 +13,7 @@
       ..\..\Source\Common\CnCalClass.obj 
       ..\..\Source\Common\CnCalendar.obj 
       ..\..\Source\Common\CnCallBack.obj 
+      ..\..\Source\Common\CnChinese.obj 
       ..\..\Source\Common\CnClasses.obj 
       ..\..\Source\Common\CnCommon.obj 
       ..\..\Source\Common\CnCompUtils.obj 
@@ -323,6 +324,7 @@
       <FILE FILENAME="..\..\Source\Common\CnCalClass.pas" FORMNAME="" UNITNAME="CnCalClass" CONTAINERID="PascalCompiler" DESIGNCLASS="" LOCALCOMMAND=""/>
       <FILE FILENAME="..\..\Source\Common\CnCalendar.pas" FORMNAME="" UNITNAME="CnCalendar" CONTAINERID="PascalCompiler" DESIGNCLASS="" LOCALCOMMAND=""/>
       <FILE FILENAME="..\..\Source\Common\CnCallBack.pas" FORMNAME="" UNITNAME="CnCallBack" CONTAINERID="PascalCompiler" DESIGNCLASS="" LOCALCOMMAND=""/>
+      <FILE FILENAME="..\..\Source\Common\CnChinese.pas" FORMNAME="" UNITNAME="CnChinese" CONTAINERID="PascalCompiler" DESIGNCLASS="" LOCALCOMMAND=""/>
       <FILE FILENAME="..\..\Source\Common\CnClasses.pas" FORMNAME="" UNITNAME="CnClasses" CONTAINERID="PascalCompiler" DESIGNCLASS="" LOCALCOMMAND=""/>
       <FILE FILENAME="..\..\Source\Common\CnCommon.pas" FORMNAME="" UNITNAME="CnCommon" CONTAINERID="PascalCompiler" DESIGNCLASS="" LOCALCOMMAND=""/>
       <FILE FILENAME="..\..\Source\Common\CnCompUtils.pas" FORMNAME="" UNITNAME="CnCompUtils" CONTAINERID="PascalCompiler" DESIGNCLASS="" LOCALCOMMAND=""/>

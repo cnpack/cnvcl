@@ -109,6 +109,7 @@
         <DCCReference Include="..\..\Source\Common\CnCalClass.pas"/>
         <DCCReference Include="..\..\Source\Common\CnCalendar.pas"/>
         <DCCReference Include="..\..\Source\Common\CnCallBack.pas"/>
+        <DCCReference Include="..\..\Source\Common\CnChinese.pas"/>
         <DCCReference Include="..\..\Source\Common\CnClasses.pas"/>
         <DCCReference Include="..\..\Source\Common\CnCommon.pas"/>
         <DCCReference Include="..\..\Source\Common\CnCompUtils.pas"/>

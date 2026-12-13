@@ -26,6 +26,9 @@ cnpack\Source 目录内容说明：
   CnCallBack.pas
     回调函数转换库
 
+  CnChinese.pas
+    简体繁体中文转换库
+
   CnClasses.pas
     基础类定义单元
 
@@ -218,7 +221,7 @@ cnpack\Source 目录内容说明：
   CnZip.pas
     Zip 压缩文件实现单元
 
-              73 文件
+              74 文件
 
 \Crypto - 加解密算法目录
 

@@ -56,6 +56,7 @@ contains
   CnCalClass in '..\..\Source\Common\CnCalClass.pas',
   CnCalendar in '..\..\Source\Common\CnCalendar.pas',
   CnCallBack in '..\..\Source\Common\CnCallBack.pas',
+  CnChinese in '..\..\Source\Common\CnChinese.pas',
   CnClasses in '..\..\Source\Common\CnClasses.pas',
   CnCommon in '..\..\Source\Common\CnCommon.pas',
   CnCompUtils in '..\..\Source\Common\CnCompUtils.pas',
