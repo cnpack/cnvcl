@@ -45,7 +45,16 @@ unit CnBigNumber;
 *           注：D5/D6/CB5/CB6 下曾经遇上编译器 Bug 无法修复，
 *           譬如写 Int64(AInt64Var) 这样的强制类型转换时，现在暂时绕过了。
 * 本 地 化：该单元无需本地化处理
-* 修改记录：2026.10.23 V3.2
+* 修改记录：2026.12.14 V3.3
+*               修复 NAF 对负数死循环并越界写、DivWord 产生负零、
+*               RoundDiv 在 Res 与 Num 或 Divisor 为同一对象时进位错误、
+*               Root 在 Res 与 Num 为同一对象时结果错误、CRT 在除数不互素时
+*               仍返回成功、Init 泄漏旧缓冲区、稀疏列表合并时两个 Source 都
+*               为 nil 却不清空 Dest 的问题
+*               BigNumberExpand2 扩容释放旧 FD 前、BigNumberToDec 释放
+*               BnData 前改用 MemorySafeZero 擦除堆上敏感数据，
+*               BigNumberSqr 结束时擦除栈上临时数组 T，防止密钥明文残留
+*           2026.10.23 V3.2
 *               Delphi 5/C++Builder 5 下改用 HeapAlloc/HeapFree 取代
 *               有 Bug 的内存管理机制以避免批量跑时出莫名其妙的内存异常
 *           2026.06.12 V3.1
@@ -176,7 +185,7 @@ type
     {* 析构函数}
 
     procedure Init;
-    {* 初始化为全 0，并不为 D 分配内存}
+    {* 初始化为全 0，并不为 D 分配内存。之前已经分配过数据空间时，会先擦除并释放它}
 
     procedure Clear;
     {* 安全地将自身数据空间填 0，并不释放 D 内存}
@@ -929,7 +938,8 @@ type
   end;
 
   TCnBigNumberPool = class(TCnMathObjectPool)
-  {* 大数池实现类，允许使用到大数的地方自行创建大数池}
+  {* 大数池实现类，允许使用到大数的地方自行创建大数池。
+     归还的对象如果数据空间过大，不会被保留，而是直接销毁，见 Recycle}
   protected
     function CreateObject: TObject; override;
   public
@@ -943,7 +953,8 @@ type
     }
 
     procedure Recycle(Num: TCnBigNumber); reintroduce;
-    {* 将一个对象归还至对象池。
+    {* 将一个对象归还至对象池。数据空间超过单元内部约定的上限（若干 KB）的对象不回池，
+       直接销毁：这类对象留在池里只会占着内存，并让之后借用它的小数运算变慢。
 
        参数：
          Num: TCnBigNumber                - 待归还的大数对象
@@ -2110,7 +2121,7 @@ function BigNumberSqrt(Res: TCnBigNumber; Num: TCnBigNumber): Boolean;
 
 function BigNumberRoot(Res: TCnBigNumber; Num: TCnBigNumber;
   Exponent: Integer): Boolean;
-{* 计算一大数对象的 Exp 次方根的整数部分，结果放 Res 中，返回根计算是否成功。
+{* 计算一大数对象的 Exp 次方根的整数部分，结果放 Res 中，返回根计算是否成功，Res 可以是 Num。
    要求 Num 不能为负，Exponent 不能为 0 或负。
 
    参数：
@@ -2177,7 +2188,7 @@ function BigNumberDiv(Res: TCnBigNumber; Remain: TCnBigNumber; Num: TCnBigNumber
 
 function BigNumberRoundDiv(Res: TCnBigNumber; Num: TCnBigNumber;
   Divisor: TCnBigNumber; out Rounding: Boolean): Boolean;
-{* 两大数对象相除，Num / Divisor，商四舍五入放 Res 中，Res 可以是 Num，
+{* 两大数对象相除，Num / Divisor，商四舍五入放 Res 中，Res 可以是 Num 或 Divisor，
    注意入的方向始终是绝对值大的方向，与 Round 函数基本保持一致，但忽略其四舍六入五成双的规则，逢五必入。
    返回除法计算是否成功，Rounding 参数返回真实结果的舍入情况，True 表示入，False 表示舍。
 
@@ -2274,6 +2285,7 @@ function BigNumberDivFloat(Res: TCnBigNumber; Num: TCnBigNumber;
 function BigNumberPower(Res: TCnBigNumber; Num: TCnBigNumber;
   Exponent: Cardinal): Boolean;
 {* 求大数的整数次方，返回计算是否成功，Res 可以是 Num。
+   指数为 0 时按空积约定返回 1，包括 0 的 0 次方。
 
    参数：
      Res: TCnBigNumber                    - 用来容纳结果的大数对象
@@ -2287,6 +2299,7 @@ function BigNumberExp(Res: TCnBigNumber; Num: TCnBigNumber;
   Exponent: TCnBigNumber): Boolean;
 {* 求大数 Num 的 Exponent  次方，返回乘方计算是否成功，极其耗时。
    Res 可以是 Num 或 Exponent。
+   指数为 0 时按空积约定返回 1，包括 0 的 0 次方。
 
    参数：
      Res: TCnBigNumber                    - 用来容纳结果的大数对象
@@ -2834,7 +2847,7 @@ function BigNumberLucasVSequenceMod(X: TCnBigNumber; Y: TCnBigNumber; K: TCnBigN
 function BigNumberChineseRemainderTheorem(Res: TCnBigNumber;
   Remainders: TCnBigNumberList; Factors: TCnBigNumberList): Boolean; overload;
 {* 用中国剩余定理，根据余数与互素的除数求一元线性同余方程组的最小解，返回求解是否成功。
-  参数为大数列表。Remainers 支持负余数，调用者须确保 Factors 均为正且两两互素。
+  参数为大数列表。Remainders 支持负余数；Factors 须均为正且两两互素，否则返回 False。
 
    参数：
      Res: TCnBigNumber                    - 用来容纳结果的大数对象
@@ -2946,6 +2959,8 @@ function BigNumberIsMersennePrime(E: Integer): Boolean;
 function BigNumberNonAdjanceFormWidth(N: TCnBigNumber; Width: Integer = 1): TShortInts;
 {* 返回大数的 Width 宽度（也就是 2^Width 进制）的 NAF 非零值不相邻形式，Width 为 1 时为普通 NAF 形式。
    Width 1 和 2 等价。每个字节是有符号一项，绝对值小于 2^(Width-1)，所以有限制 1 < W <= 7。
+   N 为负时返回各项取反后的结果，各项与 2 的幂加权求和等于 N。
+   N 为 0 或 Width 不在 1 到 7 之间时返回空数组。
 
    参数：
      N: TCnBigNumber                      - 待计算的大数对象
@@ -3036,6 +3051,7 @@ procedure SparseBigNumberListMerge(Dest: TCnSparseBigNumberList; Source1: TCnSpa
   Source2: TCnSparseBigNumberList; Add: Boolean = True);
 {* 合并两个 SparseBigNumberList 至目标 List 中，指数相同的系数 Add 为 True 时相加，否则相减。
    Dest 可以是 Source1 或 Source2，Source1 和 Source2 可以相等。
+   Source 为 nil 表示 0，两个 Source 都为 nil 时 Dest 被清空。
 
    参数：
      Dest: TCnSparseBigNumberList         - 目标大数列表
@@ -3077,7 +3093,6 @@ resourcestring
   SCnErrorBigNumberJacobiSymbol = 'Jacobi Symbol: A, N Must > 0';
   SCnErrorBigNumberFloatExponentRange = 'Extended Float Exponent Range Error';
   SCnErrorBigNumberParamDupRef = 'Duplicated References for BigNumber Parameters';
-  SCnErrorBigNumberZeroZeroExp = '0^0 Not Defined';
 
 const
   Hex: string = '0123456789ABCDEF';
@@ -3114,6 +3129,13 @@ const
   BN_PRIME_NUMBERS = 2048;
 
   BN_MUL_KARATSUBA = 80;  // 大于等于 80 个 LongWord 的乘法才用 Karatsuba 算法
+  // 归还到对象池的大数对象，数据空间最多保留这么多字节，超过的直接销毁而不放回池里。
+  // 池里对象的数据空间只会被更大的请求撑大，不会缩小：一次大数运算之后，池里会留下容量
+  // 很大的对象，之后的小数运算借到它们，每次归还都要清零整块空间，既占着内存又慢得多，
+  // 而且不会自己恢复。2048 字节即 16384 位，4096 位模幂这类运算用到的临时对象（最大约 1 KB）
+  // 都照常回池
+  BN_POOL_RECYCLE_MAX_BYTES = 2048;
+
   CRLF = #13#10;
 
   SPARSE_BINARY_SEARCH_THRESHOLD = 4;
@@ -3152,6 +3174,17 @@ procedure BigNumberInit(Num: TCnBigNumber);
 begin
   if Num = nil then
     Exit;
+
+  // 对象可能已经分配过数据空间，与析构函数一样先擦除再释放，不能直接丢掉指针
+  if Num.FD <> nil then
+  begin
+    MemorySafeZero(Num.FD, Num.FDMax * SizeOf(TCnBigNumberElement));
+{$IFDEF COMPILER5}
+    CnFreeMemory(Num.FD);
+{$ELSE}
+    FreeMemory(Num.FD);
+{$ENDIF}
+  end;
 
   Num.FTop := 0;
   Num.FNeg := 0;
@@ -3437,6 +3470,7 @@ begin
 
     if Num.FD <> nil then
     begin
+      MemorySafeZero(Num.FD, Num.FDMax * SizeOf(TCnBigNumberElement));
 {$IFDEF COMPILER5}
       CnFreeMemory(Num.FD);
 {$ELSE}
@@ -3836,7 +3870,11 @@ var
 begin
   Result := BigNumberGetBytesCount(Num);
   if Buf = nil then
+  begin
+    if FixedLen > Result then // 查询所需长度时也要把补齐长度考虑进去
+      Result := FixedLen;
     Exit;
+  end;
 
   if FixedLen > Result then // 要往高处靠
   begin
@@ -3858,6 +3896,10 @@ begin
 
     Buf := PAnsiChar(TCnIntAddress(Buf) + 1);
   end;
+
+  // 补零场景下实际写入长度为 FixedLen，零值同样写满 FixedLen 个 0
+  if FixedLen > Result then
+    Result := FixedLen;
 end;
 
 function BigNumberReadBinaryFromStream(Num: TCnBigNumber; Stream: TStream): Boolean;
@@ -4364,9 +4406,34 @@ var
   I: Integer;
   T1, T2: TCnBigNumberElement;
 begin
-  Result := Num1.FTop - Num2.FTop;
-  if Result <> 0 then
+  if Num1 = Num2 then
+  begin
+    Result := 0;
     Exit;
+  end;
+
+  // nil 的处理与 BigNumberCompare 保持一致
+  if (Num1 = nil) or (Num2 = nil) then
+  begin
+    if Num1 <> nil then
+      Result := -1
+    else if Num2 <> nil then
+      Result := 1
+    else
+      Result := 0;
+    Exit;
+  end;
+
+  if Num1.FTop > Num2.FTop then
+  begin
+    Result := 1;
+    Exit;
+  end
+  else if Num1.FTop < Num2.FTop then
+  begin
+    Result := -1;
+    Exit;
+  end;
 
   for I := Num1.FTop - 1 downto 0 do
   begin
@@ -6152,8 +6219,7 @@ begin
     PCnBigNumberElementArray(Num.FD)^[I] := D;
   end;
 
-  if (Num.FTop > 0) and (PCnBigNumberElementArray(Num.FD)^[Num.FTop - 1] = 0) then
-    Dec(Num.FTop);
+  BigNumberCorrectTop(Num); // 去掉商的最高位可能存在的 0；商为 0 时同时清掉符号，避免留下负零
   Result := Result shr J;
 end;
 
@@ -6452,6 +6518,7 @@ begin
   finally
     if BnData <> nil then
     begin
+      MemorySafeZero(BnData, ((N div 9) + 1) * SizeOf(TCnBigNumberElement));
 {$IFDEF COMPILER5}
       CnFreeMemory(BnData);
 {$ELSE}
@@ -6919,6 +6986,7 @@ begin
       BigNumberCopy(Res, RR);
     Result := True;
   finally
+    MemorySafeZero(@T[0], SizeOf(T));
     if IsFromPool then
       FLocalBigNumberPool.Recycle(RR);
     FLocalBigNumberPool.Recycle(Tmp);
@@ -7023,7 +7091,8 @@ function BigNumberRoot(Res: TCnBigNumber; Num: TCnBigNumber;
 var
   I, Precision: Integer;
   X0, X1, T1, T2, T3: TCnBigBinary;
-  C0, C1: TCnBigNumber;
+  C0, C1, N: TCnBigNumber;
+  IsFromPool: Boolean;
   U: TUInt64;
 begin
   Result := False;
@@ -7059,6 +7128,8 @@ begin
     T3 := nil;
     C0 := nil;
     C1 := nil;
+    N := nil;
+    IsFromPool := False;
 
     try
       X0 := FLocalBigBinaryPool.Obtain;
@@ -7069,6 +7140,17 @@ begin
 
       C0 := FLocalBigNumberPool.Obtain;
       C1 := FLocalBigNumberPool.Obtain;
+
+      // Res 可以是 Num：结果写进 Res 之后就再也读不到原来的被开方数了，
+      // 故仅当别名时才借池对象保存 Num，否则 N 直接指向 Num，释放时亦按此判断
+      if Res = Num then
+      begin
+        N := FLocalBigNumberPool.Obtain;
+        BigNumberCopy(N, Num);
+        IsFromPool := True;
+      end
+      else
+        N := Num;
 
       X0.SetOne;
       X0.ShiftLeft(I);                  // 得到一个较大的 X0 值作为起始值
@@ -7086,7 +7168,7 @@ begin
         // X1 := X0 - (Power(X0, Exponent) - N) / (Exponent * Power(X0, Exponent - 1));
         BigBinaryCopy(T1, X0);
         T1.Power(Exponent);
-        T2.SetBigNumber(Num);
+        T2.SetBigNumber(N);
         BigBinarySub(T1, T1, T2);            // 得到 Power(X0, Exponent) - N
 
         BigBinaryCopy(T2, X0);
@@ -7124,7 +7206,7 @@ begin
               BigNumberCopy(C0, C1);
               BigNumberSubWord(C0, 1);
               BigNumberPower(C0, C0, Exponent);
-              if BigNumberCompare(C0, Num) = 0 then
+              if BigNumberCompare(C0, N) = 0 then
               begin
                 BigNumberSubWord(C1, 1);
                 BigNumberCopy(Res, C1);
@@ -7136,7 +7218,7 @@ begin
             // 检查 C1
             BigNumberCopy(C0, C1);
             BigNumberPower(C0, C0, Exponent);
-            if BigNumberCompare(C0, Num) = 0 then
+            if BigNumberCompare(C0, N) = 0 then
             begin
               BigNumberCopy(Res, C1);
               Result := True;
@@ -7147,7 +7229,7 @@ begin
             BigNumberCopy(C0, C1);
             BigNumberAddWord(C0, 1);
             BigNumberPower(C0, C0, Exponent);
-            if BigNumberCompare(C0, Num) = 0 then
+            if BigNumberCompare(C0, N) = 0 then
             begin
               BigNumberAddWord(C1, 1);
               BigNumberCopy(Res, C1);
@@ -7157,7 +7239,7 @@ begin
 
             // 都不匹配：Floor(X1) 只是近似值，用精确幂校正到 floor(N^(1/e))
             BigNumberCopy(Res, C1);
-            InternalCorrectBigNumberRoot(Res, Num, Exponent, C0);
+            InternalCorrectBigNumberRoot(Res, N, Exponent, C0);
             Result := True;
             Exit;
           end;
@@ -7169,7 +7251,7 @@ begin
       // 从 Break 出来，只能返回近似值，同样用精确幂校正
       BigBinaryTruncTo(C1, X1);
       BigNumberCopy(Res, C1);
-      InternalCorrectBigNumberRoot(Res, Num, Exponent, C0);
+      InternalCorrectBigNumberRoot(Res, N, Exponent, C0);
       Result := True;
     finally
       FLocalBigBinaryPool.Recycle(X1);
@@ -7177,9 +7259,10 @@ begin
       FLocalBigBinaryPool.Recycle(T3);
       FLocalBigBinaryPool.Recycle(T2);
       FLocalBigBinaryPool.Recycle(T1);
-
       FLocalBigNumberPool.Recycle(C1);
       FLocalBigNumberPool.Recycle(C0);
+      if IsFromPool then
+        FLocalBigNumberPool.Recycle(N);
     end;
   end;
 end;
@@ -7374,6 +7457,12 @@ var
   M: TUInt64;
   B: TCnBigNumber;
 begin
+  Result := False;
+  // NaN 与 Inf 须先用位级检查排除，再参与任何浮点比较，
+  // 否则 NaN 在 F=0 等比较处会触发 EInvalidOp，Inf 会解出超大指数产生垃圾结果
+  if ExtendedIsNan(F) or ExtendedIsInfinite(F) then
+    Exit;
+
   if F = 0 then
     Res.SetZero
   else if (F = 1) or (F = -1) then
@@ -7627,23 +7716,33 @@ function BigNumberRoundDiv(Res: TCnBigNumber; Num: TCnBigNumber;
 var
   R, H: TCnBigNumber;
   C: Integer;
+  NegNum, NegDiv, OddDiv: Boolean;
 begin
+  Rounding := False;
   R := FLocalBigNumberPool.Obtain;
   H := FLocalBigNumberPool.Obtain;
   try
-    Result := BigNumberDiv(Res, R, Num, Divisor);
+    // Res 可以与 Num、Divisor 是同一对象，而除法会覆盖 Res，
+    // 所以进位方向和进位阈值依赖的被除数符号、除数符号与奇偶性必须在除法之前取好
+    NegNum := Num.IsNegative;
+    NegDiv := Divisor.IsNegative;
+    OddDiv := Divisor.IsOdd;
 
     // 根据余数 R 判断 Res 是否要加减一
     BigNumberShiftRightOne(H, Divisor);
     // H 是除数一半的整数部分小于等于除数的精确的一半
 
-    if Divisor.IsOdd then // H 的绝对值加一
+    if OddDiv then // H 的绝对值加一
     begin
-      if Divisor.IsNegative then
+      if NegDiv then
         H.SubWord(1)
       else
         H.AddWord(1);
     end;
+
+    Result := BigNumberDiv(Res, R, Num, Divisor);
+    if not Result then // 除法失败时 Res 的内容没有意义，不再进位
+      Exit;
 
     C := BigNumberUnsignedCompare(R, H); // 比较绝对值
     if C >= 0 then
@@ -7652,7 +7751,7 @@ begin
       // 除数是奇数时，H 是除数的一半大一，因而余数大于或等于 H 时一定大于一半，也符合五入
       // 五入是商的绝对值加一，要看商的符号决定是加一还是减一
       // 商为 0 时不带符号，需按被除数与除数是否异号决定五入方向
-      if Res.IsNegative or (Res.IsZero and (Num.IsNegative <> Divisor.IsNegative)) then
+      if Res.IsNegative or (Res.IsZero and (NegNum <> NegDiv)) then
         Res.SubWord(1)
       else
         Res.AddWord(1);
@@ -7774,11 +7873,16 @@ end;
 function BigNumberDivFloat(Res: TCnBigNumber; Num: TCnBigNumber;
   F: Extended): Boolean;
 var
-  D: TCnBigNumber;
+  D, T: TCnBigNumber;
+  N: Boolean;
+  E: Integer;
+  M: TUInt64;
 begin
   Result := False;
-  if (Res = nil) or (Num = nil) or (F = 0) or
-    ExtendedIsNan(F) or ExtendedIsInfinite(F) then
+  // NaN 与 Inf 的位级检查须放在 F=0 数值比较之前，
+  // 否则 NaN 在 F=0 比较处先触发 EInvalidOp，永远到不了 Nan 检查
+  if (Res = nil) or (Num = nil) or ExtendedIsNan(F) or
+    ExtendedIsInfinite(F) or (F = 0) then
     Exit;
 
   // 整数除数直接走大数除法，避免先算 1/F 再乘回带来的浮点误差
@@ -7796,7 +7900,38 @@ begin
     end;
   end
   else
-    Result := BigNumberMulFloat(Res, Num, 1 / F);
+  begin
+    // 非整数除数分解为 F = M * 2^E（M 为整数尾数），则 Num / F = Num * 2^(-E) / M，
+    // 整数移位乘除后截断，与整数除数路径同样精确，避免先算 1/F 再乘回的浮点舍入损失
+    ExtractFloatExtended(F, N, E, M);
+    if (SizeOf(Extended) = CN_EXTENDED_SIZE_10) or (SizeOf(Extended) = CN_EXTENDED_SIZE_16) then
+      E := E - 63
+    else if SizeOf(Extended) = CN_EXTENDED_SIZE_8 then
+      E := E - 52;
+
+    D := FLocalBigNumberPool.Obtain;
+    T := FLocalBigNumberPool.Obtain;
+    try
+      BigNumberSetUInt64UsingInt64(D, M);
+      if E <= 0 then
+      begin
+        BigNumberCopy(T, Num);
+        T.ShiftLeft(-E);
+        Result := BigNumberDiv(Res, nil, T, D);
+      end
+      else
+      begin
+        D.ShiftLeft(E);
+        Result := BigNumberDiv(Res, nil, Num, D);
+      end;
+
+      if Result and N then
+        Res.Negate;
+    finally
+      FLocalBigNumberPool.Recycle(T);
+      FLocalBigNumberPool.Recycle(D);
+    end;
+  end;
 end;
 
 function BigNumberPower(Res: TCnBigNumber; Num: TCnBigNumber;
@@ -7806,9 +7941,7 @@ var
 begin
   if Exponent = 0 then
   begin
-    if Num.IsZero then  // 0 无 0 次方
-      raise EMathError.Create(SCnErrorBigNumberZeroZeroExp);
-
+    // 空积语义：x^0 = 1（含 0^0），与 BigNumberExp、BigNumberPowerMod 保持一致
     Res.SetOne;
     Result := True;
     Exit;
@@ -8746,6 +8879,63 @@ begin
   end;
 end;
 
+// 将非零数 Num 分解为尾数 M 与指数 E：Num = M * 2^E，M 落在 [1, 2) 区间。
+// 尾数取位 B-64..B-1 组成的 64 位窗口（B < 64 时左移对齐），
+// 不构造完整浮点值，故不受浮点指数范围限制。
+procedure BigNumberSplitFloat(Num: TCnBigNumber; out E: Integer; out M: Extended);
+const
+  // 2^32 与 2^63 须用类型常量而非无后缀字面量：FPC 会按最小浮点类型
+  // 将其解析成 Single，进而令 UInt64 参与的运算整链降级损失精度
+  POW32: Extended = 4294967296.0;
+  POW63: Extended = 9223372036854775808.0;
+var
+  B, K, J: Integer;
+  T, H, L: TUInt64;
+
+  // 按小端语义读取 FD 中第 K 个 64 位窗口，越出 FTop 的 limb 记 0（大端适配与越界防护）
+  function ReadWindow64(K: Integer): TUInt64;
+  begin
+    Result := 0;
+{$IFDEF BN_DATA_USE_64}
+    if K < Num.FTop then
+      Result := TUInt64(PCnBigNumberElementArray(Num.FD)^[K]);
+{$ELSE}
+    if 2 * K < Num.FTop then
+      Result := TUInt64(PCnBigNumberElementArray(Num.FD)^[2 * K]);
+    if 2 * K + 1 < Num.FTop then
+      Result := Result or (TUInt64(PCnBigNumberElementArray(Num.FD)^[2 * K + 1]) shl 32);
+{$ENDIF}
+  end;
+
+begin
+  B := Num.GetBitsCount;
+  if B <= 64 then
+  begin
+    T := ReadWindow64(0);
+    if B < 64 then
+      T := T shl (64 - B);
+  end
+  else
+  begin
+    K := (B - 1) div 64;
+    T := ReadWindow64(K);
+    J := B mod 64;
+    if J > 0 then
+    begin
+      T := T shl (64 - J);
+      // 补充次高窗口的高位到尾数低位，凑满 64 位（对应大数位 B-64..B-1）
+      T := T or (ReadWindow64(K - 1) shr J);
+    end;
+  end;
+
+  // TUInt64 在旧编译器下是 Int64 语义，最高位为 1 时直接转浮点会带符号，
+  // 故拆高低 32 位以无符号语义拼合，再除以 2^63 规格化到 [1, 2)
+  H := T shr 32;
+  L := T and $FFFFFFFF;
+  E := B - 1;
+  M := (H * POW32 + L) / POW63;
+end;
+
 procedure CheckLog(Num: TCnBigNumber);
 begin
   if Num.IsZero or Num.IsNegative then
@@ -8754,44 +8944,32 @@ end;
 
 function BigNumberLog2(Num: TCnBigNumber): Extended;
 var
-  F: Extended;
+  E: Integer;
+  M: Extended;
 begin
   CheckLog(Num);
-  if Num.IsOne then
-    Result := 0
-  else
-  begin
-    F := BigNumberGetFloat(Num);
-    Result := Log2(F);
-  end;
+  BigNumberSplitFloat(Num, E, M);
+  Result := E + Log2(M);
 end;
 
 function BigNumberLog10(Num: TCnBigNumber): Extended;
 var
-  F: Extended;
+  E: Integer;
+  M: Extended;
 begin
   CheckLog(Num);
-  if Num.IsOne then
-    Result := 0
-  else
-  begin
-    F := BigNumberGetFloat(Num);
-    Result := Log10(F);
-  end;
+  BigNumberSplitFloat(Num, E, M);
+  Result := E * Log10(2) + Log10(M);
 end;
 
 function BigNumberLogN(Num: TCnBigNumber): Extended;
 var
-  F: Extended;
+  E: Integer;
+  M: Extended;
 begin
   CheckLog(Num);
-  if Num.IsOne then
-    Result := 0
-  else
-  begin
-    F := BigNumberGetFloat(Num);
-    Result := Ln(F);
-  end;
+  BigNumberSplitFloat(Num, E, M);
+  Result := E * Ln(2) + Ln(M);
 end;
 
 function BigNumberFermatCheckComposite(A, B, C: TCnBigNumber; T: Integer): Boolean;
@@ -10446,20 +10624,27 @@ function BigNumberChineseRemainderTheorem(Res: TCnBigNumber;
   Remainders, Factors: TCnBigNumberList): Boolean;
 var
   I, J: Integer;
-  G, N, Sum: TCnBigNumber;
+  G, N, Sum, T: TCnBigNumber;
 begin
   Result := False;
   if (Remainders.Count <> Factors.Count) or (Remainders.Count = 0) then
     Exit;
 
+  // 除数必须为正，否则后面的模逆元与“最小解”都没有意义
+  for I := 0 to Factors.Count - 1 do
+    if Factors[I].IsZero or Factors[I].IsNegative then
+      Exit;
+
   Sum := nil;
   G := nil;
   N := nil;
+  T := nil;
 
   try
     Sum := FLocalBigNumberPool.Obtain;
     G := FLocalBigNumberPool.Obtain;
     N := FLocalBigNumberPool.Obtain;
+    T := FLocalBigNumberPool.Obtain;
 
     BigNumberSetZero(Sum);
     for I := 0 to Remainders.Count - 1 do
@@ -10477,7 +10662,19 @@ begin
 
       // G 此刻是最小公倍数，因为 Factors 互素
       // 求 X 针对 M 的模反元素也就是模逆元 Y，满足 (X * Y) mod M = 1
-      if not BigNumberModularInverse(N, G, Factors[I]) then
+      // 先把 G 对 Factors[I] 取余再求：模逆元不变，而下面要算的最大公约数两个操作数都很小。
+      // G 是其余除数的乘积，直接拿它去算，除数一多就慢得多
+      if Factors[I].GetBitsCount <= BN_BITS2 then // 除数不超过一个元素，一遍线性扫描就够
+      begin
+        if not BigNumberSetUInt64UsingInt64(T, BigNumberModWord(G,
+          TCnBigNumberElement(BigNumberGetUInt64UsingInt64(Factors[I])))) then
+          Exit;
+      end
+      else if not BigNumberMod(T, G, Factors[I]) then
+        Exit;
+      BigNumberSetNegative(T, False);
+      // CheckGcd 为 True：除数不互素时模逆元不存在，直接失败，不能带着错误的逆元算下去
+      if not BigNumberModularInverse(N, T, Factors[I], True) then
         Exit;
 
       if not BigNumberMul(G, N, G) then // 得到乘数
@@ -10497,6 +10694,7 @@ begin
 
     Result := BigNumberNonNegativeMod(Res, Sum, G);
   finally
+    FLocalBigNumberPool.Recycle(T);
     FLocalBigNumberPool.Recycle(N);
     FLocalBigNumberPool.Recycle(G);
     FLocalBigNumberPool.Recycle(Sum);
@@ -11260,6 +11458,7 @@ var
   K: TCnBigNumber;
   M, R, B1: Cardinal;
   I: Integer;
+  Neg: Boolean;
 begin
   Result := nil;
   if (Width < 1) or (Width > 7) then
@@ -11270,6 +11469,12 @@ begin
   try
     K := FLocalBigNumberPool.Obtain;
     BigNumberCopy(K, N);
+    // 下面的递推只对非负数收敛：负数做减法反而会使幅值增大，循环永不结束，
+    // 并且会越过 Result 的末尾继续写。所以先全正处理，算完再把各项取反，
+    // 这样各项与 2 的幂加权求和仍等于 N 本身
+    Neg := K.IsNegative;
+    BigNumberSetNegative(K, False);
+
     SetLength(Result, K.GetBitsCount + 1);
 
     I := 0;
@@ -11279,7 +11484,8 @@ begin
       M := not ((not 0) shl Width); // 0 到 W-1 位全 1
     B1 := 1 shl (Width - 1);        // 2^(W-1)
 
-    while not K.IsZero do
+    // I < Length(Result) 是越界保护；对非负数而言循环正常结束时 I 不会超过它
+    while not K.IsZero and (I < Length(Result)) do
     begin
       if K.IsOdd then
       begin
@@ -11308,6 +11514,10 @@ begin
 
     if I < Length(Result) then // 去除多余长度
       SetLength(Result, I);
+
+    if Neg then // 各项绝对值不超过 2^(Width-1)，取反不会超出 ShortInt
+      for I := 0 to High(Result) do
+        Result[I] := -Result[I];
   finally
     FLocalBigNumberPool.Recycle(K);
   end;
@@ -11544,6 +11754,15 @@ var
   I, J, K: Integer;
   P1, P2: TCnExponentBigNumberPair;
 begin
+  // nil 表示 0，零加零、零减零都是零。
+  // 下面的 Copy 在 Source 为 nil 时什么都不做，不先处理的话 Dest 会留着旧值
+  if (Source1 = nil) and (Source2 = nil) then
+  begin
+    if Dest <> nil then
+      Dest.Clear;
+    Exit;
+  end;
+
   if Source1 = nil then                   // 只要有一个是 nil，Dst 就被塞为另一个
   begin
     SparseBigNumberListCopy(Dest, Source2);
@@ -12407,6 +12626,16 @@ end;
 
 procedure TCnBigNumberPool.Recycle(Num: TCnBigNumber);
 begin
+  if Num = nil then
+    Exit;
+
+  if Num.FDMax > BN_POOL_RECYCLE_MAX_BYTES div SizeOf(TCnBigNumberElement) then
+  begin
+    // 数据空间过大的对象不回池。析构函数里同样会先擦除数据空间
+    Num.Free;
+    Exit;
+  end;
+
   Num.Clear;
   inherited Recycle(Num);
 end;
