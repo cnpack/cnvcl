@@ -415,7 +415,7 @@ function UInt64Div(A: TUInt64; B: TUInt64): TUInt64;
    返回值：TUInt64                        - 整商
 }
 
-function UInt64Mul(A: Cardinal; B: Cardinal): TUInt64;
+function UInt64Mul(A: Cardinal; B: Cardinal): TUInt64; {$IFDEF SUPPORT_INLINE} inline; {$ENDIF}
 {* 两个 32 位无符号整数不溢出的相乘。在不支持 UInt64 的平台上，结果以 UInt64 的形式放在 Int64 里，
    如果结果直接使用 Int64 计算则有可能溢出。
 

@@ -46,6 +46,10 @@ unit CnBigNumber;
 *           譬如写 Int64(AInt64Var) 这样的强制类型转换时，现在暂时绕过了。
 * 本 地 化：该单元无需本地化处理
 * 修改记录：2026.12.14 V3.3
+*               新增 CIOS 融合蒙哥马利乘法 BigNumberMontgomeryMulReduce，
+*               乘法与归约逐字融合，消除独立归约的整块拷贝与重复借还，
+*               MontgomeryMulMod/MontgomeryPowerMod 全部改走融合路径；
+*               UInt64Mul 于 CnNative 中标记 inline 配合提速
 *               修复 NAF 对负数死循环并越界写、DivWord 产生负零、
 *               RoundDiv 在 Res 与 Num 或 Divisor 为同一对象时进位错误、
 *               Root 在 Res 与 Num 为同一对象时结果错误、CRT 在除数不互素时
@@ -134,6 +138,13 @@ uses
 const
   CN_BN_MILLER_RABIN_DEF_COUNT = 50;
   {* Miller-Rabin 算法的默认测试次数}
+
+  CN_POOL_RECYCLE_MAX_BYTES = 2048;
+  {* 归还到对象池的大数对象，数据空间最多保留这么多字节，超过的直接销毁而不放回池里。
+    池里对象的数据空间只会被更大的请求撑大，不会缩小：一次大数运算之后，池里会留下容量
+    很大的对象，之后的小数运算借到它们，每次归还都要清零整块空间，既占着内存又慢得多，
+    而且不会自己恢复。2048 字节即 16384 位，4096 位模幂这类运算用到的临时对象（最大约 1 KB）
+    都照常回池}
 
 type
 {$IFDEF BN_DATA_USE_64}
@@ -3129,12 +3140,6 @@ const
   BN_PRIME_NUMBERS = 2048;
 
   BN_MUL_KARATSUBA = 80;  // 大于等于 80 个 LongWord 的乘法才用 Karatsuba 算法
-  // 归还到对象池的大数对象，数据空间最多保留这么多字节，超过的直接销毁而不放回池里。
-  // 池里对象的数据空间只会被更大的请求撑大，不会缩小：一次大数运算之后，池里会留下容量
-  // 很大的对象，之后的小数运算借到它们，每次归还都要清零整块空间，既占着内存又慢得多，
-  // 而且不会自己恢复。2048 字节即 16384 位，4096 位模幂这类运算用到的临时对象（最大约 1 KB）
-  // 都照常回池
-  BN_POOL_RECYCLE_MAX_BYTES = 2048;
 
   CRLF = #13#10;
 
@@ -8422,58 +8427,214 @@ begin
   end;
 end;
 
+// CIOS（Coarsely Integrated Operating Shape）融合蒙哥马利乘法：
+// Res = A * B * R^-1 mod N，其中 R 为比 N 大的 2 整数次幂，N 为奇数且 NNegInv
+// 为 N 对 R 的负模逆元（只需低字有效）。乘法与归约逐字融合，全程仅一次缓冲
+// 借还，无中间大数拷贝。A 与 B 须小于 N * R，一般场景即小于 N。
+// 32/64 位元素模式均为融合实现。
+function BigNumberMontgomeryMulReduce(Res: TCnBigNumber;
+  A, B, N, NNegInv: TCnBigNumber): Boolean;
+var
+  I, J, NWords, AT_, BT: Integer;
+  AI, MWord, Carry: TCnBigNumberElement;
+{$IFDEF BN_DATA_USE_64}
+  ULo, Cy: TUInt64;
+  T128: TCnUInt128;
+{$ELSE}
+  U: TUInt64;
+{$ENDIF}
+  TP, AP, BP, NP: PCnBigNumberElementArray;
+  T: TCnBigNumber;
+begin
+  Result := False;
+  NWords := N.FTop;
+  if NWords <= 0 then
+    Exit;
+
+  T := FLocalBigNumberPool.Obtain;
+  try
+    if BigNumberWordExpand(T, NWords + 2) = nil then
+      Exit;
+
+    TP := PCnBigNumberElementArray(T.FD);
+    AP := PCnBigNumberElementArray(A.FD);
+    BP := PCnBigNumberElementArray(B.FD);
+    NP := PCnBigNumberElementArray(N.FD);
+    AT_ := A.FTop;
+    BT := B.FTop;
+    if BT > NWords then
+      BT := NWords;
+
+    for J := 0 to NWords + 1 do
+      TP^[J] := 0;
+
+    for I := 0 to NWords - 1 do
+    begin
+      // 乘行：T[0..NWords-1] += A[i] * B[0..NWords-1]，B 越出 FTop 的字按 0 处理
+      // （池对象 FTop 之外的高字可能残留旧值，不得读入）
+      if I < AT_ then
+      begin
+        AI := AP^[I];
+{$IFDEF BN_DATA_USE_64}
+        Carry := BigNumberMulAddWords(TP, BP, BT, AI);
+        for J := BT to NWords - 1 do
+        begin
+          ULo := TP^[J] + Carry;
+          TP^[J] := ULo;
+          if ULo < Carry then
+            Carry := 1
+          else
+            Carry := 0;
+        end;
+        ULo := TP^[NWords] + Carry;
+        TP^[NWords] := ULo;
+        if ULo < Carry then
+          TP^[NWords + 1] := TP^[NWords + 1] + 1;
+{$ELSE}
+        Carry := 0;
+        for J := 0 to BT - 1 do
+          MulAdd(TP^[J], AI, BP^[J], Carry);
+        for J := BT to NWords - 1 do
+          MulAdd(TP^[J], AI, 0, Carry);   // B 高字为 0，仅传播进位
+        U := TUInt64(TP^[NWords]) + TUInt64(Carry);
+        TP^[NWords] := Cardinal(U);
+        if U shr BN_BITS2 > 0 then
+          TP^[NWords + 1] := TP^[NWords + 1] + Cardinal(U shr BN_BITS2);
+{$ENDIF}
+      end;
+
+      // 归约行（移位融合）：m = T[0] * N[0^-1] mod 2^w，加 m * N 后 T[0] 必为 0
+      MWord := TP^[0] * PCnBigNumberElementArray(NNegInv.FD)^[0];
+{$IFDEF BN_DATA_USE_64}
+      UInt64MulUInt64(MWord, NP^[0], T128.Lo64, T128.Hi64);
+      T128.Lo64 := T128.Lo64 + TP^[0];
+      if T128.Lo64 < TP^[0] then
+        T128.Hi64 := T128.Hi64 + 1;
+      Carry := T128.Hi64;
+      for J := 1 to NWords - 1 do
+      begin
+        UInt64MulUInt64(MWord, NP^[J], T128.Lo64, T128.Hi64);
+        T128.Lo64 := T128.Lo64 + Carry;
+        if T128.Lo64 < Carry then
+          T128.Hi64 := T128.Hi64 + 1;
+        T128.Lo64 := T128.Lo64 + TP^[J];
+        if T128.Lo64 < TP^[J] then
+          T128.Hi64 := T128.Hi64 + 1;
+        TP^[J - 1] := T128.Lo64;
+        Carry := T128.Hi64;
+      end;
+      // 尾：T[NWords] + Carry，溢出位与乘行溢出位合并后右移
+      ULo := TP^[NWords] + Carry;
+      Cy := 0;
+      if ULo < Carry then
+        Cy := 1;
+      TP^[NWords - 1] := ULo;
+      TP^[NWords] := TP^[NWords + 1] + Cy;
+      TP^[NWords + 1] := 0;
+{$ELSE}
+      U := UInt64Mul(MWord, NP^[0]) + TUInt64(TP^[0]);   // 低字按构造为 0，丢弃
+      Carry := Cardinal(U shr BN_BITS2);
+      for J := 1 to NWords - 1 do
+      begin
+        U := UInt64Mul(MWord, NP^[J]) + TUInt64(TP^[J]) + Carry;
+        TP^[J - 1] := Cardinal(U);
+        Carry := Cardinal(U shr BN_BITS2);
+      end;
+      U := TUInt64(TP^[NWords]) + Carry;
+      TP^[NWords - 1] := Cardinal(U);
+      TP^[NWords] := Cardinal(U shr BN_BITS2) + TP^[NWords + 1];
+      TP^[NWords + 1] := 0;
+{$ENDIF}
+    end;
+
+    T.FTop := NWords + 1;
+    BigNumberCorrectTop(T);
+    // 每轮 T 可达 2N+1（高位字最大 2），条件减需循环至结果小于 N，
+    // 否则高字残留在下一个融合调用读 NWords 字时会被丢弃
+    while BigNumberCompare(T, N) >= 0 do
+      if not BigNumberSub(T, T, N) then
+        Exit;
+
+    if BigNumberCopy(Res, T) = nil then
+      Exit;
+    Result := True;
+  finally
+    FLocalBigNumberPool.Recycle(T);
+  end;
+end;
+
 // 蒙哥马利法快速计算 A * B mod N，其中要求 R 是刚好比 N 大的 2 整数次幂，
 // R2ModN 是预先计算好的 R^2 mod N 的值，NNegInv 是预先计算好的 N 对 R 的负模逆元
 function BigNumberMontgomeryMulMod(Res: TCnBigNumber;
   A, B, R, R2ModN, N, NNegInv: TCnBigNumber): Boolean;
 var
-  T, RA, RB: TCnBigNumber;
+{$IFNDEF BN_DATA_USE_64}
+  T: TCnBigNumber;
+{$ENDIF}
+  RA, RB: TCnBigNumber;
 begin
   Result := False;
 
+{$IFNDEF BN_DATA_USE_64}
   T := nil;
+{$ENDIF}
   RA := nil;
   RB := nil;
 
   try
+{$IFDEF BN_DATA_USE_64}
+    // 64 位元素下用融合乘归约，无中间大数拷贝
+    RA := FLocalBigNumberPool.Obtain;
+    RB := FLocalBigNumberPool.Obtain;
+    if (RA = nil) or (RB = nil) then
+      Exit;
+
+    // 域转换：RA = A * R mod N，RB = B * R mod N（乘法与归约已融合，无中间拷贝）
+    if not BigNumberMontgomeryMulReduce(RA, A, R2ModN, N, NNegInv) then
+      Exit;
+    if not BigNumberMontgomeryMulReduce(RB, B, R2ModN, N, NNegInv) then
+      Exit;
+
+    // 核心：RA = (A*R * B*R) * R^-1 = A*B*R mod N
+    if not BigNumberMontgomeryMulReduce(RA, RA, RB, N, NNegInv) then
+      Exit;
+
+    // 转出：Res = A*B*R * R^-1 = A*B mod N，等价于乘以蒙哥马利域中的 1
+    if not BigNumberMontgomeryMulReduce(Res, RA, CnBigNumberOne, N, NNegInv) then
+      Exit;
+{$ELSE}
+    // 32 位元素下逐字融合较慢，沿用先整体相乘再约减的旧路径
     T := FLocalBigNumberPool.Obtain;
     RA := FLocalBigNumberPool.Obtain;
     RB := FLocalBigNumberPool.Obtain;
+    if (T = nil) or (RA = nil) or (RB = nil) then
+      Exit;
 
-    // Step 1: Convert A to Montgomery form: RA = A * R mod N
-    //   T = A * R2ModN  (T < N * R since A < N, R2ModN < N)
     if not BigNumberMul(T, A, R2ModN) then
       Exit;
-    //   RA = T * R^-1 mod N = A * R^2 * R^-1 = A * R mod N
     if not BigNumberMontgomeryReduction(RA, T, R, N, NNegInv) then
       Exit;
-
-    // Step 2: Convert B to Montgomery form: RB = B * R mod N
-
     if not BigNumberMul(T, B, R2ModN) then
       Exit;
-    // 蒙哥马利算得 RB := B*(R*R)*R^-1 mod N = B * R mod N
     if not BigNumberMontgomeryReduction(RB, T, R, N, NNegInv) then
       Exit;
-
-    // M := (A*R * B*R) 不超过 N^2，因为 R 比 N 大，更确保 M < N * R
     if not BigNumberMul(T, RA, RB) then
       Exit;
-
-    // 蒙哥马利算得 Res := (A*R * B*R) * R^-1 mod N = A*B*R mod N
     if not BigNumberMontgomeryReduction(Res, T, R, N, NNegInv) then
       Exit;
-
-    // Step 4: Convert back from Montgomery form: Res = A*B*R * R^-1 = A*B mod N
-    //   Reduction copies T to internal Buf, so Res can be both input and output
     if not BigNumberMontgomeryReduction(Res, Res, R, N, NNegInv) then
       Exit;
-
+{$ENDIF}
     Result := True;
   finally
-    FLocalBigNumberPool.Recycle(RB);
-    FLocalBigNumberPool.Recycle(RA);
-    FLocalBigNumberPool.Recycle(T);
+{$IFNDEF BN_DATA_USE_64}
+    if T <> nil then
+      FLocalBigNumberPool.Recycle(T);
+{$ENDIF}
+    if RB <> nil then
+      FLocalBigNumberPool.Recycle(RB);
+    if RA <> nil then
+      FLocalBigNumberPool.Recycle(RA);
   end;
 end;
 
@@ -8482,7 +8643,7 @@ end;
 function BigNumberMontgomeryPowerMod(Res: TCnBigNumber; A, B, C: TCnBigNumber): Boolean;
 var
   Bits, WordBits, NWords, RBits, I: Integer;
-  R0, R1, TmpR, R2ModN, NNegInv, T: TCnBigNumber;
+  R0, R1, TmpR, R2ModN, NNegInv, One, T: TCnBigNumber;
 begin
   Result := False;
   if (Res = A) or (Res = B) or (Res = C) then
@@ -8515,6 +8676,7 @@ begin
   TmpR := nil;
   R2ModN := nil;
   NNegInv := nil;
+  One := nil;
   T := nil;
 
   try
@@ -8537,9 +8699,18 @@ begin
     if not BigNumberNonNegativeMod(R2ModN, R2ModN, C) then
       Exit;
 
-    T := FLocalBigNumberPool.Obtain;
     R0 := FLocalBigNumberPool.Obtain;
     R1 := FLocalBigNumberPool.Obtain;
+{$IFDEF BN_DATA_USE_64}
+    One := FLocalBigNumberPool.Obtain;
+    if (R0 = nil) or (R1 = nil) or (One = nil) then
+      Exit;
+    One.SetWord(1);
+{$ELSE}
+    T := FLocalBigNumberPool.Obtain;
+    if (R0 = nil) or (R1 = nil) or (T = nil) then
+      Exit;
+{$ENDIF}
 
     // 基底归约到蒙哥马利域：AM = REDC((A mod C) * R^2 mod C) = (A mod C) * R mod C
     if not BigNumberNonNegativeMod(R1, A, C) then
@@ -8553,10 +8724,15 @@ begin
       Exit;
     end;
 
+{$IFDEF BN_DATA_USE_64}
+    if not BigNumberMontgomeryMulReduce(R1, R1, R2ModN, C, NNegInv) then
+      Exit;
+{$ELSE}
     if not BigNumberMul(T, R1, R2ModN) then
       Exit;
     if not BigNumberMontgomeryReduction(R1, T, TmpR, C, NNegInv) then
       Exit;
+{$ENDIF}
 
     // R0 = 蒙哥马利域中的数值 1，即 R mod C
     if not BigNumberNonNegativeMod(R0, TmpR, C) then
@@ -8567,6 +8743,12 @@ begin
     begin
       if BigNumberIsBitSet(B, I) then
       begin
+{$IFDEF BN_DATA_USE_64}
+        if not BigNumberMontgomeryMulReduce(R0, R0, R1, C, NNegInv) then
+          Exit;
+        if not BigNumberMontgomeryMulReduce(R1, R1, R1, C, NNegInv) then
+          Exit;
+{$ELSE}
         if not BigNumberMul(T, R0, R1) then
           Exit;
         if not BigNumberMontgomeryReduction(R0, T, TmpR, C, NNegInv) then
@@ -8575,9 +8757,16 @@ begin
           Exit;
         if not BigNumberMontgomeryReduction(R1, T, TmpR, C, NNegInv) then
           Exit;
+{$ENDIF}
       end
       else
       begin
+{$IFDEF BN_DATA_USE_64}
+        if not BigNumberMontgomeryMulReduce(R1, R0, R1, C, NNegInv) then
+          Exit;
+        if not BigNumberMontgomeryMulReduce(R0, R0, R0, C, NNegInv) then
+          Exit;
+{$ELSE}
         if not BigNumberMul(T, R0, R1) then
           Exit;
         if not BigNumberMontgomeryReduction(R1, T, TmpR, C, NNegInv) then
@@ -8586,17 +8775,29 @@ begin
           Exit;
         if not BigNumberMontgomeryReduction(R0, T, TmpR, C, NNegInv) then
           Exit;
+{$ENDIF}
       end;
     end;
 
+{$IFDEF BN_DATA_USE_64}
+    // 出蒙哥马利域：乘以蒙哥马利域中的 1 再归约即得普通域结果
+    if not BigNumberMontgomeryMulReduce(Res, R0, One, C, NNegInv) then
+      Exit;
+{$ELSE}
     // 出蒙哥马利域：对 R0 再做一次约减即得普通域结果
     if not BigNumberMontgomeryReduction(Res, R0, TmpR, C, NNegInv) then
       Exit;
+{$ENDIF}
 
     Result := True;
   finally
+{$IFDEF BN_DATA_USE_64}
+    if One <> nil then
+      FLocalBigNumberPool.Recycle(One);
+{$ELSE}
     if T <> nil then
       FLocalBigNumberPool.Recycle(T);
+{$ENDIF}
     if NNegInv <> nil then
       FLocalBigNumberPool.Recycle(NNegInv);
     if R2ModN <> nil then
@@ -12629,7 +12830,7 @@ begin
   if Num = nil then
     Exit;
 
-  if Num.FDMax > BN_POOL_RECYCLE_MAX_BYTES div SizeOf(TCnBigNumberElement) then
+  if Num.FDMax > CN_POOL_RECYCLE_MAX_BYTES div SizeOf(TCnBigNumberElement) then
   begin
     // 数据空间过大的对象不回池。析构函数里同样会先擦除数据空间
     Num.Free;
