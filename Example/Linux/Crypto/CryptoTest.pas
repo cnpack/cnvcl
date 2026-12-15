@@ -461,7 +461,6 @@ function TestBigDecimalSetDecValidation: Boolean;
 function TestBigDecimalLoadSaveMem: Boolean;
 function TestBigDecimalListLoadSaveMem: Boolean;
 function TestBigDecimalRoundToDigitsNoop: Boolean;
-function TestBigBinaryRoundToDigitsNoop: Boolean;
 function TestBigDecimalToFloatRounding: Boolean;
 function TestBigDecimalDivScaleOverflow: Boolean;
 function TestBigDecimalOpScaleLowInteger: Boolean;
@@ -493,6 +492,7 @@ function TestBigBinaryRoundEvenExceptionKeepsInput: Boolean;
 function TestBigBinaryShiftScaleOverflow: Boolean;
 function TestBigBinaryRoundWideValue: Boolean;
 function TestBigBinaryShiftCapacity: Boolean;
+function TestBigBinaryRoundToDigitsNoop: Boolean;
 
 // ================================ QRCode =====================================
 
@@ -980,10 +980,10 @@ function TestECCECDSA: Boolean;
 function TestECCVerifyWrongPublicKey: Boolean;
 function TestECCPrivPubPkcs1: Boolean;
 function TestECCPrivPubPkcs8: Boolean;
-function TestEccPemPrivateKeyOctetString: Boolean;
-function TestEccRecoverPublicKeyShortHash: Boolean;
-function TestEccPemPrivateKeyRange: Boolean;
-function TestEccPemCompressedPublicKey: Boolean;
+function TestECCPemPrivateKeyOctetString: Boolean;
+function TestECCRecoverPublicKeyShortHash: Boolean;
+function TestECCPemPrivateKeyRange: Boolean;
+function TestECCPemCompressedPublicKey: Boolean;
 function TestECCPub: Boolean;
 function TestECCPubInvalidBer: Boolean;
 function TestECCJInvariant: Boolean;
@@ -2489,7 +2489,6 @@ begin
   MyAssert(TestBigDecimalLoadSaveMem, 'TestBigDecimalLoadSaveMem');
   MyAssert(TestBigDecimalListLoadSaveMem, 'TestBigDecimalListLoadSaveMem');
   MyAssert(TestBigDecimalRoundToDigitsNoop, 'TestBigDecimalRoundToDigitsNoop');
-  MyAssert(TestBigBinaryRoundToDigitsNoop, 'TestBigBinaryRoundToDigitsNoop');
   MyAssert(TestBigDecimalToFloatRounding, 'TestBigDecimalToFloatRounding');
   MyAssert(TestBigDecimalDivScaleOverflow, 'TestBigDecimalDivScaleOverflow');
   MyAssert(TestBigDecimalOpScaleLowInteger, 'TestBigDecimalOpScaleLowInteger');
@@ -2521,6 +2520,7 @@ begin
   MyAssert(TestBigBinaryShiftScaleOverflow, 'TestBigBinaryShiftScaleOverflow');
   MyAssert(TestBigBinaryRoundWideValue, 'TestBigBinaryRoundWideValue');
   MyAssert(TestBigBinaryShiftCapacity, 'TestBigBinaryShiftCapacity');
+  MyAssert(TestBigBinaryRoundToDigitsNoop, 'TestBigBinaryRoundToDigitsNoop');
 
 // ================================ QRCode =====================================
 
@@ -3008,10 +3008,10 @@ begin
   MyAssert(TestECCVerifyWrongPublicKey, 'TestECCVerifyWrongPublicKey');
   MyAssert(TestECCPrivPubPkcs1, 'TestECCPrivPubPkcs1');
   MyAssert(TestECCPrivPubPkcs8, 'TestECCPrivPubPkcs8');
-  MyAssert(TestEccPemPrivateKeyOctetString, 'TestEccPemPrivateKeyOctetString');
-  MyAssert(TestEccRecoverPublicKeyShortHash, 'TestEccRecoverPublicKeyShortHash');
-  MyAssert(TestEccPemPrivateKeyRange, 'TestEccPemPrivateKeyRange');
-  MyAssert(TestEccPemCompressedPublicKey, 'TestEccPemCompressedPublicKey');
+  MyAssert(TestECCPemPrivateKeyOctetString, 'TestECCPemPrivateKeyOctetString');
+  MyAssert(TestECCRecoverPublicKeyShortHash, 'TestECCRecoverPublicKeyShortHash');
+  MyAssert(TestECCPemPrivateKeyRange, 'TestECCPemPrivateKeyRange');
+  MyAssert(TestECCPemCompressedPublicKey, 'TestECCPemCompressedPublicKey');
   MyAssert(TestECCPub, 'TestECCPub');
   MyAssert(TestECCPubInvalidBer, 'TestECCPubInvalidBer');
   MyAssert(TestECCJInvariant, 'TestECCJInvariant');
@@ -5131,6 +5131,121 @@ begin
   end;
 end;
 
+function TestAnsiStringListDelimitedText: Boolean;
+var
+  SL: TCnAnsiStrings;
+  R: AnsiString;
+begin
+  SL := TCnAnsiStringList.Create;
+  try
+    // Basic delimited text
+    SL.Add('apple');
+    SL.Add('banana');
+    SL.Add('cherry');
+    R := SL.DelimitedText;
+    // Delimiter defaults to ',' and QuoteChar to '"'
+    // Result should be 'apple,banana,cherry'
+    Result := R = 'apple,banana,cherry';
+    if not Result then Exit;
+
+    // Add item containing delimiter, should be quoted
+    SL.Clear;
+    SL.Add('simple');
+    SL.Add('has,comma');
+    R := SL.DelimitedText;
+    // 'has,comma' should be quoted because it contains the delimiter
+    Result := R = 'simple,"has,comma"';
+    if not Result then Exit;
+
+    // Add item containing space, should be quoted
+    SL.Clear;
+    SL.Add('has space');
+    SL.Add('normal');
+    R := SL.DelimitedText;
+    Result := R = '"has space",normal';
+    if not Result then Exit;
+
+    // Single empty item
+    SL.Clear;
+    SL.Add('');
+    R := SL.DelimitedText;
+    Result := R = '""';
+    if not Result then Exit;
+
+    // Multiple items with special chars
+    SL.Clear;
+    SL.Add('a');
+    SL.Add('b');
+    SL.Add('c');
+    SL.Delimiter := ';';
+    R := SL.DelimitedText;
+    Result := R = 'a;b;c';
+  finally
+    SL.Free;
+  end;
+end;
+
+function TestAnsiStringsNameValueByteIndex: Boolean;
+{ CnStrings.TCnAnsiStrings.ExtractName / IndexOfName / GetValue 通过
+  AnsiPos(string(NameValueSeparator), string(S)) 取分隔符位置，随后把该位置
+  当作字节下标去切 AnsiString。Unicode 版下存在两类错位：
+    A. string(AnsiChar) 是零扩展成 U+00XX，而 string(AnsiString) 走运行期
+       ANSI 代码页转换，两边对高位字节永远对不上，AnsiPos 恒返回 0，
+       Names / IndexOfName / Values 全部失效。与代码页无关，必然触发。
+    B. 分隔符位置是转换后的字符下标，却被当作字节下标切 AnsiString，DBCS
+       代码页（936/950 等）下字符数少于字节数，名称被截断；单字节代码页下
+       字符数与字节数相等，不会触发。
+  本用例锁定正确的字节语义。汉字一律写成 #$XX 字节形式，避免文件编码影响。
+  GBK 字节：名=$C3$FB 称=$B3$C6 值=$D6$B5 }
+var
+  SL: TCnAnsiStringList;
+  Name2, ValueStr, Item: AnsiString;
+  Gap: Integer;
+begin
+  Name2 := #$C3#$FB#$B3#$C6;   // 两个 GBK 双字节字符
+  ValueStr := #$D6#$B5;        // 一个 GBK 双字节字符
+  Result := False;
+
+  // ---------- A. 高位字节分隔符：Unicode 版必然失效 ----------
+  SL := TCnAnsiStringList.Create;
+  try
+    SL.NameValueSeparator := AnsiChar(#$81);
+    Item := Name2 + AnsiChar(#$81) + ValueStr;
+    SL.Add(Item);
+
+    Result := SL.Names[0] = Name2;
+    if not Result then Exit;
+
+    Result := SL.IndexOfName(Name2) = 0;
+    if not Result then Exit;
+
+    Result := SL.Values[Name2] = ValueStr;
+    if not Result then Exit;
+
+    Result := SL.ValueFromIndex[0] = ValueStr;
+    if not Result then Exit;
+  finally
+    SL.Free;
+  end;
+
+  // ---------- B. 默认 '=' 分隔符 + DBCS 名称 ----------
+  SL := TCnAnsiStringList.Create;
+  try
+    Item := Name2 + '=' + ValueStr;
+    SL.Add(Item);
+
+    Result := SL.Names[0] = Name2;
+    if not Result then Exit;
+
+    Result := SL.IndexOfName(Name2) = 0;
+    if not Result then Exit;
+
+    Result := SL.Values[Name2] = ValueStr;
+  finally
+    SL.Free;
+  end;
+end;
+
 function TestStringBuilderAnsiModeToString: Boolean;
 { CnStrings.TCnStringBuilder 取字符串接口说明：
 
@@ -5302,121 +5417,6 @@ begin
     if not Result then Exit;
   finally
     SB.Free;
-  end;
-end;
-
-function TestAnsiStringListDelimitedText: Boolean;
-var
-  SL: TCnAnsiStrings;
-  R: AnsiString;
-begin
-  SL := TCnAnsiStringList.Create;
-  try
-    // Basic delimited text
-    SL.Add('apple');
-    SL.Add('banana');
-    SL.Add('cherry');
-    R := SL.DelimitedText;
-    // Delimiter defaults to ',' and QuoteChar to '"'
-    // Result should be 'apple,banana,cherry'
-    Result := R = 'apple,banana,cherry';
-    if not Result then Exit;
-
-    // Add item containing delimiter, should be quoted
-    SL.Clear;
-    SL.Add('simple');
-    SL.Add('has,comma');
-    R := SL.DelimitedText;
-    // 'has,comma' should be quoted because it contains the delimiter
-    Result := R = 'simple,"has,comma"';
-    if not Result then Exit;
-
-    // Add item containing space, should be quoted
-    SL.Clear;
-    SL.Add('has space');
-    SL.Add('normal');
-    R := SL.DelimitedText;
-    Result := R = '"has space",normal';
-    if not Result then Exit;
-
-    // Single empty item
-    SL.Clear;
-    SL.Add('');
-    R := SL.DelimitedText;
-    Result := R = '""';
-    if not Result then Exit;
-
-    // Multiple items with special chars
-    SL.Clear;
-    SL.Add('a');
-    SL.Add('b');
-    SL.Add('c');
-    SL.Delimiter := ';';
-    R := SL.DelimitedText;
-    Result := R = 'a;b;c';
-  finally
-    SL.Free;
-  end;
-end;
-
-function TestAnsiStringsNameValueByteIndex: Boolean;
-{ CnStrings.TCnAnsiStrings.ExtractName / IndexOfName / GetValue 通过
-  AnsiPos(string(NameValueSeparator), string(S)) 取分隔符位置，随后把该位置
-  当作字节下标去切 AnsiString。Unicode 版下存在两类错位：
-    A. string(AnsiChar) 是零扩展成 U+00XX，而 string(AnsiString) 走运行期
-       ANSI 代码页转换，两边对高位字节永远对不上，AnsiPos 恒返回 0，
-       Names / IndexOfName / Values 全部失效。与代码页无关，必然触发。
-    B. 分隔符位置是转换后的字符下标，却被当作字节下标切 AnsiString，DBCS
-       代码页（936/950 等）下字符数少于字节数，名称被截断；单字节代码页下
-       字符数与字节数相等，不会触发。
-  本用例锁定正确的字节语义。汉字一律写成 #$XX 字节形式，避免文件编码影响。
-  GBK 字节：名=$C3$FB 称=$B3$C6 值=$D6$B5 }
-var
-  SL: TCnAnsiStringList;
-  Name2, ValueStr, Item: AnsiString;
-  Gap: Integer;
-begin
-  Name2 := #$C3#$FB#$B3#$C6;   // 两个 GBK 双字节字符
-  ValueStr := #$D6#$B5;        // 一个 GBK 双字节字符
-  Result := False;
-
-  // ---------- A. 高位字节分隔符：Unicode 版必然失效 ----------
-  SL := TCnAnsiStringList.Create;
-  try
-    SL.NameValueSeparator := AnsiChar(#$81);
-    Item := Name2 + AnsiChar(#$81) + ValueStr;
-    SL.Add(Item);
-
-    Result := SL.Names[0] = Name2;
-    if not Result then Exit;
-
-    Result := SL.IndexOfName(Name2) = 0;
-    if not Result then Exit;
-
-    Result := SL.Values[Name2] = ValueStr;
-    if not Result then Exit;
-
-    Result := SL.ValueFromIndex[0] = ValueStr;
-    if not Result then Exit;
-  finally
-    SL.Free;
-  end;
-
-  // ---------- B. 默认 '=' 分隔符 + DBCS 名称 ----------
-  SL := TCnAnsiStringList.Create;
-  try
-    Item := Name2 + '=' + ValueStr;
-    SL.Add(Item);
-
-    Result := SL.Names[0] = Name2;
-    if not Result then Exit;
-
-    Result := SL.IndexOfName(Name2) = 0;
-    if not Result then Exit;
-
-    Result := SL.Values[Name2] = ValueStr;
-  finally
-    SL.Free;
   end;
 end;
 
@@ -6478,49 +6478,6 @@ begin
   end;
 end;
 
-function TestTreeSubTreeHeight: Boolean;
-var
-  Tree: TCnTree;
-  A, B, C, D: TCnLeaf;
-begin
-  Result := False;
-  Tree := TCnTree.Create;
-  try
-    // 空树：仅 Root。叶高度按约定为 0，树高为最长路径节点数 1
-    if Tree.Root.SubTreeHeight <> 0 then Exit;
-    if Tree.Height <> 1 then Exit;
-
-    // 构建 Root{A{B,C}, D}：B/C/D 为叶
-    A := Tree.AddChild(Tree.Root);
-    D := Tree.AddChild(Tree.Root);
-    B := Tree.AddChild(A);
-    C := Tree.AddChild(A);
-
-    if B.SubTreeHeight <> 0 then Exit;
-    if C.SubTreeHeight <> 0 then Exit;
-    if D.SubTreeHeight <> 0 then Exit;
-    if A.SubTreeHeight <> 1 then Exit;
-    if Tree.Root.SubTreeHeight <> 2 then Exit;
-    if Tree.Height <> 3 then Exit;
-
-    // D 下挂一子：D=1，Root 仍取 A 支路的 2
-    Tree.AddChild(D);
-    if D.SubTreeHeight <> 1 then Exit;
-    if Tree.Root.SubTreeHeight <> 2 then Exit;
-    if Tree.Height <> 3 then Exit;
-
-    // B 下挂一子：B=1、A=2、Root=3、Height=4
-    Tree.AddChild(B);
-    if B.SubTreeHeight <> 1 then Exit;
-    if A.SubTreeHeight <> 2 then Exit;
-    if Tree.Root.SubTreeHeight <> 3 then Exit;
-    if Tree.Height <> 4 then Exit;
-    Result := True;
-  finally
-    Tree.Free;
-  end;
-end;
-
 function TestTreeBasicStructure: Boolean;
 var
   Tree: TCnTree;
@@ -7204,6 +7161,49 @@ begin
   end;
 end;
 
+function TestTreeSubTreeHeight: Boolean;
+var
+  Tree: TCnTree;
+  A, B, C, D: TCnLeaf;
+begin
+  Result := False;
+  Tree := TCnTree.Create;
+  try
+    // 空树：仅 Root。叶高度按约定为 0，树高为最长路径节点数 1
+    if Tree.Root.SubTreeHeight <> 0 then Exit;
+    if Tree.Height <> 1 then Exit;
+
+    // 构建 Root{A{B,C}, D}：B/C/D 为叶
+    A := Tree.AddChild(Tree.Root);
+    D := Tree.AddChild(Tree.Root);
+    B := Tree.AddChild(A);
+    C := Tree.AddChild(A);
+
+    if B.SubTreeHeight <> 0 then Exit;
+    if C.SubTreeHeight <> 0 then Exit;
+    if D.SubTreeHeight <> 0 then Exit;
+    if A.SubTreeHeight <> 1 then Exit;
+    if Tree.Root.SubTreeHeight <> 2 then Exit;
+    if Tree.Height <> 3 then Exit;
+
+    // D 下挂一子：D=1，Root 仍取 A 支路的 2
+    Tree.AddChild(D);
+    if D.SubTreeHeight <> 1 then Exit;
+    if Tree.Root.SubTreeHeight <> 2 then Exit;
+    if Tree.Height <> 3 then Exit;
+
+    // B 下挂一子：B=1、A=2、Root=3、Height=4
+    Tree.AddChild(B);
+    if B.SubTreeHeight <> 1 then Exit;
+    if A.SubTreeHeight <> 2 then Exit;
+    if Tree.Root.SubTreeHeight <> 3 then Exit;
+    if Tree.Height <> 4 then Exit;
+    Result := True;
+  finally
+    Tree.Free;
+  end;
+end;
+
 // ================================ Calendar ======================================
 
 function TestCalendarWeek: Boolean;
@@ -7657,6 +7657,14 @@ begin
   Result := not GetDayFromLunar(2801, 1, 1, False, Y, M, D);
 end;
 
+function TestCalendarReviewGanZhiInvalidInput: Boolean;
+begin
+  // 无效干支值不能被折算成有效的纳音结果。
+  Result := (Get5XingFromGanZhi(-1) = -1) and
+    (Get5XingFromGanZhi(10, 12) = -1) and
+    (Get5XingLongFromGanZhi(-1) = '');
+end;
+
 function TestCalendarReviewStrictDateValidation: Boolean;
 var
   Caught: Boolean;
@@ -7689,14 +7697,6 @@ begin
       Caught := True;
   end;
   Result := Caught;
-end;
-
-function TestCalendarReviewGanZhiInvalidInput: Boolean;
-begin
-  // 无效干支值不能被折算成有效的纳音结果。
-  Result := (Get5XingFromGanZhi(-1) = -1) and
-    (Get5XingFromGanZhi(10, 12) = -1) and
-    (Get5XingLongFromGanZhi(-1) = '');
 end;
 
 function TestCalendarReviewSunRiseSet: Boolean;
@@ -11754,30 +11754,6 @@ begin
   Result := not BigNumberBPSWIsPrime(1194649);
 end;
 
-function TestBigNumberShiftMinInteger: Boolean;
-var
-  Num, Res: TCnBigNumber;
-begin
-  // 回归用例：移位位数 = MinInteger（$80000000）。CnBigNumber 的
-  // BigNumberShiftLeft/BigNumberShiftRight 在 N < 0 时调用对向移位函数并传
-  // -N，而 -Low(Integer) 溢出回绕仍为 Low(Integer)，导致无限互递归直至栈溢出。
-  Result := False;
-  Num := TCnBigNumber.Create;
-  Res := TCnBigNumber.Create;
-  try
-    Num.SetWord(1);
-    if not BigNumberShiftLeft(Res, Num, Low(Integer)) then Exit;
-    if not Res.IsZero then Exit;
-
-    // 右移 Low(Integer) 应当返回失败，因为左移超界了
-    if BigNumberShiftRight(Res, Num, Low(Integer)) then Exit;
-    Result := True;
-  finally
-    Res.Free;
-    Num.Free;
-  end;
-end;
-
 function TestBigNumberRandBytesReuse: Boolean;
 var
   Num, Limit: TCnBigNumber;
@@ -11819,6 +11795,30 @@ begin
     Result := True;
   finally
     Limit.Free;
+    Num.Free;
+  end;
+end;
+
+function TestBigNumberShiftMinInteger: Boolean;
+var
+  Num, Res: TCnBigNumber;
+begin
+  // 回归用例：移位位数 = MinInteger（$80000000）。CnBigNumber 的
+  // BigNumberShiftLeft/BigNumberShiftRight 在 N < 0 时调用对向移位函数并传
+  // -N，而 -Low(Integer) 溢出回绕仍为 Low(Integer)，导致无限互递归直至栈溢出。
+  Result := False;
+  Num := TCnBigNumber.Create;
+  Res := TCnBigNumber.Create;
+  try
+    Num.SetWord(1);
+    if not BigNumberShiftLeft(Res, Num, Low(Integer)) then Exit;
+    if not Res.IsZero then Exit;
+
+    // 右移 Low(Integer) 应当返回失败，因为左移超界了
+    if BigNumberShiftRight(Res, Num, Low(Integer)) then Exit;
+    Result := True;
+  finally
+    Res.Free;
     Num.Free;
   end;
 end;
@@ -14441,6 +14441,51 @@ begin
     B.Free;
     A.Free;
   end;
+end;
+
+function TestCompareExtendedInfinity: Boolean;
+var
+  B: TCnBigDecimal;
+  C: TCnBigBinary;
+  PosInf, NegInf: Extended;
+begin
+  Result := False;
+  B := TCnBigDecimal.Create;
+  C := TCnBigBinary.Create;
+  try
+    PosInf := ExtendedInfinity;
+    NegInf := ExtendedInfinity(True);
+
+    // +Inf 大于任何有限值，-Inf 小于任何有限值
+    B.SetInt64(1234567890123456789);
+    if BigDecimalCompare(B, PosInf) <> -1 then Exit;
+    if BigDecimalCompare(B, NegInf) <> 1 then Exit;
+    B.SetInt64(-987654321098765432);
+    if BigDecimalCompare(B, PosInf) <> -1 then Exit;
+    if BigDecimalCompare(B, NegInf) <> 1 then Exit;
+    B.SetZero;
+    if BigDecimalCompare(B, PosInf) <> -1 then Exit;
+    if BigDecimalCompare(B, NegInf) <> 1 then Exit;
+
+    // 回归：有限 Extended 仍走原转换路径
+    if BigDecimalCompare(B, 0.0) <> 0 then Exit;
+    B.SetInt64(2);
+    if BigDecimalCompare(B, 1.0) <> 1 then Exit;
+    if BigDecimalCompare(B, 3.0) <> -1 then Exit;
+
+    // BigBinary 比较同理
+    C.SetInt64(100);
+    if BigBinaryCompare(C, PosInf) <> -1 then Exit;
+    if BigBinaryCompare(C, NegInf) <> 1 then Exit;
+    if BigBinaryCompare(C, 100.0) <> 0 then Exit;
+    C.SetInt64(-5);
+    if BigBinaryCompare(C, NegInf) <> 1 then Exit;
+    if BigBinaryCompare(C, 1.0) <> -1 then Exit;
+  finally
+    C.Free;
+    B.Free;
+  end;
+  Result := True;
 end;
 
 function TestBigDecimalOpScaleLowInteger: Boolean;
@@ -18682,18 +18727,6 @@ begin
   Result := True;
 end;
 
-function TestUInt128AddWordCarry: Boolean;
-var
-  A, R: TCnUInt128;
-begin
-  Result := False;
-  A := StrToUInt128('147573952589676412925');
-  R := StrToUInt128('147573952589676412936');
-  UInt128Add(R, A, 5);
-  if UInt128ToStr(R) <> '147573952589676412930' then Exit;
-  Result := True;
-end;
-
 function TestInt128AddNegWord: Boolean;
 var
   A, R: TCnInt128;
@@ -18740,6 +18773,18 @@ begin
   A := StrToInt128('18446744073709551616'); // 2^64
   Int128Sub(R, A, 1);
   if Int128ToStr(R) <> '18446744073709551615' then Exit;
+  Result := True;
+end;
+
+function TestUInt128AddWordCarry: Boolean;
+var
+  A, R: TCnUInt128;
+begin
+  Result := False;
+  A := StrToUInt128('147573952589676412925');
+  R := StrToUInt128('147573952589676412936');
+  UInt128Add(R, A, 5);
+  if UInt128ToStr(R) <> '147573952589676412930' then Exit;
   Result := True;
 end;
 
@@ -19972,6 +20017,62 @@ begin
   end;
 end;
 
+function TestBigDecimalLn: Boolean;
+var
+  Res, Num: TCnBigDecimal;
+  R: Extended;
+begin
+  Res := TCnBigDecimal.Create;
+  Num := TCnBigDecimal.Create;
+  try
+    // 测试 ln(1) = 0
+    Num.SetOne;
+    if not BigDecimalLn(Res, Num, 50) then
+    begin
+      Result := False;
+      Exit;
+    end;
+    R := BigDecimalToExtended(Res);
+    Result := FloatAlmostZero(R);
+    if not Result then Exit;
+
+    // 测试 ln(e) ≈ 1
+    Num.SetExtended(2.7182818285);
+    if not BigDecimalLn(Res, Num, 50) then
+    begin
+      Result := False;
+      Exit;
+    end;
+    R := BigDecimalToExtended(Res);
+    Result := FloatAlmostZero(R - 1.0);
+    if not Result then Exit;
+
+    // 测试 ln(2) ≈ 0.693147...
+    Num.SetInt64(2);
+    if not BigDecimalLn(Res, Num, 50) then
+    begin
+      Result := False;
+      Exit;
+    end;
+    R := BigDecimalToExtended(Res);
+    Result := FloatAlmostZero(R - 0.693147);
+    if not Result then Exit;
+
+    // 测试 ln(10) ≈ 2.302585...
+    Num.SetInt64(10);
+    if not BigDecimalLn(Res, Num, 50) then
+    begin
+      Result := False;
+      Exit;
+    end;
+    R := BigDecimalToExtended(Res);
+    Result := FloatAlmostZero(R - 2.302585);
+  finally
+    Res.Free;
+    Num.Free;
+  end;
+end;
+
 function TestBigDecimalSin: Boolean;
 var
   Res, Num: TCnBigDecimal;
@@ -20150,62 +20251,6 @@ begin
     R300.Free;
     R600.Free;
     Ref.Free;
-  end;
-end;
-
-function TestBigDecimalLn: Boolean;
-var
-  Res, Num: TCnBigDecimal;
-  R: Extended;
-begin
-  Res := TCnBigDecimal.Create;
-  Num := TCnBigDecimal.Create;
-  try
-    // 测试 ln(1) = 0
-    Num.SetOne;
-    if not BigDecimalLn(Res, Num, 50) then
-    begin
-      Result := False;
-      Exit;
-    end;
-    R := BigDecimalToExtended(Res);
-    Result := FloatAlmostZero(R);
-    if not Result then Exit;
-
-    // 测试 ln(e) ≈ 1
-    Num.SetExtended(2.7182818285);
-    if not BigDecimalLn(Res, Num, 50) then
-    begin
-      Result := False;
-      Exit;
-    end;
-    R := BigDecimalToExtended(Res);
-    Result := FloatAlmostZero(R - 1.0);
-    if not Result then Exit;
-
-    // 测试 ln(2) ≈ 0.693147...
-    Num.SetInt64(2);
-    if not BigDecimalLn(Res, Num, 50) then
-    begin
-      Result := False;
-      Exit;
-    end;
-    R := BigDecimalToExtended(Res);
-    Result := FloatAlmostZero(R - 0.693147);
-    if not Result then Exit;
-
-    // 测试 ln(10) ≈ 2.302585...
-    Num.SetInt64(10);
-    if not BigDecimalLn(Res, Num, 50) then
-    begin
-      Result := False;
-      Exit;
-    end;
-    R := BigDecimalToExtended(Res);
-    Result := FloatAlmostZero(R - 2.302585);
-  finally
-    Res.Free;
-    Num.Free;
   end;
 end;
 
@@ -20837,6 +20882,104 @@ begin
   end;
 end;
 
+function TestBigDecimalRoundToDigitsNoop: Boolean;
+var
+  A, R: TCnBigDecimal;
+begin
+  Result := False;
+  A := TCnBigDecimal.Create;
+  R := TCnBigDecimal.Create;
+  try
+    { BigDecimalRoundToDigits 只在 DS = Num.FScale - Digits > 0 时才写 Res 并返回
+      True，DS <= 0 时既不碰 Res 又返回 False，也就是「值其实已经满足要求」被
+      报成了失败。
+
+      这个返回值会直接透出去：BigDecimalMul / BigDecimalDiv 内部就是这么调用的，
+      Result := BigDecimalRoundToDigits(Res, Res, MulPrecision, drTowardsZero);
+      于是 Mul(1.5, 1, 2) 这种「结果本来就合格」的乘法会返回 FALSE。
+
+      对照 BigDecimalChangeToScale：它 DS <= 0 时有 else 分支把 Num 拷进 Res 并
+      返回 True。同一个文件里两个姊妹函数对同一情形给出相反约定。
+
+      下面断言的是「无论如何 Res 都必须拿到值」，不关心具体应该返回 True 还是
+      False —— 但 Res 没被写这一条是明确的调用约定问题。 }
+
+    // -------- DS = 0：请求位数恰好等于现有位数 --------
+    A.SetDec('1.5');
+    R.SetDec('999');                        // 给个可辨识的初值
+    if not BigDecimalRoundToDigits(R, A, 1, drRound) then Exit;
+    if R.ToString <> '1.5' then Exit;      // 未修复时 R 仍是 999
+
+    A.SetDec('-1.5');
+    R.SetDec('999');
+    if not BigDecimalRoundToDigits(R, A, 1, drRound) then Exit;
+    if R.ToString <> '-1.5' then Exit;     // 未修复时 R 仍是 999
+
+    A.SetDec('12');
+    R.SetDec('999');
+    if not BigDecimalRoundToDigits(R, A, 0, drRound) then Exit;
+    if R.ToString <> '12' then Exit;
+
+    A.SetDec('-12');
+    R.SetDec('999');
+    if not BigDecimalRoundToDigits(R, A, 0, drRound) then Exit;
+    if R.ToString <> '-12' then Exit;
+
+    // -------- DS < 0：请求的位数比现有的还多，无法减少 --------
+    A.SetDec('1.5');
+    R.SetDec('999');
+    if not BigDecimalRoundToDigits(R, A, 3, drRound) then Exit;
+    if R.ToString <> '1.5' then Exit;      // 未修复时 R 仍是 999
+
+    A.SetDec('-1.5');
+    R.SetDec('999');
+    if not BigDecimalRoundToDigits(R, A, 3, drRound) then Exit;
+    if R.ToString <> '-1.5' then Exit;
+
+    A.SetDec('0.25');
+    R.SetDec('999');
+    if not BigDecimalRoundToDigits(R, A, 8, drRound) then Exit;
+    if R.ToString <> '0.25' then Exit;
+
+    // -------- 对照组：DS > 0 真正需要舍入，现在就是对的 --------
+    A.SetDec('1.23456');
+    R.SetDec('999');
+    if not BigDecimalRoundToDigits(R, A, 3, drRound) then Exit;
+    if R.ToString <> '1.235' then Exit;
+
+    A.SetDec('-1.23456');
+    R.SetDec('999');
+    if not BigDecimalRoundToDigits(R, A, 3, drRound) then Exit;
+    if R.ToString <> '-1.235' then Exit;
+
+    // Res 与 Num 同对象是文档允许的用法，Mul/Div 内部就是这么调的
+    A.SetDec('1.23456');
+    if not BigDecimalRoundToDigits(A, A, 3, drRound) then Exit;
+    if A.ToString <> '1.235' then Exit;
+
+    A.SetDec('-1.23456');
+    if not BigDecimalRoundToDigits(A, A, 3, drRound) then Exit;
+    if A.ToString <> '-1.235' then Exit;
+
+    // Digits 为负表示舍入到整十次方
+    A.SetDec('1234');
+    R.SetDec('999');
+    if not BigDecimalRoundToDigits(R, A, -2, drRound) then Exit;
+    if R.ToString <> '1200' then Exit;
+
+    // -------- 上层 Mul / Div 的返回值不该被这条拖累 --------
+    A.SetDec('1.5');
+    R.SetDec('999');
+    if not BigDecimalMul(R, A, CnBigDecimalOne, 2) then Exit;   // 结果本来就合格
+    if R.ToString <> '1.5' then Exit;
+
+    Result := True;
+  finally
+    R.Free;
+    A.Free;
+  end;
+end;
+
 function TestBigComplexDecimalEulerExp: Boolean;
 var
   Res, Num: TCnBigComplexDecimal;
@@ -21205,216 +21348,6 @@ var
 begin
   S := XavierGourdonEuler(1000);
   Result := Pos(E_STR, S) = 1;
-end;
-
-function TestBigDecimalRoundToDigitsNoop: Boolean;
-var
-  A, R: TCnBigDecimal;
-begin
-  Result := False;
-  A := TCnBigDecimal.Create;
-  R := TCnBigDecimal.Create;
-  try
-    { BigDecimalRoundToDigits 只在 DS = Num.FScale - Digits > 0 时才写 Res 并返回
-      True，DS <= 0 时既不碰 Res 又返回 False，也就是「值其实已经满足要求」被
-      报成了失败。
-
-      这个返回值会直接透出去：BigDecimalMul / BigDecimalDiv 内部就是这么调用的，
-      Result := BigDecimalRoundToDigits(Res, Res, MulPrecision, drTowardsZero);
-      于是 Mul(1.5, 1, 2) 这种「结果本来就合格」的乘法会返回 FALSE。
-
-      对照 BigDecimalChangeToScale：它 DS <= 0 时有 else 分支把 Num 拷进 Res 并
-      返回 True。同一个文件里两个姊妹函数对同一情形给出相反约定。
-
-      下面断言的是「无论如何 Res 都必须拿到值」，不关心具体应该返回 True 还是
-      False —— 但 Res 没被写这一条是明确的调用约定问题。 }
-
-    // -------- DS = 0：请求位数恰好等于现有位数 --------
-    A.SetDec('1.5');
-    R.SetDec('999');                        // 给个可辨识的初值
-    if not BigDecimalRoundToDigits(R, A, 1, drRound) then Exit;
-    if R.ToString <> '1.5' then Exit;      // 未修复时 R 仍是 999
-
-    A.SetDec('-1.5');
-    R.SetDec('999');
-    if not BigDecimalRoundToDigits(R, A, 1, drRound) then Exit;
-    if R.ToString <> '-1.5' then Exit;     // 未修复时 R 仍是 999
-
-    A.SetDec('12');
-    R.SetDec('999');
-    if not BigDecimalRoundToDigits(R, A, 0, drRound) then Exit;
-    if R.ToString <> '12' then Exit;
-
-    A.SetDec('-12');
-    R.SetDec('999');
-    if not BigDecimalRoundToDigits(R, A, 0, drRound) then Exit;
-    if R.ToString <> '-12' then Exit;
-
-    // -------- DS < 0：请求的位数比现有的还多，无法减少 --------
-    A.SetDec('1.5');
-    R.SetDec('999');
-    if not BigDecimalRoundToDigits(R, A, 3, drRound) then Exit;
-    if R.ToString <> '1.5' then Exit;      // 未修复时 R 仍是 999
-
-    A.SetDec('-1.5');
-    R.SetDec('999');
-    if not BigDecimalRoundToDigits(R, A, 3, drRound) then Exit;
-    if R.ToString <> '-1.5' then Exit;
-
-    A.SetDec('0.25');
-    R.SetDec('999');
-    if not BigDecimalRoundToDigits(R, A, 8, drRound) then Exit;
-    if R.ToString <> '0.25' then Exit;
-
-    // -------- 对照组：DS > 0 真正需要舍入，现在就是对的 --------
-    A.SetDec('1.23456');
-    R.SetDec('999');
-    if not BigDecimalRoundToDigits(R, A, 3, drRound) then Exit;
-    if R.ToString <> '1.235' then Exit;
-
-    A.SetDec('-1.23456');
-    R.SetDec('999');
-    if not BigDecimalRoundToDigits(R, A, 3, drRound) then Exit;
-    if R.ToString <> '-1.235' then Exit;
-
-    // Res 与 Num 同对象是文档允许的用法，Mul/Div 内部就是这么调的
-    A.SetDec('1.23456');
-    if not BigDecimalRoundToDigits(A, A, 3, drRound) then Exit;
-    if A.ToString <> '1.235' then Exit;
-
-    A.SetDec('-1.23456');
-    if not BigDecimalRoundToDigits(A, A, 3, drRound) then Exit;
-    if A.ToString <> '-1.235' then Exit;
-
-    // Digits 为负表示舍入到整十次方
-    A.SetDec('1234');
-    R.SetDec('999');
-    if not BigDecimalRoundToDigits(R, A, -2, drRound) then Exit;
-    if R.ToString <> '1200' then Exit;
-
-    // -------- 上层 Mul / Div 的返回值不该被这条拖累 --------
-    A.SetDec('1.5');
-    R.SetDec('999');
-    if not BigDecimalMul(R, A, CnBigDecimalOne, 2) then Exit;   // 结果本来就合格
-    if R.ToString <> '1.5' then Exit;
-
-    Result := True;
-  finally
-    R.Free;
-    A.Free;
-  end;
-end;
-
-function TestBigBinaryRoundToDigitsNoop: Boolean;
-var
-  A, R: TCnBigBinary;
-begin
-  Result := False;
-  A := TCnBigBinary.Create;
-  R := TCnBigBinary.Create;
-  try
-    { BigBinaryRoundToDigits 与 BigDecimalRoundToDigits 是同一个毛病：
-      DS <= 0 时不写 Res 且返回 False。同文件里 BigBinaryChangeToScale 有
-      else 分支兜底，这里没有。 }
-
-    // -------- DS = 0 --------
-    A.SetDec('1.5');
-    R.SetDec('999');
-    if not BigBinaryRoundToDigits(R, A, 1, drRound) then Exit;
-    if R.ToString <> '1.5' then Exit;      // 未修复时 R 仍是 999
-
-    A.SetDec('-1.5');
-    R.SetDec('999');
-    if not BigBinaryRoundToDigits(R, A, 1, drRound) then Exit;
-    if R.ToString <> '-1.5' then Exit;
-
-    A.SetDec('3');
-    R.SetDec('999');
-    if not BigBinaryRoundToDigits(R, A, 0, drRound) then Exit;
-    if R.ToString <> '3' then Exit;
-
-    // -------- DS < 0 --------
-    A.SetDec('1.5');
-    R.SetDec('999');
-    if not BigBinaryRoundToDigits(R, A, 3, drRound) then Exit;
-    if R.ToString <> '1.5' then Exit;
-
-    A.SetDec('-1.5');
-    R.SetDec('999');
-    if not BigBinaryRoundToDigits(R, A, 3, drRound) then Exit;
-    if R.ToString <> '-1.5' then Exit;
-
-    A.SetDec('0.25');
-    R.SetDec('999');
-    if not BigBinaryRoundToDigits(R, A, 8, drRound) then Exit;
-    if R.ToString <> '0.25' then Exit;
-
-    // -------- 对照组：DS > 0 需要舍入，现在是好的 --------
-    A.SetDec('1.5');
-    R.SetDec('999');
-    if not BigBinaryRoundToDigits(R, A, 0, drRound) then Exit;
-    if R.ToString <> '2' then Exit;
-
-    A.SetDec('-1.5');
-    R.SetDec('999');
-    if not BigBinaryRoundToDigits(R, A, 0, drRound) then Exit;
-    if R.ToString <> '-2' then Exit;
-
-    A.SetDec('0.375');
-    R.SetDec('999');
-    if not BigBinaryRoundToDigits(R, A, 1, drRound) then Exit;
-    if R.ToString <> '0.5' then Exit;
-
-    Result := True;
-  finally
-    R.Free;
-    A.Free;
-  end;
-end;
-
-function TestCompareExtendedInfinity: Boolean;
-var
-  B: TCnBigDecimal;
-  C: TCnBigBinary;
-  PosInf, NegInf: Extended;
-begin
-  Result := False;
-  B := TCnBigDecimal.Create;
-  C := TCnBigBinary.Create;
-  try
-    PosInf := ExtendedInfinity;
-    NegInf := ExtendedInfinity(True);
-
-    // +Inf 大于任何有限值，-Inf 小于任何有限值
-    B.SetInt64(1234567890123456789);
-    if BigDecimalCompare(B, PosInf) <> -1 then Exit;
-    if BigDecimalCompare(B, NegInf) <> 1 then Exit;
-    B.SetInt64(-987654321098765432);
-    if BigDecimalCompare(B, PosInf) <> -1 then Exit;
-    if BigDecimalCompare(B, NegInf) <> 1 then Exit;
-    B.SetZero;
-    if BigDecimalCompare(B, PosInf) <> -1 then Exit;
-    if BigDecimalCompare(B, NegInf) <> 1 then Exit;
-
-    // 回归：有限 Extended 仍走原转换路径
-    if BigDecimalCompare(B, 0.0) <> 0 then Exit;
-    B.SetInt64(2);
-    if BigDecimalCompare(B, 1.0) <> 1 then Exit;
-    if BigDecimalCompare(B, 3.0) <> -1 then Exit;
-
-    // BigBinary 比较同理
-    C.SetInt64(100);
-    if BigBinaryCompare(C, PosInf) <> -1 then Exit;
-    if BigBinaryCompare(C, NegInf) <> 1 then Exit;
-    if BigBinaryCompare(C, 100.0) <> 0 then Exit;
-    C.SetInt64(-5);
-    if BigBinaryCompare(C, NegInf) <> 1 then Exit;
-    if BigBinaryCompare(C, 1.0) <> -1 then Exit;
-  finally
-    C.Free;
-    B.Free;
-  end;
-  Result := True;
 end;
 
 // ============================== BigBinary ====================================
@@ -21853,6 +21786,67 @@ begin
   end;
 end;
 
+function TestBigBinaryRoundWideValue: Boolean;
+{ 回归用例：BigBinaryRoundToDigits 在要截掉的位数超过 CN_BIGDECIMAL_MAX_DIV_EXPAND 时，
+  除了整个值小于一个单位的情形，一律抛 Scale Out of Range。
+  二进制的舍入只是移位，不需要构造 10 的幂，这个上限没有道理：
+  (2^210000 - 1) * 2^-200000 约 2^10000，被截断时仅因 200000 超过当时的上限 100000 就被拒绝。
+  现在不再限制位数。 }
+var
+  B, C, D, R: TCnBigBinary;
+begin
+  Result := False;
+  B := nil;
+  C := nil;
+  D := nil;
+  R := nil;
+  try
+    B := TCnBigBinary.Create;
+    C := TCnBigBinary.Create;
+    D := TCnBigBinary.Create;
+    R := TCnBigBinary.Create;
+
+    B.SetDec('1');
+    BigBinaryShiftLeft(B, 210000);
+    C.SetDec('1');
+    BigBinarySub(R, B, C);                           // 2^210000 - 1
+    BigBinaryCopy(B, R);
+    BigBinaryShiftRight(B, 200000);                  // (2^210000 - 1) * 2^-200000，即 2^10000 - 2^-200000
+
+    // 除以 1：截断到 32 位二进制小数，结果是 2^10032 - 1
+    C.SetDec('1');
+    if not BigBinaryDiv(R, B, C, 0) then Exit;      // 未修复时抛 Scale Out of Range
+    if (R.Value.GetBitsCount <> 10032) or (R.Scale <> 32) or (not R.Value.IsOdd) then Exit;
+
+    // 截断到整数：2^10000 - 1
+    if not BigBinaryTrunc(R, B) then Exit;
+    C.SetDec('1');
+    BigBinaryShiftLeft(C, 10000);
+    D.SetDec('1');
+    BigBinarySub(C, C, D);
+    if (R.Scale <> 0) or (BigBinaryCompare(R, C) <> 0) then Exit;
+
+    // 舍入到 10 位二进制小数：被丢掉的 2^-10 减去一点点，还是超过一半，要进位
+    if not BigBinaryRoundToDigits(R, B, 10, drRound) then Exit;
+    if (R.Value.GetBitsCount <> 10011) or (R.Scale <> 10) or R.Value.IsOdd then Exit;         // 2^10010
+    if not BigBinaryRoundToDigits(R, B, 10, drTowardsZero) then Exit;
+    if (R.Value.GetBitsCount <> 10010) or (R.Scale <> 10) or (not R.Value.IsOdd) then Exit;   // 2^10010 - 1
+
+    // 舍入到整数：小数部分几乎是 1，要进位，得 2^10000
+    if not BigBinaryChangeToScale(R, B, 0, drRound) then Exit;
+    D.SetDec('1');
+    BigBinaryAdd(C, C, D);                           // C 由 2^10000 - 1 变成 2^10000
+    if (R.Scale <> 0) or (BigBinaryCompare(R, C) <> 0) then Exit;
+
+    Result := True;
+  finally
+    R.Free;
+    D.Free;
+    C.Free;
+    B.Free;
+  end;
+end;
+
 function TestBigBinaryShiftCapacity: Boolean;
 { 回归用例：对齐小数点、转成十进制字符串、取整数部分时都要把有效数字左移，位数超过大数容量
   （536870848 位）时移位会失败，原先没人看返回值：ToString(2^600000000) 输出 "1"，
@@ -21983,64 +21977,70 @@ begin
   end;
 end;
 
-function TestBigBinaryRoundWideValue: Boolean;
-{ 回归用例：BigBinaryRoundToDigits 在要截掉的位数超过 CN_BIGDECIMAL_MAX_DIV_EXPAND 时，
-  除了整个值小于一个单位的情形，一律抛 Scale Out of Range。
-  二进制的舍入只是移位，不需要构造 10 的幂，这个上限没有道理：
-  (2^210000 - 1) * 2^-200000 约 2^10000，被截断时仅因 200000 超过当时的上限 100000 就被拒绝。
-  现在不再限制位数。 }
+function TestBigBinaryRoundToDigitsNoop: Boolean;
 var
-  B, C, D, R: TCnBigBinary;
+  A, R: TCnBigBinary;
 begin
   Result := False;
-  B := nil;
-  C := nil;
-  D := nil;
-  R := nil;
+  A := TCnBigBinary.Create;
+  R := TCnBigBinary.Create;
   try
-    B := TCnBigBinary.Create;
-    C := TCnBigBinary.Create;
-    D := TCnBigBinary.Create;
-    R := TCnBigBinary.Create;
+    { BigBinaryRoundToDigits 与 BigDecimalRoundToDigits 是同一个毛病：
+      DS <= 0 时不写 Res 且返回 False。同文件里 BigBinaryChangeToScale 有
+      else 分支兜底，这里没有。 }
 
-    B.SetDec('1');
-    BigBinaryShiftLeft(B, 210000);
-    C.SetDec('1');
-    BigBinarySub(R, B, C);                           // 2^210000 - 1
-    BigBinaryCopy(B, R);
-    BigBinaryShiftRight(B, 200000);                  // (2^210000 - 1) * 2^-200000，即 2^10000 - 2^-200000
+    // -------- DS = 0 --------
+    A.SetDec('1.5');
+    R.SetDec('999');
+    if not BigBinaryRoundToDigits(R, A, 1, drRound) then Exit;
+    if R.ToString <> '1.5' then Exit;      // 未修复时 R 仍是 999
 
-    // 除以 1：截断到 32 位二进制小数，结果是 2^10032 - 1
-    C.SetDec('1');
-    if not BigBinaryDiv(R, B, C, 0) then Exit;      // 未修复时抛 Scale Out of Range
-    if (R.Value.GetBitsCount <> 10032) or (R.Scale <> 32) or (not R.Value.IsOdd) then Exit;
+    A.SetDec('-1.5');
+    R.SetDec('999');
+    if not BigBinaryRoundToDigits(R, A, 1, drRound) then Exit;
+    if R.ToString <> '-1.5' then Exit;
 
-    // 截断到整数：2^10000 - 1
-    if not BigBinaryTrunc(R, B) then Exit;
-    C.SetDec('1');
-    BigBinaryShiftLeft(C, 10000);
-    D.SetDec('1');
-    BigBinarySub(C, C, D);
-    if (R.Scale <> 0) or (BigBinaryCompare(R, C) <> 0) then Exit;
+    A.SetDec('3');
+    R.SetDec('999');
+    if not BigBinaryRoundToDigits(R, A, 0, drRound) then Exit;
+    if R.ToString <> '3' then Exit;
 
-    // 舍入到 10 位二进制小数：被丢掉的 2^-10 减去一点点，还是超过一半，要进位
-    if not BigBinaryRoundToDigits(R, B, 10, drRound) then Exit;
-    if (R.Value.GetBitsCount <> 10011) or (R.Scale <> 10) or R.Value.IsOdd then Exit;         // 2^10010
-    if not BigBinaryRoundToDigits(R, B, 10, drTowardsZero) then Exit;
-    if (R.Value.GetBitsCount <> 10010) or (R.Scale <> 10) or (not R.Value.IsOdd) then Exit;   // 2^10010 - 1
+    // -------- DS < 0 --------
+    A.SetDec('1.5');
+    R.SetDec('999');
+    if not BigBinaryRoundToDigits(R, A, 3, drRound) then Exit;
+    if R.ToString <> '1.5' then Exit;
 
-    // 舍入到整数：小数部分几乎是 1，要进位，得 2^10000
-    if not BigBinaryChangeToScale(R, B, 0, drRound) then Exit;
-    D.SetDec('1');
-    BigBinaryAdd(C, C, D);                           // C 由 2^10000 - 1 变成 2^10000
-    if (R.Scale <> 0) or (BigBinaryCompare(R, C) <> 0) then Exit;
+    A.SetDec('-1.5');
+    R.SetDec('999');
+    if not BigBinaryRoundToDigits(R, A, 3, drRound) then Exit;
+    if R.ToString <> '-1.5' then Exit;
+
+    A.SetDec('0.25');
+    R.SetDec('999');
+    if not BigBinaryRoundToDigits(R, A, 8, drRound) then Exit;
+    if R.ToString <> '0.25' then Exit;
+
+    // -------- 对照组：DS > 0 需要舍入，现在是好的 --------
+    A.SetDec('1.5');
+    R.SetDec('999');
+    if not BigBinaryRoundToDigits(R, A, 0, drRound) then Exit;
+    if R.ToString <> '2' then Exit;
+
+    A.SetDec('-1.5');
+    R.SetDec('999');
+    if not BigBinaryRoundToDigits(R, A, 0, drRound) then Exit;
+    if R.ToString <> '-2' then Exit;
+
+    A.SetDec('0.375');
+    R.SetDec('999');
+    if not BigBinaryRoundToDigits(R, A, 1, drRound) then Exit;
+    if R.ToString <> '0.5' then Exit;
 
     Result := True;
   finally
     R.Free;
-    D.Free;
-    C.Free;
-    B.Free;
+    A.Free;
   end;
 end;
 
@@ -23816,159 +23816,6 @@ begin
   end;
 end;
 
-function TestBigNumberPolynomialGaloisDivWord: Boolean;
-var
-  P: TCnBigNumberPolynomial;
-  Prime: TCnBigNumber;
-  Ret: Boolean;
-begin
-  P := TCnBigNumberPolynomial.Create;
-  Prime := TCnBigNumber.Create;
-  try
-    // P = 1 + 2X + 3X^2, 除以 N = 2, Prime = 7
-    // 2^-1 mod 7 = 4, 系数乘 4 再 mod 7 => 4 + X + 5X^2（N-02 回归）
-    P.SetCoefficients([1, 2, 3]);
-    Prime.SetWord(7);
-    Result := BigNumberPolynomialGaloisDivWord(P, 2, Prime);
-    if not Result then Exit;
-    Result := P.ToString = '5X^2+X+4';
-    if not Result then Exit;
-
-    // N 与 Prime 不互素时逆元不存在，应返回 False 而非静默出错
-    P.SetCoefficients([1, 2, 3]);
-    Prime.SetWord(4);
-    Ret := BigNumberPolynomialGaloisDivWord(P, 2, Prime);
-    Result := not Ret;
-  finally
-    P.Free;
-    Prime.Free;
-  end;
-end;
-
-function TestBigNumberPolynomialGaloisHalfGcd: Boolean;
-var
-  Prime: TCnBigNumber;
-  A, B, G, R1, R2, Res: TCnBigNumberPolynomial;
-begin
-  Result := False;
-  Prime := TCnBigNumber.Create;
-  A := TCnBigNumberPolynomial.Create;
-  B := TCnBigNumberPolynomial.Create;
-  G := TCnBigNumberPolynomial.Create;
-  R1 := TCnBigNumberPolynomial.Create;
-  R2 := TCnBigNumberPolynomial.Create;
-  Res := TCnBigNumberPolynomial.Create;
-  try
-    // =====================================================================
-    // Test 1: F7 上的基本 gcd
-    // =====================================================================
-    Prime.SetWord(7);
-    A.SetCoefficients([2, 5, 4, 1]);    // (X+1)^2*(X+2) = X^3+4X^2+5X+2 in F7
-    B.SetCoefficients([0, 6, 0, 1]);    // X^3 - X = X(X-1)(X+1) in F7
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
-    // gcd = X+1
-    if (Res.MaxDegree <> 1) or (not Res[1].IsOne) or (not Res[0].IsOne) then Exit;
-
-    A.SetCoefficients([1, 0, 1]);       // X^2 + 1（不可约）
-    B.SetCoefficients([0, 6, 0, 1]);   // X^3 - X
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
-    if (Res.MaxDegree <> 0) or (not Res[0].IsOne) then Exit;   // 互素，gcd = 1
-
-    A.SetCoefficients([6, 0, 1]);      // X^2 - 1
-    B.SetCoefficients([6, 0, 1]);      // X^2 - 1
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
-    if (Res.MaxDegree <> 2) or (not Res[2].IsOne) or (Res[0].ToDec <> '6') then Exit;
-
-    // =====================================================================
-    // Test 2: 大素数域（2^224-2^96+1）构造已知 gcd，次数刚过阈值
-    //         A = G*R1, B = G*R2 -> gcd = G
-    // =====================================================================
-    Prime.SetHex('FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF000000000000000000000001');
-    FillRandomTestPolynomial(G, 200, Prime, 12345);
-    FillRandomTestPolynomial(R1, 60, Prime, 6789);
-    FillRandomTestPolynomial(R2, 60, Prime, 24680);
-    if not BigNumberPolynomialGaloisMul(A, G, R1, Prime) then Exit;   // deg ~260
-    if not BigNumberPolynomialGaloisMul(B, G, R2, Prime) then Exit;   // deg ~260
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
-    BigNumberPolynomialGaloisMonic(G, Prime);
-    if not BigNumberPolynomialEqual(Res, G) then Exit;
-
-    // =====================================================================
-    // Test 3: 更大次数（deg ~600）的已知 gcd
-    // =====================================================================
-    FillRandomTestPolynomial(G, 300, Prime, 111);
-    FillRandomTestPolynomial(R1, 300, Prime, 222);
-    FillRandomTestPolynomial(R2, 300, Prime, 333);
-    if not BigNumberPolynomialGaloisMul(A, G, R1, Prime) then Exit;   // deg ~600
-    if not BigNumberPolynomialGaloisMul(B, G, R2, Prime) then Exit;   // deg ~600
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
-    BigNumberPolynomialGaloisMonic(G, Prime);
-    if not BigNumberPolynomialEqual(Res, G) then Exit;
-
-    // =====================================================================
-    // Test 4: 互素大多项式，gcd = 1
-    // =====================================================================
-    FillRandomTestPolynomial(A, 700, Prime, 444);
-    FillRandomTestPolynomial(B, 650, Prime, 555);
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
-    if (Res.MaxDegree <> 0) or (not Res[0].IsOne) then Exit;
-
-    // =====================================================================
-    // Test 5: 大次数（deg ~2000）已知 gcd，验证 Fast 性能与正确性
-    // =====================================================================
-    FillRandomTestPolynomial(G, 900, Prime, 666);
-    FillRandomTestPolynomial(R1, 1100, Prime, 777);
-    FillRandomTestPolynomial(R2, 700, Prime, 888);
-    if not BigNumberPolynomialGaloisMul(A, G, R1, Prime) then Exit;   // deg ~2000
-    if not BigNumberPolynomialGaloisMul(B, G, R2, Prime) then Exit;   // deg ~1600
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
-    BigNumberPolynomialGaloisMonic(G, Prime);
-    if not BigNumberPolynomialEqual(Res, G) then Exit;
-
-    // =====================================================================
-    // Test 6: 边界情况
-    // =====================================================================
-    // gcd(A, A) = A
-    FillRandomTestPolynomial(A, 400, Prime, 999);
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, A, Prime) then Exit;
-    BigNumberPolynomialGaloisMonic(A, Prime);
-    if not BigNumberPolynomialEqual(Res, A) then Exit;
-
-    // gcd(A, 0) = A
-    FillRandomTestPolynomial(A, 300, Prime, 1011);
-    BigNumberPolynomialSetZero(B);
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
-    BigNumberPolynomialGaloisMonic(A, Prime);
-    if not BigNumberPolynomialEqual(Res, A) then Exit;
-
-    // gcd(A, 常数) = 1
-    FillRandomTestPolynomial(A, 400, Prime, 1212);
-    B.SetCoefficients([5]);
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
-    if (Res.MaxDegree <> 0) or (not Res[0].IsOne) then Exit;
-
-    // 次数悬殊：gcd(A, X^3+X+1)，验证 gcd 同时整除 A 和 B
-    FillRandomTestPolynomial(A, 800, Prime, 1313);
-    B.SetCoefficients([1, 1, 0, 1]);
-    BigNumberPolynomialCopy(R1, B);
-    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
-    if not BigNumberPolynomialGaloisMod(B, A, Res, Prime) then Exit;
-    if not B.IsZero then Exit;
-    if not BigNumberPolynomialGaloisMod(B, R1, Res, Prime) then Exit;
-    if not B.IsZero then Exit;
-
-    Result := True;
-  finally
-    Prime.Free;
-    A.Free;
-    B.Free;
-    G.Free;
-    R1.Free;
-    R2.Free;
-    Res.Free;
-  end;
-end;
-
 function TestBigNumberPolynomialGaloisPowerBarrett: Boolean;
 var
   Base, Modulus, Res1, Res2: TCnBigNumberPolynomial;
@@ -24231,6 +24078,159 @@ begin
     Res1.Free;
     Modulus.Free;
     Base.Free;
+  end;
+end;
+
+function TestBigNumberPolynomialGaloisDivWord: Boolean;
+var
+  P: TCnBigNumberPolynomial;
+  Prime: TCnBigNumber;
+  Ret: Boolean;
+begin
+  P := TCnBigNumberPolynomial.Create;
+  Prime := TCnBigNumber.Create;
+  try
+    // P = 1 + 2X + 3X^2, 除以 N = 2, Prime = 7
+    // 2^-1 mod 7 = 4, 系数乘 4 再 mod 7 => 4 + X + 5X^2（N-02 回归）
+    P.SetCoefficients([1, 2, 3]);
+    Prime.SetWord(7);
+    Result := BigNumberPolynomialGaloisDivWord(P, 2, Prime);
+    if not Result then Exit;
+    Result := P.ToString = '5X^2+X+4';
+    if not Result then Exit;
+
+    // N 与 Prime 不互素时逆元不存在，应返回 False 而非静默出错
+    P.SetCoefficients([1, 2, 3]);
+    Prime.SetWord(4);
+    Ret := BigNumberPolynomialGaloisDivWord(P, 2, Prime);
+    Result := not Ret;
+  finally
+    P.Free;
+    Prime.Free;
+  end;
+end;
+
+function TestBigNumberPolynomialGaloisHalfGcd: Boolean;
+var
+  Prime: TCnBigNumber;
+  A, B, G, R1, R2, Res: TCnBigNumberPolynomial;
+begin
+  Result := False;
+  Prime := TCnBigNumber.Create;
+  A := TCnBigNumberPolynomial.Create;
+  B := TCnBigNumberPolynomial.Create;
+  G := TCnBigNumberPolynomial.Create;
+  R1 := TCnBigNumberPolynomial.Create;
+  R2 := TCnBigNumberPolynomial.Create;
+  Res := TCnBigNumberPolynomial.Create;
+  try
+    // =====================================================================
+    // Test 1: F7 上的基本 gcd
+    // =====================================================================
+    Prime.SetWord(7);
+    A.SetCoefficients([2, 5, 4, 1]);    // (X+1)^2*(X+2) = X^3+4X^2+5X+2 in F7
+    B.SetCoefficients([0, 6, 0, 1]);    // X^3 - X = X(X-1)(X+1) in F7
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
+    // gcd = X+1
+    if (Res.MaxDegree <> 1) or (not Res[1].IsOne) or (not Res[0].IsOne) then Exit;
+
+    A.SetCoefficients([1, 0, 1]);       // X^2 + 1（不可约）
+    B.SetCoefficients([0, 6, 0, 1]);   // X^3 - X
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
+    if (Res.MaxDegree <> 0) or (not Res[0].IsOne) then Exit;   // 互素，gcd = 1
+
+    A.SetCoefficients([6, 0, 1]);      // X^2 - 1
+    B.SetCoefficients([6, 0, 1]);      // X^2 - 1
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
+    if (Res.MaxDegree <> 2) or (not Res[2].IsOne) or (Res[0].ToDec <> '6') then Exit;
+
+    // =====================================================================
+    // Test 2: 大素数域（2^224-2^96+1）构造已知 gcd，次数刚过阈值
+    //         A = G*R1, B = G*R2 -> gcd = G
+    // =====================================================================
+    Prime.SetHex('FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF000000000000000000000001');
+    FillRandomTestPolynomial(G, 200, Prime, 12345);
+    FillRandomTestPolynomial(R1, 60, Prime, 6789);
+    FillRandomTestPolynomial(R2, 60, Prime, 24680);
+    if not BigNumberPolynomialGaloisMul(A, G, R1, Prime) then Exit;   // deg ~260
+    if not BigNumberPolynomialGaloisMul(B, G, R2, Prime) then Exit;   // deg ~260
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
+    BigNumberPolynomialGaloisMonic(G, Prime);
+    if not BigNumberPolynomialEqual(Res, G) then Exit;
+
+    // =====================================================================
+    // Test 3: 更大次数（deg ~600）的已知 gcd
+    // =====================================================================
+    FillRandomTestPolynomial(G, 300, Prime, 111);
+    FillRandomTestPolynomial(R1, 300, Prime, 222);
+    FillRandomTestPolynomial(R2, 300, Prime, 333);
+    if not BigNumberPolynomialGaloisMul(A, G, R1, Prime) then Exit;   // deg ~600
+    if not BigNumberPolynomialGaloisMul(B, G, R2, Prime) then Exit;   // deg ~600
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
+    BigNumberPolynomialGaloisMonic(G, Prime);
+    if not BigNumberPolynomialEqual(Res, G) then Exit;
+
+    // =====================================================================
+    // Test 4: 互素大多项式，gcd = 1
+    // =====================================================================
+    FillRandomTestPolynomial(A, 700, Prime, 444);
+    FillRandomTestPolynomial(B, 650, Prime, 555);
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
+    if (Res.MaxDegree <> 0) or (not Res[0].IsOne) then Exit;
+
+    // =====================================================================
+    // Test 5: 大次数（deg ~2000）已知 gcd，验证 Fast 性能与正确性
+    // =====================================================================
+    FillRandomTestPolynomial(G, 900, Prime, 666);
+    FillRandomTestPolynomial(R1, 1100, Prime, 777);
+    FillRandomTestPolynomial(R2, 700, Prime, 888);
+    if not BigNumberPolynomialGaloisMul(A, G, R1, Prime) then Exit;   // deg ~2000
+    if not BigNumberPolynomialGaloisMul(B, G, R2, Prime) then Exit;   // deg ~1600
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
+    BigNumberPolynomialGaloisMonic(G, Prime);
+    if not BigNumberPolynomialEqual(Res, G) then Exit;
+
+    // =====================================================================
+    // Test 6: 边界情况
+    // =====================================================================
+    // gcd(A, A) = A
+    FillRandomTestPolynomial(A, 400, Prime, 999);
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, A, Prime) then Exit;
+    BigNumberPolynomialGaloisMonic(A, Prime);
+    if not BigNumberPolynomialEqual(Res, A) then Exit;
+
+    // gcd(A, 0) = A
+    FillRandomTestPolynomial(A, 300, Prime, 1011);
+    BigNumberPolynomialSetZero(B);
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
+    BigNumberPolynomialGaloisMonic(A, Prime);
+    if not BigNumberPolynomialEqual(Res, A) then Exit;
+
+    // gcd(A, 常数) = 1
+    FillRandomTestPolynomial(A, 400, Prime, 1212);
+    B.SetCoefficients([5]);
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
+    if (Res.MaxDegree <> 0) or (not Res[0].IsOne) then Exit;
+
+    // 次数悬殊：gcd(A, X^3+X+1)，验证 gcd 同时整除 A 和 B
+    FillRandomTestPolynomial(A, 800, Prime, 1313);
+    B.SetCoefficients([1, 1, 0, 1]);
+    BigNumberPolynomialCopy(R1, B);
+    if not BigNumberPolynomialGaloisGreatestCommonDivisorFast(Res, A, B, Prime) then Exit;
+    if not BigNumberPolynomialGaloisMod(B, A, Res, Prime) then Exit;
+    if not B.IsZero then Exit;
+    if not BigNumberPolynomialGaloisMod(B, R1, Res, Prime) then Exit;
+    if not B.IsZero then Exit;
+
+    Result := True;
+  finally
+    Prime.Free;
+    A.Free;
+    B.Free;
+    G.Free;
+    R1.Free;
+    R2.Free;
+    Res.Free;
   end;
 end;
 
@@ -30863,41 +30863,6 @@ begin
   Result := CompareBytes(DeData, Plain);
 end;
 
-function TestSM2VerifyCorruptedSignature: Boolean;
-var
-  Priv: TCnSM2PrivateKey;
-  Pub: TCnSM2PublicKey;
-  Sig: TCnSM2Signature;
-  Msg: AnsiString;
-  HexSig: string;
-begin
-  Priv := TCnSM2PrivateKey.Create;
-  Pub := TCnSM2PublicKey.Create;
-  Sig := TCnSM2Signature.Create;
-  try
-    Priv.SetHex('3945208F7B2144B13F36E38AC6D39F95889393692860B51A42FB81EF4DF7C5B8');
-    Pub.X.SetHex('09F9DF311E5421A150DD7D161E4BC5C672179FAD1833FC076BB08FF356F35020');
-    Pub.Y.SetHex('CCEA490CE26775A52DC6EA718CC1AA600AED05FBF35E084A6632F6072DA9AD13');
-    Msg := 'message digest';
-
-    Result := CnSM2SignData('1234567812345678', @Msg[1], Length(Msg), Sig, Priv, Pub);
-    if not Result then Exit;
-
-    HexSig := Sig.ToHex();
-    if HexSig[Length(HexSig)] = '0' then
-      HexSig[Length(HexSig)] := '1'
-    else
-      HexSig[Length(HexSig)] := '0';
-    Sig.SetHex(AnsiString(HexSig));
-
-    Result := not CnSM2VerifyData('1234567812345678', @Msg[1], Length(Msg), Sig, Pub);
-  finally
-    Sig.Free;
-    Pub.Free;
-    Priv.Free;
-  end;
-end;
-
 function TestAEADAESGCMTamperedCiphertext: Boolean;
 var
   Key, Iv, AD, Plain, C, P: TBytes;
@@ -32978,6 +32943,41 @@ begin
     PrivC.Free;
     PrivB.Free;
     PrivA.Free;
+  end;
+end;
+
+function TestSM2VerifyCorruptedSignature: Boolean;
+var
+  Priv: TCnSM2PrivateKey;
+  Pub: TCnSM2PublicKey;
+  Sig: TCnSM2Signature;
+  Msg: AnsiString;
+  HexSig: string;
+begin
+  Priv := TCnSM2PrivateKey.Create;
+  Pub := TCnSM2PublicKey.Create;
+  Sig := TCnSM2Signature.Create;
+  try
+    Priv.SetHex('3945208F7B2144B13F36E38AC6D39F95889393692860B51A42FB81EF4DF7C5B8');
+    Pub.X.SetHex('09F9DF311E5421A150DD7D161E4BC5C672179FAD1833FC076BB08FF356F35020');
+    Pub.Y.SetHex('CCEA490CE26775A52DC6EA718CC1AA600AED05FBF35E084A6632F6072DA9AD13');
+    Msg := 'message digest';
+
+    Result := CnSM2SignData('1234567812345678', @Msg[1], Length(Msg), Sig, Priv, Pub);
+    if not Result then Exit;
+
+    HexSig := Sig.ToHex();
+    if HexSig[Length(HexSig)] = '0' then
+      HexSig[Length(HexSig)] := '1'
+    else
+      HexSig[Length(HexSig)] := '0';
+    Sig.SetHex(AnsiString(HexSig));
+
+    Result := not CnSM2VerifyData('1234567812345678', @Msg[1], Length(Msg), Sig, Pub);
+  finally
+    Sig.Free;
+    Pub.Free;
+    Priv.Free;
   end;
 end;
 
@@ -36768,6 +36768,59 @@ begin
   end;
 end;
 
+function TestSecretSharingFeldmanVss: Boolean;
+var
+  I: Integer;
+  S, P, G, O: TCnBigNumber;
+  Orders, Shares, Comms, X, Y: TCnBigNumberList;
+begin
+  S := TCnBigNumber.FromDec('23333333333333874874874874253253');
+  P := TCnBigNumber.FromHex(CN_PRIME_FFDHE_2048);
+  G := TCnBigNumber.FromDec('2');
+
+  Orders := TCnBigNumberList.Create;
+  Shares := TCnBigNumberList.Create;
+  Comms := TCnBigNumberList.Create;
+
+  X := TCnBigNumberList.Create;
+  Y := TCnBigNumberList.Create;
+  O := TCnBigNumber.Create;
+
+  try
+    Result := CnFeldmanVssSplit(S, 5, 3, Orders, Shares, Comms, P, G);
+    if not Result then Exit;
+
+    for I := 0 to Shares.Count - 1 do
+    begin
+      O.SetWord(I + 1);
+      Result := CnFeldmanVssVerify(P, G, O, Shares[I], Comms);
+      if not Result then Exit;
+    end;
+
+    X.Add.SetWord(1);
+    X.Add.SetWord(3);
+    X.Add.SetWord(5);
+    BigNumberCopy(Y.Add, Shares[0]);
+    BigNumberCopy(Y.Add, Shares[2]);
+    BigNumberCopy(Y.Add, Shares[4]);
+
+    Result := CnFeldmanVssReconstruct(P, G, X, Y, Comms, S);
+    if not Result then Exit;
+
+    Result := S.ToHex = '01268210F5A67381A08383FF4FC5';
+  finally
+    O.Free;
+    Y.Free;
+    X.Free;
+    Comms.Free;
+    Shares.Free;
+    Orders.Free;
+    P.Free;
+    S.Free;
+    G.Free;
+  end;
+end;
+
 function TestSecretSharingShamirEvenShares: Boolean;
 var
   S64, P64, R64: Int64;
@@ -36782,7 +36835,7 @@ begin
   // 均只使用 3 份（奇数）分片，从未覆盖偶数份场景，故该缺陷一直未被发现。
   Result := False;
 
-  // ================= Int64 路径：CnInt64ShamirSplit/Reconstruct ==============
+  // Int64 路径：CnInt64ShamirSplit/Reconstruct
   Shares64 := TCnInt64List.Create;
   X64 := TCnInt64List.Create;
   Y64 := TCnInt64List.Create;
@@ -36818,7 +36871,7 @@ begin
     Shares64.Free;
   end;
 
-  // ================ BigNumber 路径：CnShamirSplit/Reconstruct ================
+  // BigNumber 路径：CnShamirSplit/Reconstruct
   S := TCnBigNumber.FromDec('12345678901234567890');
   P := TCnBigNumber.FromDec('170141183460469231731687303715884105727');  // 2^127-1，梅森素数
   R := TCnBigNumber.Create;
@@ -36954,59 +37007,6 @@ begin
   end;
 end;
 
-function TestSecretSharingFeldmanVss: Boolean;
-var
-  I: Integer;
-  S, P, G, O: TCnBigNumber;
-  Orders, Shares, Comms, X, Y: TCnBigNumberList;
-begin
-  S := TCnBigNumber.FromDec('23333333333333874874874874253253');
-  P := TCnBigNumber.FromHex(CN_PRIME_FFDHE_2048);
-  G := TCnBigNumber.FromDec('2');
-
-  Orders := TCnBigNumberList.Create;
-  Shares := TCnBigNumberList.Create;
-  Comms := TCnBigNumberList.Create;
-
-  X := TCnBigNumberList.Create;
-  Y := TCnBigNumberList.Create;
-  O := TCnBigNumber.Create;
-
-  try
-    Result := CnFeldmanVssSplit(S, 5, 3, Orders, Shares, Comms, P, G);
-    if not Result then Exit;
-
-    for I := 0 to Shares.Count - 1 do
-    begin
-      O.SetWord(I + 1);
-      Result := CnFeldmanVssVerify(P, G, O, Shares[I], Comms);
-      if not Result then Exit;
-    end;
-
-    X.Add.SetWord(1);
-    X.Add.SetWord(3);
-    X.Add.SetWord(5);
-    BigNumberCopy(Y.Add, Shares[0]);
-    BigNumberCopy(Y.Add, Shares[2]);
-    BigNumberCopy(Y.Add, Shares[4]);
-
-    Result := CnFeldmanVssReconstruct(P, G, X, Y, Comms, S);
-    if not Result then Exit;
-
-    Result := S.ToHex = '01268210F5A67381A08383FF4FC5';
-  finally
-    O.Free;
-    Y.Free;
-    X.Free;
-    Comms.Free;
-    Shares.Free;
-    Orders.Free;
-    P.Free;
-    S.Free;
-    G.Free;
-  end;
-end;
-
 // ================================ OTS ========================================
 
 function TestOTSSM3: Boolean;
@@ -37119,9 +37119,266 @@ begin
   Result := CnWOTSSHA256VerifyBytes(B, Sig, Pub);
 end;
 
+// ================================ SEA ========================================
+
+const
+  MIT_L2: string =
+    '[3,0] 1' + SCRLF +
+    '[2,0] -162000' + SCRLF +
+    '[2,1] 1488' + SCRLF +
+    '[2,2] -1' + SCRLF +
+    '[1,0] 8748000000' + SCRLF +
+    '[1,1] 40773375' + SCRLF +
+    '[0,0] -157464000000000';
+
+  MIT_L3: string =
+    '[1,0] 1855425871872000000000' + SCRLF +
+    '[1,1] -770845966336000000' + SCRLF +
+    '[2,0] 452984832000000' + SCRLF +
+    '[2,1] 8900222976000' + SCRLF +
+    '[2,2] 2587918086' + SCRLF +
+    '[3,0] 36864000' + SCRLF +
+    '[3,1] -1069956' + SCRLF +
+    '[3,2] 2232' + SCRLF +
+    '[3,3] -1' + SCRLF +
+    '[4,0] 1';
+
+  MIT_L5: string =
+    '[0,0] 141359947154721358697753474691071362751004672000' + SCRLF +
+    '[1,0] 53274330803424425450420160273356509151232000' + SCRLF +
+    '[1,1] -264073457076620596259715790247978782949376' + SCRLF +
+    '[2,0] 6692500042627997708487149415015068467200' + SCRLF +
+    '[2,1] 36554736583949629295706472332656640000' + SCRLF +
+    '[2,2] 5110941777552418083110765199360000' + SCRLF +
+    '[3,0] 280244777828439527804321565297868800' + SCRLF +
+    '[3,1] -192457934618928299655108231168000' + SCRLF +
+    '[3,2] 26898488858380731577417728000' + SCRLF +
+    '[3,3] -441206965512914835246100' + SCRLF +
+    '[4,0] 1284733132841424456253440' + SCRLF +
+    '[4,1] 128541798906828816384000' + SCRLF +
+    '[4,2] 383083609779811215375' + SCRLF +
+    '[4,3] 107878928185336800' + SCRLF +
+    '[4,4] 1665999364600' + SCRLF +
+    '[5,0] 1963211489280' + SCRLF +
+    '[5,1] -246683410950' + SCRLF +
+    '[5,2] 2028551200' + SCRLF +
+    '[5,3] -4550940' + SCRLF +
+    '[5,4] 3720' + SCRLF +
+    '[5,5] -1' + SCRLF +
+    '[6,0] 1';
+
+  MIT_L7: string =
+    '[1,1] 1221349308261453750252370983314569119494710493184000000000000000000' + SCRLF +
+    '[2,0] 1464765079488386840337633731737402825128271675392000000000000000000' + SCRLF +
+    '[2,1] -838538082798149465723818021032241603179964268544000000000000000' + SCRLF +
+    '[2,2] -46666007311089950798495647194817495401448341504000000000000' + SCRLF +
+    '[3,0] 13483958224762213714698012883865296529472356352000000000000000' + SCRLF +
+    '[3,1] -129686683986501811181602978946723823397619367936000000000000' + SCRLF +
+    '[3,2] 72269669689202948469186346100000679630099972096000000000' + SCRLF +
+    '[3,3] -5397554444336630396660447092290576395211374592000000' + SCRLF +
+    '[4,0] 41375720005635744770247248526572116368162816000000000000' + SCRLF +
+    '[4,1] 553293497305121712634517214392820316998991872000000000' + SCRLF +
+    '[4,2] 308718989330868920558541707287296140145328128000000' + SCRLF +
+    '[4,3] 17972351380696034759035751584170427941396480000' + SCRLF +
+    '[4,4] 88037255060655710247136461896264828390470' + SCRLF +
+    '[5,0] 42320664241971721884753245384947305283584000000000' + SCRLF +
+    '[5,1] -40689839325168186578698294668599003971584000000' + SCRLF +
+    '[5,2] 11269804827778129625111322263056523132928000' + SCRLF +
+    '[5,3] -901645312135695263877115693740562092344' + SCRLF +
+    '[5,4] 14066810691825882583305340438456800' + SCRLF +
+    '[5,5] -18300817137706889881369818348' + SCRLF +
+    '[6,0] 3643255017844740441130401792000000' + SCRLF +
+    '[6,1] 1038063543615451121419229773824000' + SCRLF +
+    '[6,2] 10685207605419433304631062899228' + SCRLF +
+    '[6,3] 16125487429368412743622133040' + SCRLF +
+    '[6,4] 4460942463213898353207432' + SCRLF +
+    '[6,5] 177089350028475373552' + SCRLF +
+    '[6,6] 312598931380281' + SCRLF +
+    '[7,0] 104545516658688000' + SCRLF +
+    '[7,1] -34993297342013192' + SCRLF +
+    '[7,2] 720168419610864' + SCRLF +
+    '[7,3] -4079701128594' + SCRLF +
+    '[7,4] 9437674400' + SCRLF +
+    '[7,5] -10246068' + SCRLF +
+    '[7,6] 5208' + SCRLF +
+    '[7,7] -1' + SCRLF +
+    '[8,0] 1';
+
+// Helper: compare a generated bivariate polynomial against MIT reference data.
+// Returns the number of mismatches (0 = perfect match).
+function ComparePolyWithMIT(P: TCnBigNumberBiPolynomial; const MitData: string): Integer;
+var
+  SL: TStringList;
+  I, M, N, SpPos, Comma: Integer;
+  Line, ValStr: string;
+  Expected, Actual: TCnBigNumber;
+begin
+  Result := 0;
+  SL := TStringList.Create;
+  Expected := TCnBigNumber.Create;
+  try
+    SL.Text := StringReplace(MitData, #10, #13#10, [rfReplaceAll]);
+    for I := 0 to SL.Count - 1 do
+    begin
+      Line := Trim(SL[I]);
+      if Line = '' then Continue;
+      SpPos := Pos('] ', Line);
+      if SpPos = 0 then Continue;
+      ValStr := Trim(Copy(Line, SpPos + 1, MaxInt));
+      // Parse M and N from [M,N]
+      Line := StringReplace(Copy(Line, 1, SpPos), '[', '', [rfReplaceAll]);
+      Line := StringReplace(Line, ']', '', [rfReplaceAll]);
+      Line := StringReplace(Line, ' ', '', [rfReplaceAll]);
+      Comma := Pos(',', Line);
+      M := StrToInt(Copy(Line, 1, Comma - 1));
+      N := StrToInt(Copy(Line, Comma + 1, MaxInt));
+      Expected.SetDec(ValStr);
+      // Modular polynomial is symmetric: Phi_L(X,Y) = Phi_L(Y,X)
+      if M >= N then
+        Actual := P.ReadonlyValue[M, N]
+      else
+        Actual := P.ReadonlyValue[N, M];
+      if BigNumberCompare(Expected, Actual) <> 0 then
+        Inc(Result);
+    end;
+  finally
+    Expected.Free;
+    SL.Free;
+  end;
+end;
+
+function TestModularPolynomial: Boolean;
+const
+  PRIMES: array[0..3] of Integer = (2, 3, 5, 7);
+var
+  Poly: TCnBigNumberBiPolynomial;
+  L, Mismatch: Integer;
+  MITData: string;
+begin
+  Result := False;
+  // Test primes L = 2, 3, 5, 7
+  for L := 0 to 3 do
+  begin
+    Poly := TCnBigNumberBiPolynomial.Create;
+    try
+      if not CnGenerateClassicalModularPolynomial(Poly, PRIMES[L]) then
+        Exit;
+      case L of
+        0: MITData := MIT_L2;
+        1: MITData := MIT_L3;
+        2: MITData := MIT_L5;
+        3: MITData := MIT_L7;
+      else
+        MITData := '';
+      end;
+      Mismatch := ComparePolyWithMIT(Poly, MITData);
+      if Mismatch <> 0 then Exit;
+    finally
+      Poly.Free;
+    end;
+  end;
+  Result := True;
+end;
+
+function TestSEAPointCount: Boolean;
+const
+  // Test cases: (A, B, P) — all primes P are below 2^32 (32-bit).
+  // Expected orders are cross-validated with CnEccSchoof.
+  TestCount = 6;
+  TestA: array[0..TestCount - 1] of Integer = (2, 3, 2, 1, 2, 3);
+  TestB: array[0..TestCount - 1] of Integer = (2, 5, 3, 1, 1, 8);
+  TestP: array[0..TestCount - 1] of Cardinal  = (17, 97, 1009, 10007, 100003, 999983);
+var
+  Idx, I, L: Integer;
+  A, B, P, SeaResult, SchoofResult: TCnBigNumber;
+  QMax, QMul, BQ: TCnBigNumber;
+  ModPolys: TObjectList;
+  PhiL: TCnBigNumberBiPolynomial;
+  Match: Boolean;
+begin
+  Result := False;
+  A := TCnBigNumber.Create;
+  B := TCnBigNumber.Create;
+  P := TCnBigNumber.Create;
+  SeaResult := TCnBigNumber.Create;
+  SchoofResult := TCnBigNumber.Create;
+  QMax := TCnBigNumber.Create;
+  QMul := TCnBigNumber.Create;
+  BQ := TCnBigNumber.Create;
+  ModPolys := nil;
+  try
+    for Idx := 0 to TestCount - 1 do
+    begin
+      A.SetWord(TestA[Idx]);
+      B.SetWord(TestB[Idx]);
+      P.SetWord(TestP[Idx]);
+
+      // Generate modular polynomials on-the-fly for this field size
+      ModPolys := TObjectList.Create(True);
+      if not BigNumberSqrt(QMax, P) then Exit;
+      BigNumberAddWord(QMax, 1);
+      BigNumberMulWord(QMax, 4);
+      QMul.SetOne;
+      I := Low(CN_PRIME_NUMBERS_SQRT_UINT32);
+      while (BigNumberCompare(QMul, QMax) <= 0) and
+            (I <= High(CN_PRIME_NUMBERS_SQRT_UINT32)) do
+      begin
+        L := CN_PRIME_NUMBERS_SQRT_UINT32[I];
+        BigNumberSetWord(BQ, L);
+        if BigNumberCompare(BQ, P) <> 0 then
+        begin
+          BigNumberMulWord(QMul, L);
+          if L >= 3 then
+          begin
+            PhiL := TCnBigNumberBiPolynomial.Create;
+            if CnGenerateClassicalModularPolynomial(PhiL, L) then
+              ModPolys.Add(PhiL)
+            else
+              PhiL.Free;
+          end;
+        end;
+        Inc(I);
+      end;
+
+      // SEA point count
+      if not CnSeaPointCount(SeaResult, A, B, P, ModPolys) then
+      begin
+        ModPolys.Free;
+        ModPolys := nil;
+        Exit;
+      end;
+
+      // Cross-validate with Schoof
+      if not CnEccSchoof(SchoofResult, A, B, P) then
+      begin
+        ModPolys.Free;
+        ModPolys := nil;
+        Exit;
+      end;
+
+      Match := BigNumberCompare(SeaResult, SchoofResult) = 0;
+      ModPolys.Free;
+      ModPolys := nil;
+
+      if not Match then Exit;
+    end;
+    Result := True;
+  finally
+    if ModPolys <> nil then ModPolys.Free;
+    BQ.Free;
+    QMul.Free;
+    QMax.Free;
+    SchoofResult.Free;
+    SeaResult.Free;
+    P.Free;
+    B.Free;
+    A.Free;
+  end;
+end;
+
 // ================================ ECC ========================================
 
-function TestEccMul: Boolean;
+function TestECCMul: Boolean;
 const
   RES = '0408F4F37E2D8F74E18C1B8FDE2374D5F28402FB8AB7FD1CC5B786AA40851A70CBC2ECA87B8BD2C0BE52698E9D5EE19840C4D40CA696E16159134769FA1AE85B2E';
 var
@@ -37404,7 +37661,7 @@ begin
   Stream.Free;
 end;
 
-function TestEccPemPrivateKeyOctetString: Boolean;
+function TestECCPemPrivateKeyOctetString: Boolean;
 const
   SEC1_HEAD = '-----BEGIN EC PRIVATE KEY-----';
   SEC1_TAIL = '-----END EC PRIVATE KEY-----';
@@ -37525,7 +37782,7 @@ begin
   end;
 end;
 
-function TestEccRecoverPublicKeyShortHash: Boolean;
+function TestECCRecoverPublicKeyShortHash: Boolean;
 
   function KeyMatches(K, Target: TCnEccPublicKey): Boolean;
   begin
@@ -37593,7 +37850,7 @@ begin
   end;
 end;
 
-function TestEccPemPrivateKeyRange: Boolean;
+function TestECCPemPrivateKeyRange: Boolean;
 const
   SEC1_HEAD = '-----BEGIN EC PRIVATE KEY-----';
   SEC1_TAIL = '-----END EC PRIVATE KEY-----';
@@ -37739,7 +37996,7 @@ begin
   end;
 end;
 
-function TestEccPemCompressedPublicKey: Boolean;
+function TestECCPemCompressedPublicKey: Boolean;
 const
   PUB_HEAD = '-----BEGIN PUBLIC KEY-----';
   PUB_TAIL = '-----END PUBLIC KEY-----';
@@ -38248,263 +38505,6 @@ begin
   finally
     R.Free;
     Q.Free;
-    B.Free;
-    A.Free;
-  end;
-end;
-
-// ================================ SEA ========================================
-
-const
-  MIT_L2: string =
-    '[3,0] 1' + SCRLF +
-    '[2,0] -162000' + SCRLF +
-    '[2,1] 1488' + SCRLF +
-    '[2,2] -1' + SCRLF +
-    '[1,0] 8748000000' + SCRLF +
-    '[1,1] 40773375' + SCRLF +
-    '[0,0] -157464000000000';
-
-  MIT_L3: string =
-    '[1,0] 1855425871872000000000' + SCRLF +
-    '[1,1] -770845966336000000' + SCRLF +
-    '[2,0] 452984832000000' + SCRLF +
-    '[2,1] 8900222976000' + SCRLF +
-    '[2,2] 2587918086' + SCRLF +
-    '[3,0] 36864000' + SCRLF +
-    '[3,1] -1069956' + SCRLF +
-    '[3,2] 2232' + SCRLF +
-    '[3,3] -1' + SCRLF +
-    '[4,0] 1';
-
-  MIT_L5: string =
-    '[0,0] 141359947154721358697753474691071362751004672000' + SCRLF +
-    '[1,0] 53274330803424425450420160273356509151232000' + SCRLF +
-    '[1,1] -264073457076620596259715790247978782949376' + SCRLF +
-    '[2,0] 6692500042627997708487149415015068467200' + SCRLF +
-    '[2,1] 36554736583949629295706472332656640000' + SCRLF +
-    '[2,2] 5110941777552418083110765199360000' + SCRLF +
-    '[3,0] 280244777828439527804321565297868800' + SCRLF +
-    '[3,1] -192457934618928299655108231168000' + SCRLF +
-    '[3,2] 26898488858380731577417728000' + SCRLF +
-    '[3,3] -441206965512914835246100' + SCRLF +
-    '[4,0] 1284733132841424456253440' + SCRLF +
-    '[4,1] 128541798906828816384000' + SCRLF +
-    '[4,2] 383083609779811215375' + SCRLF +
-    '[4,3] 107878928185336800' + SCRLF +
-    '[4,4] 1665999364600' + SCRLF +
-    '[5,0] 1963211489280' + SCRLF +
-    '[5,1] -246683410950' + SCRLF +
-    '[5,2] 2028551200' + SCRLF +
-    '[5,3] -4550940' + SCRLF +
-    '[5,4] 3720' + SCRLF +
-    '[5,5] -1' + SCRLF +
-    '[6,0] 1';
-
-  MIT_L7: string =
-    '[1,1] 1221349308261453750252370983314569119494710493184000000000000000000' + SCRLF +
-    '[2,0] 1464765079488386840337633731737402825128271675392000000000000000000' + SCRLF +
-    '[2,1] -838538082798149465723818021032241603179964268544000000000000000' + SCRLF +
-    '[2,2] -46666007311089950798495647194817495401448341504000000000000' + SCRLF +
-    '[3,0] 13483958224762213714698012883865296529472356352000000000000000' + SCRLF +
-    '[3,1] -129686683986501811181602978946723823397619367936000000000000' + SCRLF +
-    '[3,2] 72269669689202948469186346100000679630099972096000000000' + SCRLF +
-    '[3,3] -5397554444336630396660447092290576395211374592000000' + SCRLF +
-    '[4,0] 41375720005635744770247248526572116368162816000000000000' + SCRLF +
-    '[4,1] 553293497305121712634517214392820316998991872000000000' + SCRLF +
-    '[4,2] 308718989330868920558541707287296140145328128000000' + SCRLF +
-    '[4,3] 17972351380696034759035751584170427941396480000' + SCRLF +
-    '[4,4] 88037255060655710247136461896264828390470' + SCRLF +
-    '[5,0] 42320664241971721884753245384947305283584000000000' + SCRLF +
-    '[5,1] -40689839325168186578698294668599003971584000000' + SCRLF +
-    '[5,2] 11269804827778129625111322263056523132928000' + SCRLF +
-    '[5,3] -901645312135695263877115693740562092344' + SCRLF +
-    '[5,4] 14066810691825882583305340438456800' + SCRLF +
-    '[5,5] -18300817137706889881369818348' + SCRLF +
-    '[6,0] 3643255017844740441130401792000000' + SCRLF +
-    '[6,1] 1038063543615451121419229773824000' + SCRLF +
-    '[6,2] 10685207605419433304631062899228' + SCRLF +
-    '[6,3] 16125487429368412743622133040' + SCRLF +
-    '[6,4] 4460942463213898353207432' + SCRLF +
-    '[6,5] 177089350028475373552' + SCRLF +
-    '[6,6] 312598931380281' + SCRLF +
-    '[7,0] 104545516658688000' + SCRLF +
-    '[7,1] -34993297342013192' + SCRLF +
-    '[7,2] 720168419610864' + SCRLF +
-    '[7,3] -4079701128594' + SCRLF +
-    '[7,4] 9437674400' + SCRLF +
-    '[7,5] -10246068' + SCRLF +
-    '[7,6] 5208' + SCRLF +
-    '[7,7] -1' + SCRLF +
-    '[8,0] 1';
-
-// Helper: compare a generated bivariate polynomial against MIT reference data.
-// Returns the number of mismatches (0 = perfect match).
-function ComparePolyWithMIT(P: TCnBigNumberBiPolynomial; const MitData: string): Integer;
-var
-  SL: TStringList;
-  I, M, N, SpPos, Comma: Integer;
-  Line, ValStr: string;
-  Expected, Actual: TCnBigNumber;
-begin
-  Result := 0;
-  SL := TStringList.Create;
-  Expected := TCnBigNumber.Create;
-  try
-    SL.Text := StringReplace(MitData, #10, #13#10, [rfReplaceAll]);
-    for I := 0 to SL.Count - 1 do
-    begin
-      Line := Trim(SL[I]);
-      if Line = '' then Continue;
-      SpPos := Pos('] ', Line);
-      if SpPos = 0 then Continue;
-      ValStr := Trim(Copy(Line, SpPos + 1, MaxInt));
-      // Parse M and N from [M,N]
-      Line := StringReplace(Copy(Line, 1, SpPos), '[', '', [rfReplaceAll]);
-      Line := StringReplace(Line, ']', '', [rfReplaceAll]);
-      Line := StringReplace(Line, ' ', '', [rfReplaceAll]);
-      Comma := Pos(',', Line);
-      M := StrToInt(Copy(Line, 1, Comma - 1));
-      N := StrToInt(Copy(Line, Comma + 1, MaxInt));
-      Expected.SetDec(ValStr);
-      // Modular polynomial is symmetric: Phi_L(X,Y) = Phi_L(Y,X)
-      if M >= N then
-        Actual := P.ReadonlyValue[M, N]
-      else
-        Actual := P.ReadonlyValue[N, M];
-      if BigNumberCompare(Expected, Actual) <> 0 then
-        Inc(Result);
-    end;
-  finally
-    Expected.Free;
-    SL.Free;
-  end;
-end;
-
-function TestModularPolynomial: Boolean;
-const
-  PRIMES: array[0..3] of Integer = (2, 3, 5, 7);
-var
-  Poly: TCnBigNumberBiPolynomial;
-  L, Mismatch: Integer;
-  MITData: string;
-begin
-  Result := False;
-  // Test primes L = 2, 3, 5, 7
-  for L := 0 to 3 do
-  begin
-    Poly := TCnBigNumberBiPolynomial.Create;
-    try
-      if not CnGenerateClassicalModularPolynomial(Poly, PRIMES[L]) then
-        Exit;
-      case L of
-        0: MITData := MIT_L2;
-        1: MITData := MIT_L3;
-        2: MITData := MIT_L5;
-        3: MITData := MIT_L7;
-      else
-        MITData := '';
-      end;
-      Mismatch := ComparePolyWithMIT(Poly, MITData);
-      if Mismatch <> 0 then Exit;
-    finally
-      Poly.Free;
-    end;
-  end;
-  Result := True;
-end;
-
-function TestSEAPointCount: Boolean;
-const
-  // Test cases: (A, B, P) — all primes P are below 2^32 (32-bit).
-  // Expected orders are cross-validated with CnEccSchoof.
-  TestCount = 6;
-  TestA: array[0..TestCount - 1] of Integer = (2, 3, 2, 1, 2, 3);
-  TestB: array[0..TestCount - 1] of Integer = (2, 5, 3, 1, 1, 8);
-  TestP: array[0..TestCount - 1] of Cardinal  = (17, 97, 1009, 10007, 100003, 999983);
-var
-  Idx, I, L: Integer;
-  A, B, P, SeaResult, SchoofResult: TCnBigNumber;
-  QMax, QMul, BQ: TCnBigNumber;
-  ModPolys: TObjectList;
-  PhiL: TCnBigNumberBiPolynomial;
-  Match: Boolean;
-begin
-  Result := False;
-  A := TCnBigNumber.Create;
-  B := TCnBigNumber.Create;
-  P := TCnBigNumber.Create;
-  SeaResult := TCnBigNumber.Create;
-  SchoofResult := TCnBigNumber.Create;
-  QMax := TCnBigNumber.Create;
-  QMul := TCnBigNumber.Create;
-  BQ := TCnBigNumber.Create;
-  ModPolys := nil;
-  try
-    for Idx := 0 to TestCount - 1 do
-    begin
-      A.SetWord(TestA[Idx]);
-      B.SetWord(TestB[Idx]);
-      P.SetWord(TestP[Idx]);
-
-      // Generate modular polynomials on-the-fly for this field size
-      ModPolys := TObjectList.Create(True);
-      if not BigNumberSqrt(QMax, P) then Exit;
-      BigNumberAddWord(QMax, 1);
-      BigNumberMulWord(QMax, 4);
-      QMul.SetOne;
-      I := Low(CN_PRIME_NUMBERS_SQRT_UINT32);
-      while (BigNumberCompare(QMul, QMax) <= 0) and
-            (I <= High(CN_PRIME_NUMBERS_SQRT_UINT32)) do
-      begin
-        L := CN_PRIME_NUMBERS_SQRT_UINT32[I];
-        BigNumberSetWord(BQ, L);
-        if BigNumberCompare(BQ, P) <> 0 then
-        begin
-          BigNumberMulWord(QMul, L);
-          if L >= 3 then
-          begin
-            PhiL := TCnBigNumberBiPolynomial.Create;
-            if CnGenerateClassicalModularPolynomial(PhiL, L) then
-              ModPolys.Add(PhiL)
-            else
-              PhiL.Free;
-          end;
-        end;
-        Inc(I);
-      end;
-
-      // SEA point count
-      if not CnSeaPointCount(SeaResult, A, B, P, ModPolys) then
-      begin
-        ModPolys.Free;
-        ModPolys := nil;
-        Exit;
-      end;
-
-      // Cross-validate with Schoof
-      if not CnEccSchoof(SchoofResult, A, B, P) then
-      begin
-        ModPolys.Free;
-        ModPolys := nil;
-        Exit;
-      end;
-
-      Match := BigNumberCompare(SeaResult, SchoofResult) = 0;
-      ModPolys.Free;
-      ModPolys := nil;
-
-      if not Match then Exit;
-    end;
-    Result := True;
-  finally
-    if ModPolys <> nil then ModPolys.Free;
-    BQ.Free;
-    QMul.Free;
-    QMax.Free;
-    SchoofResult.Free;
-    SeaResult.Free;
-    P.Free;
     B.Free;
     A.Free;
   end;
