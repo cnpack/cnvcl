@@ -313,6 +313,13 @@ function TestSparseBigNumberListMerge: Boolean;
 function TestBigNumberGeneratePrimeBits: Boolean;
 function TestBigNumberLoadFromMemSize: Boolean;
 function TestBigNumberCompareNil: Boolean;
+function TestBigNumberRoundDivAlias: Boolean;
+function TestBigNumberNafNegative: Boolean;
+function TestBigNumberRootAlias: Boolean;
+function TestBigNumberCrtCheck: Boolean;
+function TestBigNumberInitRelease: Boolean;
+function TestSparseBigNumberListMergeBothNil: Boolean;
+function TestBigNumberPoolRecycleOversized: Boolean;
 
 // ============================== BigRational ==================================
 
@@ -2334,6 +2341,13 @@ begin
   MyAssert(TestBigNumberGeneratePrimeBits, 'TestBigNumberGeneratePrimeBits');
   MyAssert(TestBigNumberLoadFromMemSize, 'TestBigNumberLoadFromMemSize');
   MyAssert(TestBigNumberCompareNil, 'TestBigNumberCompareNil');
+  MyAssert(TestBigNumberRoundDivAlias, 'TestBigNumberRoundDivAlias');
+  MyAssert(TestBigNumberNafNegative, 'TestBigNumberNafNegative');
+  MyAssert(TestBigNumberRootAlias, 'TestBigNumberRootAlias');
+  MyAssert(TestBigNumberCrtCheck, 'TestBigNumberCrtCheck');
+  MyAssert(TestBigNumberInitRelease, 'TestBigNumberInitRelease');
+  MyAssert(TestSparseBigNumberListMergeBothNil, 'TestSparseBigNumberListMergeBothNil');
+  MyAssert(TestBigNumberPoolRecycleOversized, 'TestBigNumberPoolRecycleOversized');
 
 // ============================== BigRational ==================================
 
@@ -10613,6 +10627,16 @@ begin
   W := 1000000000;
   BigNumberDivWord(T, W);
   Result := T.IsZero;
+
+  // 覆盖 2026-12-14 审计 H2：负的被除数商为 0 时不能留下“负零”
+  if Result then
+  begin
+    T.SetInteger(-5);
+    W := 10;
+    Result := (BigNumberDivWord(T, W) = 5) and T.IsZero and (not T.IsNegative) and
+      (T.ToDec() = '0');
+  end;
+
   T.Free;
 end;
 
@@ -13144,6 +13168,418 @@ begin
   end;
 end;
 
+function TestBigNumberRoundDivAlias: Boolean;
+{* 覆盖 2026-12-14 审计 M1：Res 与 Num 或 Divisor 为同一对象时，结果必须与三个对象互相独立时一致。
+   除法会覆盖 Res，所以进位方向依赖的被除数符号、进位阈值依赖的除数符号与奇偶性，
+   都不能在除法之后再从原对象读取。 }
+var
+  A, B, C: TCnBigNumber;
+  F: Boolean;
+
+  function Check(const ANum, ADiv, AExpect: string; AFlag: Boolean): Boolean;
+  var
+    J: Integer;
+  begin
+    Result := False;
+    for J := 0 to 2 do
+    begin
+      A.SetDec(ANum);
+      B.SetDec(ADiv);
+      case J of
+        0: BigNumberRoundDiv(C, A, B, F); // 三个对象互相独立
+        1: BigNumberRoundDiv(A, A, B, F); // Res = Num
+        2: BigNumberRoundDiv(B, A, B, F); // Res = Divisor
+      end;
+      if F <> AFlag then Exit;
+      case J of
+        0: if C.ToDec() <> AExpect then Exit;
+        1: if A.ToDec() <> AExpect then Exit;
+        2: if B.ToDec() <> AExpect then Exit;
+      end;
+    end;
+    Result := True;
+  end;
+
+begin
+  Result := False;
+  A := TCnBigNumber.Create;
+  B := TCnBigNumber.Create;
+  C := TCnBigNumber.Create;
+  try
+    // 商为 0 且需要进位：按被除数与除数是否同号决定方向
+    if not Check('-2', '3', '-1', True) then Exit;
+    if not Check('2', '-3', '-1', True) then Exit;
+    if not Check('-2', '-3', '1', True) then Exit;
+    if not Check('2', '3', '1', True) then Exit;
+
+    // 商为 0 且不需要进位
+    if not Check('-1', '4', '0', False) then Exit;
+    if not Check('1', '-4', '0', False) then Exit;
+
+    // 恰好一半，逢五必入
+    if not Check('-1', '2', '-1', True) then Exit;
+    if not Check('3', '2', '2', True) then Exit;
+    if not Check('-3', '2', '-2', True) then Exit;
+
+    // 除数为奇数：阈值是除数的一半取整后再加一
+    if not Check('-7', '5', '-1', False) then Exit;
+    if not Check('100', '-3', '-33', False) then Exit;
+    if not Check('-10049', '99', '-102', True) then Exit;
+    if not Check('10049', '-99', '-102', True) then Exit;
+    if not Check('-10049', '-99', '102', True) then Exit;
+    if not Check('-10048', '99', '-101', False) then Exit;
+    if not Check('-10098', '99', '-102', False) then Exit; // 整除
+
+    Result := True;
+  finally
+    C.Free;
+    B.Free;
+    A.Free;
+  end;
+end;
+
+function TestBigNumberNafNegative: Boolean;
+{* 覆盖 2026-12-14 审计 H1：负数原先会死循环并越过数组末尾继续写。现在正负数都返回合法的
+   非相邻形式：相邻两项不同时非零，各项与 2 的幂加权求和等于原数，入口对象不被修改，
+   且互为相反数的两个数结果逐项相反。同时固定 0 与非法宽度的返回值。 }
+var
+  A, R: TCnBigNumber;
+
+  function Check(const Value: string): Boolean;
+  var
+    Naf: TShortInts;
+    I, J: Integer;
+  begin
+    Result := False;
+    A.SetDec(Value);
+    for I := 1 to 7 do
+    begin
+      Naf := BigNumberNonAdjanceFormWidth(A, I);
+      if A.ToDec() <> Value then Exit; // 入口对象不被修改
+      if Length(Naf) = 0 then Exit;
+      R.SetZero;
+      for J := High(Naf) downto 0 do // 高位在前，逐位乘 2 累加
+      begin
+        if (J > 0) and (Naf[J] <> 0) and (Naf[J - 1] <> 0) then Exit;
+        R.ShiftLeftOne;
+        if Naf[J] > 0 then
+          R.AddWord(Naf[J])
+        else if Naf[J] < 0 then
+          R.SubWord(-Naf[J]);
+      end;
+      if R.ToDec() <> Value then Exit; // 加权求和还原原数
+    end;
+    Result := True;
+  end;
+
+  function CheckOpposite(const Value: string): Boolean;
+  var
+    P, N: TShortInts;
+    K: Integer;
+  begin
+    Result := False;
+    A.SetDec(Value);
+    P := BigNumberNonAdjanceFormWidth(A, 4);
+    A.SetDec('-' + Value);
+    N := BigNumberNonAdjanceFormWidth(A, 4);
+    if Length(P) <> Length(N) then Exit;
+    for K := 0 to High(P) do
+      if P[K] <> -N[K] then Exit;
+    Result := True;
+  end;
+
+begin
+  Result := False;
+  A := TCnBigNumber.Create;
+  R := TCnBigNumber.Create;
+  try
+    if not Check('-7') then Exit;
+    if not Check('-987654321') then Exit;
+    if not Check('-123456789012345678901234567890') then Exit;
+    if not Check('1') then Exit;
+    if not Check('7') then Exit;
+    if not Check('987654321') then Exit;
+    if not CheckOpposite('987654321') then Exit;
+    if not CheckOpposite('123456789012345678901234567890') then Exit;
+
+    // 0 与非法宽度返回空数组
+    A.SetZero;
+    if Length(BigNumberNonAdjanceFormWidth(A, 3)) <> 0 then Exit;
+    A.SetInteger(7);
+    if Length(BigNumberNonAdjanceFormWidth(A, 0)) <> 0 then Exit;
+    if Length(BigNumberNonAdjanceFormWidth(A, 8)) <> 0 then Exit;
+
+    Result := True;
+  finally
+    R.Free;
+    A.Free;
+  end;
+end;
+
+function TestBigNumberRootAlias: Boolean;
+{* 覆盖 2026-12-14 审计 M2：Root 在 Res = Num 时原先得 1，且位数稍大就不可结束。现在原地开方的
+   结果必须与独立对象一致。64 位以上的输入先在独立对象上算出参照，再做原地开方比对。 }
+var
+  A, B: TCnBigNumber;
+begin
+  Result := False;
+  A := TCnBigNumber.Create;
+  B := TCnBigNumber.Create;
+  try
+    // 65 位：原先约 2 秒后得到错误的 1
+    A.SetDec('36893488147419103231');                          // 2^65 - 1
+    if not BigNumberRoot(B, A, 3) then Exit;
+    if B.ToDec() <> '3329021' then Exit;
+    if not BigNumberRoot(A, A, 3) then Exit;
+    if BigNumberCompare(A, B) <> 0 then Exit;
+
+    // 更大的非完全幂
+    A.SetDec('10000000000000000000000000000000000000001');    // 10^40 + 1
+    if not BigNumberRoot(B, A, 5) then Exit;
+    if B.ToDec() <> '100000000' then Exit;
+    if not BigNumberRoot(A, A, 5) then Exit;
+    if BigNumberCompare(A, B) <> 0 then Exit;
+
+    A.SetDec('1000000000000000000000000000000000000000000000000000000000000');           // 10^60
+    if not BigNumberRoot(B, A, 11) then Exit;
+    if B.ToDec() <> '284803' then Exit;
+    if not BigNumberRoot(A, A, 11) then Exit;
+    if BigNumberCompare(A, B) <> 0 then Exit;
+
+    // 完全幂：结果应精确等于底数
+    A.SetDec('4371241899268725428364208289519510588539212553598950486912858825153547618526426094549436384682321156604105518810510686881926429');
+    B.SetDec('1234567890123456789');
+    if not BigNumberRoot(A, A, 7) then Exit;
+    if BigNumberCompare(A, B) <> 0 then Exit;
+
+    // 64 位以内、0 与 1
+    A.SetWord(1000);
+    if not BigNumberRoot(A, A, 3) then Exit;
+    if A.ToDec() <> '10' then Exit;
+    A.SetZero;
+    if not BigNumberRoot(A, A, 5) then Exit;
+    if not A.IsZero then Exit;
+    A.SetOne;
+    if not BigNumberRoot(A, A, 5) then Exit;
+    if not A.IsOne then Exit;
+
+    // 非法输入返回 False 且不改动原数
+    A.SetInteger(-8);
+    if BigNumberRoot(A, A, 3) then Exit;
+    if A.ToDec() <> '-8' then Exit;
+    A.SetWord(8);
+    if BigNumberRoot(A, A, 0) then Exit;
+    if BigNumberRoot(A, A, -2) then Exit;
+    if A.ToDec() <> '8' then Exit;
+
+    Result := True;
+  finally
+    B.Free;
+    A.Free;
+  end;
+end;
+
+function TestBigNumberCrtCheck: Boolean;
+{* 覆盖 2026-12-14 审计 M3：中国剩余定理在除数不互素或非正时原先返回 True 并给出无意义的结果，
+   现在必须返回 False；互素时的结果不变，负余数与除数 1 仍然支持。 }
+var
+  R, F: TCnBigNumberList;
+  RI, FI: TCnInt64List;
+  X: TCnBigNumber;
+
+  function BigCrt(const Rs, Fs: array of Int64; out Ok: Boolean): string;
+  var
+    I: Integer;
+  begin
+    R.Clear;
+    F.Clear;
+    for I := 0 to High(Rs) do
+      R.Add.SetInt64(Rs[I]);
+    for I := 0 to High(Fs) do
+      F.Add.SetInt64(Fs[I]);
+    Ok := BigNumberChineseRemainderTheorem(X, R, F);
+    Result := X.ToDec();
+  end;
+
+  function IntCrt(const Rs, Fs: array of Int64; out Ok: Boolean): string;
+  var
+    I: Integer;
+  begin
+    RI.Clear;
+    FI.Clear;
+    for I := 0 to High(Rs) do
+      RI.Add(Rs[I]);
+    for I := 0 to High(Fs) do
+      FI.Add(Fs[I]);
+    Ok := BigNumberChineseRemainderTheorem(X, RI, FI);
+    Result := X.ToDec();
+  end;
+
+  function CheckBoth(const Rs, Fs: array of Int64; WantOk: Boolean; const Want: string): Boolean;
+  var
+    Ok: Boolean;
+    S: string;
+  begin
+    Result := False;
+    S := BigCrt(Rs, Fs, Ok);
+    if Ok <> WantOk then Exit;
+    if WantOk and (S <> Want) then Exit;
+    S := IntCrt(Rs, Fs, Ok);
+    if Ok <> WantOk then Exit;
+    if WantOk and (S <> Want) then Exit;
+    Result := True;
+  end;
+
+begin
+  Result := False;
+  X := TCnBigNumber.Create;
+  R := TCnBigNumberList.Create;
+  F := TCnBigNumberList.Create;
+  RI := TCnInt64List.Create;
+  FI := TCnInt64List.Create;
+  try
+    // 互素：结果不变
+    if not CheckBoth([2, 3, 2], [3, 5, 7], True, '23') then Exit;
+    if not CheckBoth([-1, -1], [3, 5], True, '14') then Exit; // 负余数
+    if not CheckBoth([5, 2], [1, 3], True, '2') then Exit;    // 除数 1
+
+    // 不互素：无论方程组有没有解都不该返回成功
+    if not CheckBoth([3, 5], [6, 9], False, '') then Exit;    // 无解，原先得 51
+    if not CheckBoth([2, 8], [6, 9], False, '') then Exit;    // 有解 8，原先得 18
+    if not CheckBoth([2, 3], [4, 6], False, '') then Exit;    // 无解，原先得 0
+    if not CheckBoth([1, 2], [6, 10], False, '') then Exit;   // 奇偶矛盾，无解
+
+    // 除数非正
+    if not CheckBoth([1], [0], False, '') then Exit;
+    if not CheckBoth([1, 2], [5, 0], False, '') then Exit;
+    if not CheckBoth([1], [-7], False, '') then Exit;
+    if not CheckBoth([1, 2], [3, -7], False, '') then Exit;
+
+    Result := True;
+  finally
+    FI.Free;
+    RI.Free;
+    F.Free;
+    R.Free;
+    X.Free;
+  end;
+end;
+
+function TestBigNumberInitRelease: Boolean;
+{* 覆盖 2026-12-14 审计 M4：对已经分配过数据空间的对象调用 Init，原先直接丢掉旧缓冲区（泄漏）。
+   现在 Init 之后对象应归零，并且可以继续使用。旧缓冲区是否真的被释放由 heaptrc 之类的工具
+   检查（见审计工具目录 logs/fix/），这个用例只检查功能上不出回归。 }
+var
+  A: TCnBigNumber;
+  I: Integer;
+begin
+  Result := False;
+  A := TCnBigNumber.Create;
+  try
+    for I := 1 to 2000 do
+    begin
+      if not A.SetDec('123456789012345678901234567890') then Exit;
+      A.Init;
+      if not A.IsZero or A.IsNegative then Exit;
+      if A.ToDec() <> '0' then Exit;
+      if not A.SetInteger(I) then Exit;
+      if A.ToDec() <> IntToStr(I) then Exit;
+    end;
+
+    // 没有分配过数据空间的对象也可以 Init
+    A.Init;
+    A.Init;
+    if not A.IsZero then Exit;
+    Result := True;
+  finally
+    A.Free;
+  end;
+end;
+
+function TestSparseBigNumberListMergeBothNil: Boolean;
+{* 覆盖 2026-12-14 审计 M10：两个 Source 都为 nil（都表示 0）时，原先 Dest 保留旧值，做减法
+   时还会把旧值取反。现在 Dest 应被清空；只有一个 Source 为 nil 的情形保持不变。 }
+var
+  D, S: TCnSparseBigNumberList;
+begin
+  Result := False;
+  D := TCnSparseBigNumberList.Create;
+  S := TCnSparseBigNumberList.Create;
+  try
+    D.SetValues([10, 20]);
+    SparseBigNumberListMerge(D, nil, nil, True);
+    if D.Count <> 0 then Exit;
+
+    D.SetValues([10, 20]);
+    SparseBigNumberListMerge(D, nil, nil, False);
+    if D.Count <> 0 then Exit;
+
+    // 先算出一个结果，再用同一个 Dest 做 nil + nil
+    S.SetValues([1, 2]);
+    SparseBigNumberListMerge(D, S, nil, True);
+    if (D.Count <> 2) or not BigNumberEqual(D[0].Value, Int64(1)) then Exit;
+    SparseBigNumberListMerge(D, nil, nil, True);
+    if D.Count <> 0 then Exit;
+
+    // 只有一个为 nil：加法得另一个，减法得其相反数
+    S.SetValues([1, 2]);
+    SparseBigNumberListMerge(D, nil, S, True);
+    if (D.Count <> 2) or not BigNumberEqual(D[0].Value, Int64(1)) or
+       not BigNumberEqual(D[1].Value, Int64(2)) then Exit;
+    SparseBigNumberListMerge(D, nil, S, False);
+    if (D.Count <> 2) or not BigNumberEqual(D[0].Value, Int64(-1)) or
+       not BigNumberEqual(D[1].Value, Int64(-2)) then Exit;
+    SparseBigNumberListMerge(D, S, nil, False);
+    if (D.Count <> 2) or not BigNumberEqual(D[0].Value, Int64(1)) or
+       not BigNumberEqual(D[1].Value, Int64(2)) then Exit;
+
+    Result := True;
+  finally
+    S.Free;
+    D.Free;
+  end;
+end;
+
+function TestBigNumberPoolRecycleOversized: Boolean;
+{* 覆盖 2026-12-14 审计 M5：对象池原先把数据空间很大的对象也留在池里，一次大数运算之后内存常驻，
+   之后借用它的小数运算也慢得多。现在数据空间超过单元内部上限（若干 KB）的对象归还时直接销毁；
+   不超过的仍然保留，下次取出的就是刚才那个对象。 }
+var
+  Pool: TCnBigNumberPool;
+  N, M: TCnBigNumber;
+begin
+  Result := False;
+  Pool := TCnBigNumberPool.Create;
+  try
+    // 数据空间不大的对象：归还后留在池里，再取出的是同一个对象，内容已清零
+    N := Pool.Obtain;
+    N.SetWord(123);
+    Pool.Recycle(N);
+    if Pool.Count <> 1 then Exit;
+    M := Pool.Obtain;
+    if (M <> N) or not M.IsZero then Exit;
+
+    // 数据空间超过上限的对象：这里用 131072 个元素（32 位元素下也有 512 KB），归还后池里不再有它。
+    // 注意归还之后不能再碰这个对象，更不能归还第二次
+    BigNumberWordExpand(M, 131072);
+    M.SetOne;
+    Pool.Recycle(M);
+    if Pool.Count <> 0 then Exit;
+
+    // 之后池照常可用，归还 nil 没有影响
+    M := Pool.Obtain;
+    if (M = nil) or not M.IsZero then Exit;
+    M.SetWord(5);
+    Pool.Recycle(M);
+    Pool.Recycle(nil);
+    if Pool.Count <> 1 then Exit;
+
+    Result := True;
+  finally
+    Pool.Free; // 池自己释放还保留着的对象
+  end;
+end;
+
 // 十六进制串转 64 位无符号整数，供下面对拍用例解析期望位模式
 function FloatTestHexToUInt64(const S: string): TUInt64;
 var
@@ -14318,7 +14754,6 @@ begin
     A.Free;
   end;
 end;
-
 
 // ============================== BigRational ==================================
 
