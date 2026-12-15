@@ -3515,6 +3515,16 @@ end;
 
 procedure TCnBigDecimalPool.Recycle(Num: TCnBigDecimal);
 begin
+  if Num = nil then
+    Exit;
+
+  if not BigNumberCanRecycle(Num.FValue) then
+  begin
+    // 内部数据空间过大的对象不回池，析构时会擦除并释放数据
+    Num.Free;
+    Exit;
+  end;
+
   inherited Recycle(Num);
 end;
 
@@ -5205,6 +5215,16 @@ end;
 
 procedure TCnBigBinaryPool.Recycle(Num: TCnBigBinary);
 begin
+  if Num = nil then
+    Exit;
+
+  if not BigNumberCanRecycle(Num.FValue) then
+  begin
+    // 内部数据空间过大的对象不回池，析构时会擦除并释放数据
+    Num.Free;
+    Exit;
+  end;
+
   inherited Recycle(Num);
 end;
 

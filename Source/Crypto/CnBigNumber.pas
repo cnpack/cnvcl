@@ -1250,6 +1250,16 @@ function BigNumberGetWordsCount(Num: TCnBigNumber): Integer;
    返回值：Integer                        - 返回有效元素数
 }
 
+function BigNumberCanRecycle(Num: TCnBigNumber): Boolean;
+{* 判断大数对象的数据空间是否小到可以归还对象池复用。
+   超限的对象不回池而直接销毁，以免长期占用大量内存并拖慢清零。
+
+   参数：
+     Num: TCnBigNumber                    - 待判断的大数对象
+
+   返回值：Boolean                        - 返回是否可复用
+}
+
 function BigNumberGetTenPrecision(Num: TCnBigNumber): Integer;
 {* 返回一个大数对象里的大数有多少个有效十进制位数。
 
@@ -3315,6 +3325,12 @@ end;
 function BigNumberGetWordsCount(Num: TCnBigNumber): Integer;
 begin
   Result := Num.FTop;
+end;
+
+function BigNumberCanRecycle(Num: TCnBigNumber): Boolean;
+begin
+  Result := (Num <> nil) and
+    (Num.FDMax <= CN_POOL_RECYCLE_MAX_BYTES div SizeOf(TCnBigNumberElement));
 end;
 
 function BigNumberGetTenPrecision(Num: TCnBigNumber): Integer;
@@ -12830,7 +12846,7 @@ begin
   if Num = nil then
     Exit;
 
-  if Num.FDMax > CN_POOL_RECYCLE_MAX_BYTES div SizeOf(TCnBigNumberElement) then
+  if not BigNumberCanRecycle(Num) then
   begin
     // 数据空间过大的对象不回池。析构函数里同样会先擦除数据空间
     Num.Free;
