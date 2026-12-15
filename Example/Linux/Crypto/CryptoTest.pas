@@ -659,7 +659,7 @@ function TestMD5Update: Boolean;
 // ================================ SHA1 =======================================
 
 function TestSHA1: Boolean;
-function TestSHA1HMac: Boolean;
+function TestSHA1Hmac: Boolean;
 function TestSHA1Update: Boolean;
 
 // ================================ SHA2 =======================================
@@ -863,7 +863,7 @@ function TestSM2CollaborativeSignInvalidComponent: Boolean;
 // ================================ SM3 ========================================
 
 function TestSM3: Boolean;
-function TestSM3HMac: Boolean;
+function TestSM3Hmac: Boolean;
 function TestSM3Update: Boolean;
 function TestSM3UpdateByteByByte: Boolean;
 
@@ -2151,10 +2151,10 @@ begin
   MyAssert(TestUtf8, 'TestUtf8');
   MyAssert(TestStringReplace, 'TestStringReplace');
   MyAssert(TestStringBuilder, 'TestStringBuilder');
-  MyAssert(TestStringBuilderAnsiModeToString, 'TestStringBuilderAnsiModeToString');
-  MyAssert(TestStringBuilderAppendModeMismatch, 'TestStringBuilderAppendModeMismatch');
   MyAssert(TestAnsiStringListDelimitedText, 'TestAnsiStringListDelimitedText');
   MyAssert(TestAnsiStringsNameValueByteIndex, 'TestAnsiStringsNameValueByteIndex');
+  MyAssert(TestStringBuilderAnsiModeToString, 'TestStringBuilderAnsiModeToString');
+  MyAssert(TestStringBuilderAppendModeMismatch, 'TestStringBuilderAppendModeMismatch');
   MyAssert(TestFastPositionBadCharRule, 'TestFastPositionBadCharRule');
   MyAssert(TestWideStringListSaveUtf8, 'TestWideStringListSaveUtf8');
   MyAssert(TestGetCharLengthUtf8Truncated, 'TestGetCharLengthUtf8Truncated');
@@ -2289,9 +2289,9 @@ begin
   MyAssert(TestBigNumberDec, 'TestBigNumberDec');
   MyAssert(TestBigNumberConstTimeEqual, 'TestBigNumberConstTimeEqual');
   MyAssert(TestBigNumberExpandWord, 'TestBigNumberExpandWord');
-  MyAssert(TestBigNumberModWord, 'TestBigNumberModWord');
   MyAssert(TestBigNumberMulWord, 'TestBigNumberMulWord');
   MyAssert(TestBigNumberMulKaratsuba, 'TestBigNumberMulKaratsuba');
+  MyAssert(TestBigNumberModWord, 'TestBigNumberModWord');
   MyAssert(TestBigNumberDivWord, 'TestBigNumberDivWord');
   MyAssert(TestBigNumberUnsignedAdd, 'TestBigNumberUnsignedAdd');
   MyAssert(TestBigNumberPowerMod, 'TestBigNumberPowerMod');
@@ -2317,13 +2317,13 @@ begin
   MyAssert(TestBigNumberAKSCarmichaelNumbers, 'TestBigNumberAKSCarmichaelNumbers');
   MyAssert(TestBigNumberBPSWIsPrime, 'TestBigNumberBPSWIsPrime');
   MyAssert(TestBigNumberBPSWPerfectSquareLoop, 'TestBigNumberBPSWPerfectSquareLoop');
-  MyAssert(TestBigNumberRandRangeDistribution, 'TestBigNumberRandRangeDistribution');
   MyAssert(TestBigNumberRandBytesReuse, 'TestBigNumberRandBytesReuse');
+  MyAssert(TestBigNumberShiftMinInteger, 'TestBigNumberShiftMinInteger');
+  MyAssert(TestBigNumberRandRangeDistribution, 'TestBigNumberRandRangeDistribution');
   MyAssert(TestBigNumberKeepLowBits, 'TestBigNumberKeepLowBits');
   MyAssert(TestBigNumberMontgomery, 'TestBigNumberMontgomery');
   MyAssert(TestBigNumberMontgomeryPowerMod, 'TestBigNumberMontgomeryPowerMod');
   MyAssert(TestBigNumberLoadSaveMem, 'TestBigNumberLoadSaveMem');
-  MyAssert(TestBigNumberShiftMinInteger, 'TestBigNumberShiftMinInteger');
   MyAssert(TestBigNumberListLoadSaveMem, 'TestBigNumberListLoadSaveMem');
   MyAssert(TestBigNumberNonNegativeModAlias, 'TestBigNumberNonNegativeModAlias');
   MyAssert(TestBigNumberSetInteger, 'TestBigNumberSetInteger');
@@ -2356,6 +2356,12 @@ begin
   MyAssert(TestBigRationalReduce, 'TestBigRationalReduce');
   MyAssert(TestBigRationalNegReciprocal, 'TestBigRationalNegReciprocal');
   MyAssert(TestBigRationalSetString, 'TestBigRationalSetString');
+  MyAssert(TestBigRationalLoadSaveMem, 'TestBigRationalLoadSaveMem');
+  MyAssert(TestBigRationalListLoadSaveMem, 'TestBigRationalListLoadSaveMem');
+  MyAssert(TestBigRationalCompareNegDenominator, 'TestBigRationalCompareNegDenominator');
+  MyAssert(TestBigRationalAddCompareNegOneDenominator, 'TestBigRationalAddCompareNegOneDenominator');
+  MyAssert(TestBigRationalSetFloatTrailingZeros, 'TestBigRationalSetFloatTrailingZeros');
+  MyAssert(TestBigRationalZeroNegDenominator, 'TestBigRationalZeroNegDenominator');
   MyAssert(TestBigRationalSetStringMalformed, 'TestBigRationalSetStringMalformed');
   MyAssert(TestBigRationalLoadFromMemZeroDenominator, 'TestBigRationalLoadFromMemZeroDenominator');
   MyAssert(TestBigRationalSetValueReduce, 'TestBigRationalSetValueReduce');
@@ -2364,12 +2370,6 @@ begin
   MyAssert(TestBigRationalSetFloatDigits, 'TestBigRationalSetFloatDigits');
   MyAssert(TestBigRationalToDecNoNegativeZero, 'TestBigRationalToDecNoNegativeZero');
   MyAssert(TestBigRationalSetStringGrammar, 'TestBigRationalSetStringGrammar');
-  MyAssert(TestBigRationalLoadSaveMem, 'TestBigRationalLoadSaveMem');
-  MyAssert(TestBigRationalListLoadSaveMem, 'TestBigRationalListLoadSaveMem');
-  MyAssert(TestBigRationalCompareNegDenominator, 'TestBigRationalCompareNegDenominator');
-  MyAssert(TestBigRationalAddCompareNegOneDenominator, 'TestBigRationalAddCompareNegOneDenominator');
-  MyAssert(TestBigRationalSetFloatTrailingZeros, 'TestBigRationalSetFloatTrailingZeros');
-  MyAssert(TestBigRationalZeroNegDenominator, 'TestBigRationalZeroNegDenominator');
 
 // ============================== Matrix =======================================
 
@@ -2428,11 +2428,11 @@ begin
   MyAssert(TestUInt128ShiftMinInteger, 'TestUInt128ShiftMinInteger');
   MyAssert(TestInt128CompareNegative, 'TestInt128CompareNegative');
   MyAssert(TestInt128DivModNegExact, 'TestInt128DivModNegExact');
-  MyAssert(TestUInt128AddWordCarry, 'TestUInt128AddWordCarry');
   MyAssert(TestInt128AddNegWord, 'TestInt128AddNegWord');
   MyAssert(TestInt128SubNegWord, 'TestInt128SubNegWord');
   MyAssert(TestInt128DivModSmallRemainder, 'TestInt128DivModSmallRemainder');
   MyAssert(TestInt128MulAliasNegative, 'TestInt128MulAliasNegative');
+  MyAssert(TestUInt128AddWordCarry, 'TestUInt128AddWordCarry');
   MyAssert(TestInt128DivModAliasRemainder, 'TestInt128DivModAliasRemainder');
   MyAssert(TestInt128EqualInt64Neg, 'TestInt128EqualInt64Neg');
   MyAssert(TestInt128ToHexMin, 'TestInt128ToHexMin');
@@ -2531,7 +2531,7 @@ begin
   MyAssert(TestQREncoderNumericMode, 'TestQREncoderNumericMode');
   MyAssert(TestQREncoderAlphanumericMode, 'TestQREncoderAlphanumericMode');
   MyAssert(TestQREncoderByteMode, 'TestQREncoderByteMode');
-  MyAssert(TestQREncoderTextMatrix, 'TestQREncoderMaskPatterns');
+  MyAssert(TestQREncoderTextMatrix, 'TestQREncoderTextMatrix');
   MyAssert(TestQRDecoderData, 'TestQRDecoderData');
   MyAssert(TestQRVersionInfoRoundTrip, 'TestQRVersionInfoRoundTrip');
   MyAssert(TestQROversizeTextRaises, 'TestQROversizeTextRaises');
@@ -2567,8 +2567,8 @@ begin
   MyAssert(TestBigNumberPolynomialGaloisFactorCantorZassenhaus, 'TestBigNumberPolynomialGaloisFactorCantorZassenhaus');
   MyAssert(TestBigNumberPolynomialGaloisPowerBarrett, 'TestBigNumberPolynomialGaloisPowerBarrett');
   MyAssert(TestBigNumberPolynomialGaloisPowerWindowed, 'TestBigNumberPolynomialGaloisPowerWindowed');
-  MyAssert(TestBigNumberPolynomialGaloisHalfGcd, 'TestBigNumberPolynomialGaloisHalfGcd');
   MyAssert(TestBigNumberPolynomialGaloisDivWord, 'TestBigNumberPolynomialGaloisDivWord');
+  MyAssert(TestBigNumberPolynomialGaloisHalfGcd, 'TestBigNumberPolynomialGaloisHalfGcd');
   MyAssert(TestBigNumberPolynomialLoadSaveMem, 'TestBigNumberPolynomialLoadSaveMem');
   MyAssert(TestBigNumberRationalPolynomialLoadSaveMem, 'TestBigNumberRationalPolynomialLoadSaveMem');
   MyAssert(TestBigNumberPolynomialListLoadSaveMem, 'TestBigNumberPolynomialListLoadSaveMem');
@@ -28745,7 +28745,7 @@ begin
   Result := DataToHex(@Dig[0], SizeOf(TCnSHA1Digest)) = 'B5AABEB0804C505196FE7CC5BBD5E298DA9D6C99';
 end;
 
-function TestSHA1HMac: Boolean;
+function TestSHA1Hmac: Boolean;
 var
   S: AnsiString;
   Dig: TCnSHA1Digest;
@@ -33237,7 +33237,7 @@ begin
   Result := DataToHex(@Dig[0], SizeOf(TCnSM3Digest)) = '3E956CABBF6D874D00F9CCF2C993C7BDDBC5AEF373C2D5E7BFA99B847289653F';
 end;
 
-function TestSM3HMac: Boolean;
+function TestSM3Hmac: Boolean;
 var
   S: AnsiString;
   Dig: TCnSM3Digest;
