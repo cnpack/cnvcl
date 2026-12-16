@@ -31,7 +31,15 @@ unit CnInt128;
 * 开发平台：PWinXP + Delphi 5.0
 * 兼容测试：PWin9X/2000/XP + Delphi 5/6/7 XE 2
 * 本 地 化：该单元中的字符串均符合本地化处理方式
-* 修改记录：2026.10.17 V1.2
+* 修改记录：2026.12.16 V1.3
+*               StrToInt128/StrToUInt128 补上末位加法的溢出判断，修复幅度不小于
+*               2^128 的十进制字面量被静默回绕后接受的问题
+*               UInt128Mul 判断高 128 位是否非零时改用 <> 0，修复没有 UInt64 的
+*               旧编译器上 TUInt64 为 Int64 而造成的乘法溢出漏报
+*               Int128IsBitSet/UInt128IsBitSet 补上位号范围检查，越界位号视为 0
+*               Int128Negate/Int128Mul/UInt128Mul/Int128DivMod 先裁决再写输出参数，
+*               抛溢出异常时输出参数保持原值
+*           2026.10.17 V1.2
 *               Int128Mul 按补码位型取幅度并做终局裁决，修复 SZ_MIN×1/×0
 *               误抛与合法乘积 -2^127 被误判溢出；Int128DivMod 补 SZ_MIN
 *               折算分支（|SZ_MIN|=MAX+1）与 SZ_MIN 除数分支（商 0 余 A），
@@ -186,7 +194,7 @@ procedure Int128Sub(var R: TCnInt128; var A: TCnInt128; V: Int64); overload;
 }
 
 procedure Int128Mul(var R: TCnInt128; var A: TCnInt128; var B: TCnInt128);
-{* 128 位有符号整数相乘，有溢出则抛异常（暂时未实现 UInt128 的 ResHi 参数机制）。R、A、B 可以相同。
+{* 128 位有符号整数相乘，有溢出则抛异常（暂时未实现 UInt128 的 ResHi 参数机制），此时 R 保持不变。R、A、B 可以相同。
 
    参数：
      var R: TCnInt128                     - 积
@@ -284,7 +292,7 @@ procedure Int128Xor(var R: TCnInt128; var A: TCnInt128; var B: TCnInt128);
 }
 
 procedure Int128Negate(var N: TCnInt128);
-{* 将一 128 位有符号整数置为其相反数，注意当最小的 Int128 负值时会产生溢出异常。
+{* 将一 128 位有符号整数置为其相反数，注意当最小的 Int128 负值时会产生溢出异常，此时 N 保持不变。
 
    参数：
      var N: TCnInt128                     - 待取负值的 128 位有符号整数
@@ -322,7 +330,7 @@ procedure Int128ClearBit(var N: TCnInt128; Bit: Integer);
 }
 
 function Int128IsBitSet(var N: TCnInt128; Bit: Integer): Boolean;
-{* 返回一 128 位有符号整数的某一位是否是 1，Bit 从 0 到 127
+{* 返回一 128 位有符号整数的某一位是否是 1，Bit 从 0 到 127，越界位号视为 0。
 
    参数：
      var N: TCnInt128                     - 待计算的 128 位有符号整数
@@ -492,7 +500,7 @@ procedure UInt128Sub(var R: TCnUInt128; var A: TCnUInt128; var B: TCnUInt128);
 
 procedure UInt128Mul(var R: TCnUInt128; var A: TCnUInt128; var B: TCnUInt128; ResHi: PCnUInt128 = nil);
 {* 128 位无符号整数相乘，有溢出则超过 128 位的放 ResHi 中。
-   ResHi 如传 nil 且溢出则抛异常。R、A、B 可以相同。
+   ResHi 如传 nil 且溢出则抛异常，此时 R 保持不变。R、A、B 可以相同。
 
    参数：
      var R: TCnUInt128                    - 积
@@ -620,7 +628,7 @@ procedure UInt128ClearBit(var N: TCnUInt128; Bit: Integer);
 }
 
 function UInt128IsBitSet(var N: TCnUInt128; Bit: Integer): Boolean;
-{* 返回一 128 位无符号整数的某一位是否是 0，Bit 从 0 到 127。
+{* 返回一 128 位无符号整数的某一位是否是 1，Bit 从 0 到 127，越界位号视为 0。
 
    参数：
      var N: TCnUInt128                    - 待计算的 128 位无符号整数
@@ -832,7 +840,7 @@ end;
 
 procedure Int128Mul(var R, A, B: TCnInt128);
 var
-  AA, BB: TCnInt128;
+  AA, BB, P: TCnInt128;
   N1, N2: Boolean;
 begin
   N1 := Int128IsNegative(A);
@@ -849,19 +857,24 @@ begin
   if N2 and not ((BB.Hi64 = CN_MIN_INT64) and (BB.Lo64 = 0)) then
     Int128Negate(BB);
 
-  UInt128Mul(TCnUInt128(R), TCnUInt128(AA), TCnUInt128(BB));
+  // 乘积先放在本地变量里，溢出裁决通过后才写 R，抛异常时 R 保持原值
+  UInt128Mul(TCnUInt128(P), TCnUInt128(AA), TCnUInt128(BB));
 
   // 乘积位型为负说明幅度不小于 2^127：仅当结果应为负且幅度恰为 2^127 时合法
   //（此时位型已是 SZ_MIN，无需再取反），否则为溢出
-  if Int128IsNegative(R) then
+  if Int128IsNegative(P) then
   begin
-    if (N1 <> N2) and (R.Hi64 = CN_MIN_INT64) and (R.Lo64 = 0) then
-      Exit; // 乘积恰为 -2^127，即 SZ_MIN，合法
+    if (N1 <> N2) and (P.Hi64 = CN_MIN_INT64) and (P.Lo64 = 0) then
+    begin
+      Int128Copy(R, P); // 乘积恰为 -2^127，即 SZ_MIN，合法
+      Exit;
+    end;
     raise EIntOverflow.Create(SCnErrorInt128MulOverflow);
   end;
 
   if N1 <> N2 then // 只要有一个变过
-    Int128Negate(R);
+    Int128Negate(P);
+  Int128Copy(R, P);
 end;
 
 procedure Int128DivMod(var A, B, R, M: TCnInt128);
@@ -869,6 +882,7 @@ var
   Sft: Integer;
   One: TCnInt128;
   AA, BB: TCnInt128;
+  Q, W: TCnInt128;
   NA, NB: Boolean;
 begin
   if Int128IsZero(B) then
@@ -900,25 +914,28 @@ begin
       Int128Negate(BB); // BB = |B|，此处 B 非 SZ_MIN，可安全取反
     AA.Lo64 := not 0;
     AA.Hi64 := not CN_MIN_INT64; // AA = MAX = |SZ_MIN| - 1
-    Int128DivMod(AA, BB, R, M);  // R = MAX div |B|，M = MAX mod |B|
+    // 中间结果先放本地变量 Q、W，溢出裁决通过后才写 R、M，抛异常时二者保持原值
+    Int128DivMod(AA, BB, Q, W);  // Q = MAX div |B|，W = MAX mod |B|
     Int128Set(One, 1);
-    Int128Add(M, M, One);        // |SZ_MIN| = |B| * R + (M + 1)
-    if Int128Compare(M, BB) >= 0 then
+    Int128Add(W, W, One);        // |SZ_MIN| = |B| * Q + (W + 1)
+    if Int128Compare(W, BB) >= 0 then
     begin
-      Int128SetZero(M);          // M + 1 恰等于 |B|，商进位
-      Int128Add(R, R, One);
+      Int128SetZero(W);          // W + 1 恰等于 |B|，商进位
+      Int128Add(Q, Q, One);
     end;
     // 商幅度可能恰为 2^127（如 SZ_MIN div ±1）：负商位型已是 SZ_MIN 免取反，
     // 正商超出可表示范围则溢出
     if NB then
     begin
-      if (R.Hi64 = CN_MIN_INT64) and (R.Lo64 = 0) then
+      if (Q.Hi64 = CN_MIN_INT64) and (Q.Lo64 = 0) then
         raise EIntOverflow.Create(SCnErrorInt128NegateOverflow);
     end
-    else if not ((R.Hi64 = CN_MIN_INT64) and (R.Lo64 = 0)) then
-      Int128Negate(R);           // 被除数为负：除数为正则商为负
-    if not Int128IsZero(M) then
-      Int128Negate(M);           // 余数符号跟随被除数（负）
+    else if not ((Q.Hi64 = CN_MIN_INT64) and (Q.Lo64 = 0)) then
+      Int128Negate(Q);           // 被除数为负：除数为正则商为负
+    if not Int128IsZero(W) then
+      Int128Negate(W);           // 余数符号跟随被除数（负）
+    Int128Copy(R, Q);
+    Int128Copy(M, W);
     Exit;
   end;
 
@@ -1038,6 +1055,10 @@ procedure Int128Negate(var N: TCnInt128);
 var
   C: Integer;
 begin
+  // SZ_MIN 取负溢出。先裁决再改写，抛异常时 N 保持原值
+  if (N.Hi64 = CN_MIN_INT64) and (N.Lo64 = 0) then
+    raise EIntOverflow.Create(SCnErrorInt128NegateOverflow);
+
   // 全部求反然后总体加一
   N.Lo64 := not N.Lo64;
   N.Hi64 := not N.Hi64;
@@ -1100,6 +1121,14 @@ end;
 
 function Int128IsBitSet(var N: TCnInt128; Bit: Integer): Boolean;
 begin
+  // 越界位号一律视为 0，与置位 / 清位函数的处理一致。不检查的话，
+  // 移位量会被 CPU 按 64 取模，读到别的位
+  if (Bit < 0) or (Bit >= 128) then
+  begin
+    Result := False;
+    Exit;
+  end;
+
   if Bit > 63 then
     Result := GetUInt64BitSet(N.Hi64, Bit - 64)
   else
@@ -1284,6 +1313,8 @@ begin
       UInt128Mul(Mag, Mag, Ten);
       UInt128Set(T, Ord(S[I]) - Ord('0'));
       UInt128Add(Mag, Mag, T);
+      if UInt128Compare(Mag, T) < 0 then // 无符号加法溢出后，和必小于加数
+        raise EIntOverflow.Create(SCnErrorInt128ParseOverflow);
     end
     else if (I = 1) and (S[I] = '-') then
       Neg := True
@@ -1377,6 +1408,7 @@ procedure UInt128Mul(var R, A, B: TCnUInt128; ResHi: PCnUInt128);
 var
   R0, R1, R2, R3, Lo, T: TCnUInt128;
   C1, C2: Integer;
+  HasHi: Boolean;
 begin
   UInt64MulUInt64(A.Lo64, B.Lo64, R0.Lo64, R0.Hi64); //       0       0   | R0.Hi64 R0.Lo64
   UInt64MulUInt64(A.Hi64, B.Lo64, R1.Lo64, R1.Hi64); //       0   R1.Hi64 | R1.Lo64    0
@@ -1390,17 +1422,24 @@ begin
   T.Hi64 := R2.Lo64;
   UInt128AddC(Lo, Lo, T, C2);
 
+  // 高 128 位是否非零。不能写成 > 0：没有 UInt64 的旧编译器上 TUInt64 是 Int64，
+  // 那样最高位为 1 的高位会被判成 0，乘法溢出被静默截断
+  HasHi := (C1 > 0) or (C2 > 0) or (R1.Hi64 <> 0) or (R2.Hi64 <> 0) or
+    (R3.Lo64 <> 0) or (R3.Hi64 <> 0);
+
+  // 有溢出而外界没提供存放位置就抛异常。先裁决再写 R、ResHi^，抛异常时二者保持原值
+  if HasHi and (ResHi = nil) then
+    raise EIntOverflow.Create(SCnErrorUint128MulOverflow);
+
   // 无论是否溢出，都要给调用方一个确定的高 128 位；此时 A、B 已读完，不怕别名
   if ResHi <> nil then
     UInt128SetZero(ResHi^);
 
   UInt128Copy(R, Lo); // 低 128 位结果
 
-  if (C1 > 0) or (C2 > 0) or (R1.Hi64 > 0) or (R2.Hi64 > 0) or (R3.Lo64 > 0) or (R3.Hi64 > 0) then
+  if HasHi then
   begin
-    // 有溢出，溢出的值要放 ResHi^ 中，如果外界没提供，就抛异常
-    if ResHi = nil then
-      raise EIntOverflow.Create(SCnErrorUint128MulOverflow);
+    // 有溢出，溢出的值要放 ResHi^ 中
 
     T.Hi64 := 0;
     T.Lo64 := R1.Hi64;
@@ -1631,6 +1670,14 @@ end;
 
 function UInt128IsBitSet(var N: TCnUInt128; Bit: Integer): Boolean;
 begin
+  // 越界位号一律视为 0，与置位 / 清位函数的处理一致。不检查的话，
+  // 移位量会被 CPU 按 64 取模，读到别的位
+  if (Bit < 0) or (Bit >= 128) then
+  begin
+    Result := False;
+    Exit;
+  end;
+
   if Bit > 63 then
     Result := GetUInt64BitSet(N.Hi64, Bit - 64)
   else
@@ -1765,6 +1812,8 @@ begin
       UInt128Mul(Result, Result, Ten);
       UInt128Set(T, Ord(S[I]) - Ord('0'));
       UInt128Add(Result, Result, T);
+      if UInt128Compare(Result, T) < 0 then // 无符号加法溢出后，和必小于加数
+        raise EIntOverflow.Create(SCnErrorInt128ParseOverflow);
     end
     else
       raise EConvertError.CreateFmt(SInvalidInteger, [S[I]]);

@@ -412,6 +412,10 @@ function TestInt128MulSzMin: Boolean;
 function TestInt128DivModSzMin: Boolean;
 function TestInt128ParseSzMin: Boolean;
 function TestInt128ParseOverflow: Boolean;
+function TestInt128ParseDecTailOverflow: Boolean;
+function TestUInt128MulHiOverflow: Boolean;
+function TestInt128IsBitSetOutOfRange: Boolean;
+function TestInt128OverflowKeepsOutput: Boolean;
 
 // ===============================  Math =======================================
 
@@ -2440,6 +2444,10 @@ begin
   MyAssert(TestInt128DivModSzMin, 'TestInt128DivModSzMin');
   MyAssert(TestInt128ParseSzMin, 'TestInt128ParseSzMin');
   MyAssert(TestInt128ParseOverflow, 'TestInt128ParseOverflow');
+  MyAssert(TestInt128ParseDecTailOverflow, 'TestInt128ParseDecTailOverflow');
+  MyAssert(TestUInt128MulHiOverflow, 'TestUInt128MulHiOverflow');
+  MyAssert(TestInt128IsBitSetOutOfRange, 'TestInt128IsBitSetOutOfRange');
+  MyAssert(TestInt128OverflowKeepsOutput, 'TestInt128OverflowKeepsOutput');
 
 // ===============================  Math =======================================
 
@@ -17861,6 +17869,209 @@ begin
       OK := True;
   end;
   if not OK then Exit;
+  Result := True;
+end;
+
+function TestInt128ParseDecTailOverflow: Boolean;
+var
+  U: TCnUInt128;
+  OK: Boolean;
+
+  // 无符号解析应当抛 EIntOverflow，不得静默回绕
+  function UOver(const S: string): Boolean;
+  var
+    V: TCnUInt128;
+  begin
+    Result := False;
+    try
+      V := StrToUInt128(S);
+    except
+      on EIntOverflow do
+        Result := True;
+    end;
+  end;
+
+  // 有符号解析应当抛 EIntOverflow，不得静默回绕
+  function IOver(const S: string): Boolean;
+  var
+    V: TCnInt128;
+  begin
+    Result := False;
+    try
+      V := StrToInt128(S);
+    except
+      on EIntOverflow do
+        Result := True;
+    end;
+  end;
+
+begin
+  // D1：十进制解析只检测了乘法溢出，末位的加法不检测。前缀恰为 floor(MAX / 10)、
+  // 下一位是 6..9 的字面量在加法处回绕成很小的值，之后跟多少位都不再报错。
+  Result := False;
+  if not UOver('340282366920938463463374607431768211456') then Exit; // 2^128
+  if not UOver('340282366920938463463374607431768211459') then Exit; // 2^128 + 3
+  if not UOver('3402823669209384634633746074317682114575') then Exit;
+  if not IOver('-340282366920938463463374607431768211456') then Exit; // -2^128
+  if not IOver('3402823669209384634633746074317682114560') then Exit; // 10 * 2^128
+  // 对照：上界本身仍可解析，十六进制的 2^128 原本就会报错
+  U := StrToUInt128(SCN_MAX_UINT128);
+  if UInt128ToStr(U) <> SCN_MAX_UINT128 then Exit;
+  OK := False;
+  try
+    U := HexToUInt128('100000000000000000000000000000000'); // 2^128
+  except
+    on EIntOverflow do
+      OK := True;
+  end;
+  if not OK then Exit;
+  Result := True;
+end;
+
+function TestUInt128MulHiOverflow: Boolean;
+var
+  A, B, R, H: TCnUInt128;
+  IA, IB, IR: TCnInt128;
+  OK: Boolean;
+begin
+  // D2：UInt128Mul 用 > 0 判断高 128 位是否非零。没有 UInt64 的旧编译器上 TUInt64 是
+  // Int64，这个判断对最高位为 1 的高位恒为 False，乘法溢出被静默截断、ResHi^ 留成 0；
+  // Int128Mul 经由它，同样漏报。修复前的行为只在 Delphi 7 及更早版本上编译才能复现。
+  Result := False;
+  UInt128Set(A, TUInt64($8000000000000002), 0);
+  UInt128Set(B, 1, TUInt64(-1));
+  OK := False;
+  try
+    UInt128Mul(R, A, B, nil); // 高 128 位是 $8000000000000001，应抛
+  except
+    on EIntOverflow do
+      OK := True;
+  end;
+  if not OK then Exit;
+  UInt128SetZero(H);
+  UInt128Mul(R, A, B, @H);
+  if (H.Hi64 <> 0) or (H.Lo64 <> TUInt64($8000000000000001)) then Exit;
+  if (R.Hi64 <> TUInt64($7FFFFFFFFFFFFFFE)) or
+    (R.Lo64 <> TUInt64($8000000000000002)) then Exit;
+  // MAX * MAX = (MAX - 1) * 2^128 + 1
+  UInt128Set(A, TUInt64(-1), TUInt64(-1));
+  UInt128Mul(R, A, A, @H);
+  if (H.Hi64 <> TUInt64(-1)) or (H.Lo64 <> TUInt64(-2)) or
+    (R.Hi64 <> 0) or (R.Lo64 <> 1) then Exit;
+
+  Int128Set(IA, 0, Low(Int64)); // SZ_MIN
+  Int128Set(IB, 0, 1);          // 2^64
+  OK := False;
+  try
+    Int128Mul(IR, IA, IB); // SZ_MIN * 2^64 应抛
+  except
+    on EIntOverflow do
+      OK := True;
+  end;
+  if not OK then Exit;
+  // 对照：SZ_MIN * 1 = SZ_MIN，不溢出
+  Int128Set(IB, 1);
+  Int128Mul(IR, IA, IB);
+  if Int128ToStr(IR) <> SCN_MIN_INT128 then Exit;
+  Result := True;
+end;
+
+function TestInt128IsBitSetOutOfRange: Boolean;
+var
+  N: TCnInt128;
+  U: TCnUInt128;
+begin
+  // D3：读位函数没有位号范围检查，越界位号经 1 shl Index 取模后读到别的位（-64 读到第 0 位、
+  // 128 读到第 64 位），与置位 / 清位函数对越界位号的处理不一致。
+  Result := False;
+  Int128Set(N, 1, 0); // 只有第 0 位是 1
+  if not Int128IsBitSet(N, 0) then Exit;
+  if Int128IsBitSet(N, 1) then Exit;
+  if Int128IsBitSet(N, -64) then Exit;
+  if Int128IsBitSet(N, -1) then Exit;
+  if Int128IsBitSet(N, 128) then Exit;
+  if Int128IsBitSet(N, 192) then Exit;
+  if Int128IsBitSet(N, 2147483647) then Exit;
+  Int128Set(N, 0, 1); // 只有第 64 位是 1
+  if not Int128IsBitSet(N, 64) then Exit;
+  if Int128IsBitSet(N, 127) then Exit;
+  if Int128IsBitSet(N, 128) then Exit;
+  UInt128Set(U, 1, 0);
+  if not UInt128IsBitSet(U, 0) then Exit;
+  if UInt128IsBitSet(U, -64) then Exit;
+  if UInt128IsBitSet(U, 256) then Exit;
+  UInt128Set(U, 0, 1);
+  if UInt128IsBitSet(U, 256) then Exit;
+  Result := True;
+end;
+
+function TestInt128OverflowKeepsOutput: Boolean;
+var
+  N, A, B, R, M: TCnInt128;
+  U, W: TCnUInt128;
+  OK: Boolean;
+begin
+  // D4：溢出抛异常时输出参数已被改写。Int128Negate 对 SZ_MIN 先取反加一再裁决；UInt128Mul、
+  // Int128Mul 先写 R 再裁决；Int128DivMod 在 SZ_MIN div -1 时同样先写了商和余数。
+  Result := False;
+  Int128Set(N, 0, Low(Int64)); // SZ_MIN
+  OK := False;
+  try
+    Int128Negate(N);
+  except
+    on EIntOverflow do
+      OK := True;
+  end;
+  if not OK then Exit;
+  if (N.Lo64 <> 0) or (N.Hi64 <> Low(Int64)) then Exit; // 抛异常后仍是 SZ_MIN
+
+  Int128Set(A, 0, Low(Int64));
+  Int128Set(B, -1, -1);
+  Int128Set(R, $1234567890ABCDEF, $0123456789ABCDEF);
+  OK := False;
+  try
+    Int128Mul(R, A, B); // SZ_MIN * -1 = +2^127，应抛
+  except
+    on EIntOverflow do
+      OK := True;
+  end;
+  if not OK then Exit;
+  if (R.Lo64 <> $1234567890ABCDEF) or (R.Hi64 <> $0123456789ABCDEF) then Exit;
+
+  UInt128Set(U, TUInt64(-1), TUInt64(-1));
+  UInt128Set(W, TUInt64($0123456789ABCDEF), TUInt64($0EDCBA9876543210));
+  OK := False;
+  try
+    UInt128Mul(W, U, U, nil); // MAX * MAX 而没给 ResHi，应抛
+  except
+    on EIntOverflow do
+      OK := True;
+  end;
+  if not OK then Exit;
+  if (W.Lo64 <> TUInt64($0123456789ABCDEF)) or
+    (W.Hi64 <> TUInt64($0EDCBA9876543210)) then Exit;
+
+  Int128Set(R, $1234567890ABCDEF, $0123456789ABCDEF);
+  Int128Set(M, $1111111111111111, $2222222222222222);
+  OK := False;
+  try
+    Int128DivMod(A, B, R, M); // SZ_MIN div -1，应抛
+  except
+    on EIntOverflow do
+      OK := True;
+  end;
+  if not OK then Exit;
+  if (R.Lo64 <> $1234567890ABCDEF) or (R.Hi64 <> $0123456789ABCDEF) then Exit;
+  if (M.Lo64 <> $1111111111111111) or (M.Hi64 <> $2222222222222222) then Exit;
+
+  // 对照：不溢出时结果照常写入
+  Int128Set(N, 5, 0);
+  Int128Negate(N);
+  if Int128ToStr(N) <> '-5' then Exit;
+  Int128Set(A, -3, -1);
+  Int128Set(B, -5, -1);
+  Int128Mul(R, A, B);
+  if Int128ToStr(R) <> '15' then Exit;
   Result := True;
 end;
 
