@@ -5124,31 +5124,24 @@ begin
 end;
 
 function StrToUInt64(const S: string): TUInt64;
-{$IFNDEF DELPHIXE6_UP}
 var
   E: Integer;
-{$ENDIF}
 begin
-{$IFDEF DELPHIXE6_UP}
-  Result := SysUtils.StrToUInt64(S);  // StrToUInt64 only exists under XE6 or above
-{$ELSE}
+  E := 0;
+  // XE6 开始有 SysUtils.StrToUInt64，但不同版本行为不一，如 XE8 下超界不抛异常
+  // 因而统一用我们自己的实现
   Result := _ValUInt64(S, E);
   if E <> 0 then raise EConvertError.CreateResFmt(@SInvalidInteger, [S]);
-{$ENDIF}
 end;
 
 function StrToUInt(const S: string): Cardinal;
-{$IFNDEF DELPHI102_TOKYO_UP}
 var
   E: Integer;
-{$ENDIF}
 begin
-{$IFDEF DELPHI102_TOKYO_UP}
-  Result := SysUtils.StrToUInt(S);  // StrToUInt only exists under D102T or above
-{$ELSE}
+  E := 0;
+  // D10.2 开始有 SysUtils.StrToUInt，但担心上述原因，统一用我们自己的实现
   Result := _ValUInt32(S, E);
   if E <> 0 then raise EConvertError.CreateResFmt(@SInvalidInteger, [S]);
-{$ENDIF}
 end;
 
 function UInt64Compare(A, B: TUInt64): Integer;
