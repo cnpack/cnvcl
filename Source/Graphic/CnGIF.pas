@@ -30,7 +30,13 @@ unit CnGIF;
 * 开发平台：PWin98SE + Delphi 5.0
 * 兼容平台：Delphi 5~最新、FPC
 * 兼容系统：Windows / MacOS (FPC)
-* 修改记录：2026.06.25 V1.0
+* 修改记录：2026.12.20 V1.1
+*               LZW 数据用完之后不再补零继续解码，改为抛异常；新增 MaxPixels 属性，
+*               一帧的像素数、所有帧的像素数之和、逻辑屏幕的像素数超过上限就在载入时
+*               抛异常，修复几十字节的文件声明一个极大的尺寸就能占去上 GB 内存的问题
+*               位图转 GIF 时唯一色超过 32768 种，改成按每通道 5 位的直方图做中位切分，
+*               修复后出现的颜色不参与色表、照片和渐变图质量骤降的问题
+*           2026.06.25 V1.0
 *               创建单元
 ===============================================================================
 |</PRE>}
@@ -41,6 +47,10 @@ interface
 
 uses
   Windows, SysUtils, Classes, Graphics, Contnrs, CnNative;
+
+const
+  // TCnGIFImage.MaxPixels 的默认值：2 的 28 次方，约 2.7 亿像素
+  CN_GIF_MAX_PIXELS = 268435456;
 
 type
   PCnGIFColor = ^TCnGIFColor;
@@ -131,6 +141,10 @@ type
     FPendingUserInput: Boolean;
     FHasPendingGCE: Boolean;
 
+    // 载入时的像素数上限（见 MaxPixels）；FLoadedPixels 是这次载入到目前为止所有帧的像素数之和
+    FMaxPixels: Int64;
+    FLoadedPixels: Int64;
+
     // 缓存管理
     procedure FreeComposite;
     procedure EnsureComposite(W, H: Integer);
@@ -220,6 +234,10 @@ type
     property Frames[Index: Integer]: TCnGIFFrame read GetFrame;
     property AnimationLoopCount: Integer read FLoopCount write SetAnimationLoopCount;
     property HasAnimationLoop: Boolean read FHasNetscape write FHasNetscape;
+    {* 载入时的像素数上限，用来挡住解压炸弹：帧和逻辑屏幕的大小由文件说了算，几十字节的文件可以声明出上 GB 的像素
+       一帧的像素数、所有帧的像素数之和、逻辑屏幕的像素数，任何一个超过它都在载入时抛异常
+       设成 0 或负数表示不限制，默认值是 CN_GIF_MAX_PIXELS}
+    property MaxPixels: Int64 read FMaxPixels write FMaxPixels;
   end;
 
 // 注册
@@ -237,6 +255,7 @@ resourcestring
   SCnGIFInvalidSignature = 'Invalid GIF Signature';
   SCnGIFInvalidLZWMinCodeSize = 'Invalid GIF LZW Minimum Code Size';
   SCnGIFInvalidPaletteSize = 'Invalid GIF Palette Size';
+  SCnGIFImageTooLarge = 'GIF Image Exceeds Pixel Limit';
 
 const
   GIF87a: array[0..5] of AnsiChar = 'GIF87a';
@@ -323,6 +342,13 @@ begin
     raise Exception.Create(SCnGIFInvalidLZWMinCodeSize);
 end;
 
+// 像素数上限：MaxPixels 大于 0 时，Pixels 超过它就抛异常；MaxPixels 不大于 0 表示不限制
+procedure GIFCheckPixelLimit(MaxPixels, Pixels: Int64);
+begin
+  if (MaxPixels > 0) and (Pixels > MaxPixels) then
+    raise Exception.Create(SCnGIFImageTooLarge);
+end;
+
 function GIFColorHash(Key: Cardinal): Cardinal;
 begin
   Result := (Key xor (Key shr 11) xor (Key shr 22)) * 2654435761;
@@ -390,6 +416,8 @@ begin
   FCompHeight := 0;
   FPendingUserInput := False;
   FHasPendingGCE := False;
+  FMaxPixels := CN_GIF_MAX_PIXELS;
+  FLoadedPixels := 0;
 end;
 
 destructor TCnGIFImage.Destroy;
@@ -414,6 +442,7 @@ begin
   FHasNetscape := False;
   FPendingUserInput := False;
   FHasPendingGCE := False;
+  FLoadedPixels := 0;
   FreeComposite;
   FreeDIB;
 end;
@@ -675,6 +704,8 @@ begin
   // Logical Screen Descriptor
   FLogicalScreenWidth := ReadWord(Stream);
   FLogicalScreenHeight := ReadWord(Stream);
+  // 逻辑屏幕的大小决定合成缓冲和 DIB 的大小（每个像素 4 字节），先按上限挡一道
+  GIFCheckPixelLimit(FMaxPixels, Int64(FLogicalScreenWidth) * FLogicalScreenHeight);
   Pkd := ReadByte(Stream);
   FHasGlobalPalette := (Pkd and $80) <> 0;
   FColorResolution   := (Pkd and $70) shr 4;
@@ -750,6 +781,10 @@ begin
               raise Exception.Create(SCnGIFInvalidDataSize);
 
             PixelCount := GIFPixelCount(Frame.FWidth, Frame.FHeight);
+            // 一帧的像素数、到目前为止所有帧的像素数之和都不能超过上限
+            GIFCheckPixelLimit(FMaxPixels, PixelCount);
+            GIFCheckPixelLimit(FMaxPixels, Int64(FLoadedPixels) + PixelCount);
+            Inc(FLoadedPixels, PixelCount);
 
             // LZW 解码
             Temp := TMemoryStream.Create;
@@ -820,11 +855,13 @@ var
     IDP := PByteArray(InData);
     while BitCnt < CodeSize do
     begin
-      if InPos < InSize then
-      begin
-        BitBuf := BitBuf or (Cardinal(IDP[InPos]) shl BitCnt);
-        Inc(InPos);
-      end;
+      // 数据已经用完还差位，说明流被截断了，或者没有结束码
+      // 以前这里照样把 BitCnt 加 8，等于补零接着解，一个几十字节的文件就能让解码器
+      // 按声明的像素数空转出上 GB 的 0
+      if InPos >= InSize then
+        raise Exception.Create(SCnGIFUnexpectedEndOfStream);
+      BitBuf := BitBuf or (Cardinal(IDP[InPos]) shl BitCnt);
+      Inc(InPos);
       Inc(BitCnt, 8);
     end;
     Result := BitBuf and ((1 shl CodeSize) - 1);
@@ -1857,6 +1894,7 @@ const
   QHASH_MASK = (1 shl 16) - 1;
   QHASH_MAX_ITEMS = QHASH_SIZE div 2;
   QMAX = 256;
+  QBIN_COUNT = 1 shl 15;     // 唯一色太多时，按每通道 5 位分小格统计
 var
   W, H, X, Y, I, K: Integer;
   Row: PByteArray;
@@ -1864,6 +1902,8 @@ var
   Key, HIdx: Cardinal;
   Hash: array of TCnQuantHashEntry;
   UniqueCount: Integer;
+  Overflow: Boolean;
+  BinCount: array of Cardinal;
   Colors: array of TCnQuantColor;
   Buckets: array of TCnQuantBucket;
   BestIdx, BestRange, Range: Integer;
@@ -1953,6 +1993,7 @@ begin
   SetLength(Hash, QHASH_SIZE);
   FillChar(Hash[0], SizeOf(TCnQuantHashEntry) * QHASH_SIZE, 0);
   UniqueCount := 0;
+  Overflow := False;
 
   for Y := 0 to H - 1 do
   begin
@@ -1975,38 +2016,76 @@ begin
       end;
       if not Hash[HIdx].Used then
       begin
-        // Keep open-addressing load at or below 50%.  The old near-full
-        // table made high-color photographs spend most of their time in
-        // linear probing; unrecorded colors are still mapped against the
-        // resulting 256-color palette in the final pass.
-        if UniqueCount < QHASH_MAX_ITEMS then
+        // 散列表的装载量保持在 50% 以内，接近装满时高色深的照片大部分时间都花在线性探测上
+        // 唯一色超过 QHASH_MAX_ITEMS 就不再逐个登记，改去建直方图（见下面）
+        if UniqueCount >= QHASH_MAX_ITEMS then
         begin
-          Hash[HIdx].Used := True;
-          Hash[HIdx].B := Bv;
-          Hash[HIdx].G := Gv;
-          Hash[HIdx].R := Rv;
-          Hash[HIdx].Count := 1;
-          Inc(UniqueCount);
+          Overflow := True;
+          Break;
         end;
+        Hash[HIdx].Used := True;
+        Hash[HIdx].B := Bv;
+        Hash[HIdx].G := Gv;
+        Hash[HIdx].R := Rv;
+        Hash[HIdx].Count := 1;
+        Inc(UniqueCount);
       end;
     end;
+    if Overflow then Break;
   end;
 
-  // 拷贝到线性颜色表
-  SetLength(Colors, UniqueCount);
-  K := 0;
-  for I := 0 to QHASH_SIZE - 1 do
-    if Hash[I].Used then
+  if Overflow then
+  begin
+    // 唯一色太多时把每个通道降到 5 位，按 32768 个小格统计整幅图的颜色分布，再做中位切分
+    // 只拿先出现的 QHASH_MAX_ITEMS 种颜色建色表的话，后面出现的颜色完全不起作用，
+    // 照片、渐变这类颜色随位置变化的图会掉得很厉害
+    SetLength(Hash, 0);
+    SetLength(BinCount, QBIN_COUNT);
+    FillChar(BinCount[0], QBIN_COUNT * SizeOf(Cardinal), 0);
+    for Y := 0 to H - 1 do
     begin
-      Colors[K].B := Hash[I].B;
-      Colors[K].G := Hash[I].G;
-      Colors[K].R := Hash[I].R;
-      Colors[K].Count := Hash[I].Count;
-      Inc(K);
-      if K >= UniqueCount then Break;
+      Row := Src.ScanLine[Y];
+      for X := 0 to W - 1 do
+        Inc(BinCount[((Cardinal(Row^[X * 3 + 2]) shr 3) shl 10) or
+                     ((Cardinal(Row^[X * 3 + 1]) shr 3) shl 5) or
+                     (Cardinal(Row^[X * 3]) shr 3)]);
     end;
+    UniqueCount := 0;
+    for I := 0 to QBIN_COUNT - 1 do
+      if BinCount[I] > 0 then
+        Inc(UniqueCount);
+    SetLength(Colors, UniqueCount);
+    K := 0;
+    for I := 0 to QBIN_COUNT - 1 do
+      if BinCount[I] > 0 then
+      begin
+        // 用小格中心点的颜色代表这一格
+        Colors[K].B := ((I and 31) shl 3) + 4;
+        Colors[K].G := (((I shr 5) and 31) shl 3) + 4;
+        Colors[K].R := (((I shr 10) and 31) shl 3) + 4;
+        Colors[K].Count := BinCount[I];
+        Inc(K);
+      end;
+    SetLength(BinCount, 0);
+  end
+  else
+  begin
+    // 拷贝到线性颜色表
+    SetLength(Colors, UniqueCount);
+    K := 0;
+    for I := 0 to QHASH_SIZE - 1 do
+      if Hash[I].Used then
+      begin
+        Colors[K].B := Hash[I].B;
+        Colors[K].G := Hash[I].G;
+        Colors[K].R := Hash[I].R;
+        Colors[K].Count := Hash[I].Count;
+        Inc(K);
+        if K >= UniqueCount then Break;
+      end;
+  end;
 
-  if UniqueCount <= QMAX then
+  if (not Overflow) and (UniqueCount <= QMAX) then
   begin
     // 唯一色不超过 256，直接作为调色板
     PalCount := UniqueCount;

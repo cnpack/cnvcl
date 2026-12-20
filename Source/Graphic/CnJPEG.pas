@@ -30,7 +30,16 @@ unit CnJPEG;
 * 开发平台：PWin98SE + Delphi 5.0
 * 兼容平台：Delphi 5~最新版、FPC
 * 操作系统：Windows / MacOS (FPC)
-* 修改记录：2026.06.29 V1.0
+* 修改记录：2026.12.20 V1.1
+*               编码时写进文件的量化表不再多排一次 ZigZag，缩放改成和 libjpeg 相同的整数运算
+*               解码时按 JFIF、Adobe APP14 和分量编号判断三个分量是按 YCbCr 还是按 RGB 存的
+*               CMYK 文件的换算改成 R = C × K ÷ 255，降采样的三个分量按各自的采样因子插值
+*               缩放解码的逆变换改成和 libjpeg 相同的算法，输出的是整个块里对应小方块的平均
+*               渐进式解码：非交错扫描按实际的块数走，DC 精化位或进系数，AC 精化按 RS 码、符号位、
+*               修正位的顺序读，重启间隔按单元计，不合规的扫描组织拒绝
+*               渐进式编码：AC 首扫先取绝对值再移位，精化扫描的修正位不再丢、顺序改正，
+*               AC 扫描按实际的块数走，每个扫描按实际用到的符号各建一张 Huffman 表
+*           2026.06.29 V1.0
 *               创建单元
 ===============================================================================
 |</PRE>}
@@ -276,13 +285,10 @@ type
     FBlocksInMCU: Integer;
     FMaxH: Byte;
     FMaxV: Byte;
-    FMCUBlockComp: array[0..9] of Integer;
 
     // 扫描分量信息
     FScanCompCount: Integer;
     FScanCompIdx: array[0..3] of Integer;
-    FScanDCTable: array[0..3] of Byte;
-    FScanACTable: array[0..3] of Byte;
 
     // 渐进式扫描参数
     FScanSs: Byte;       // 频谱选择起始
@@ -311,12 +317,15 @@ type
 
     // 渐进式系数存储
     FCoefBlocks: array of array of SmallInt;
-    FCoefReady: array of array of Boolean;
     FCompBlocksPerRow: array[0..3] of Integer;
     FCompBlocksPerCol: array[0..3] of Integer;
 
-    // Adobe CMYK 转换标记
+    // Adobe APP14 的 Transform 字段；文件头里有没有 JFIF（APP0）、Adobe（APP14）标记
     FAdobeTransform: Byte;
+    FSawJFIF: Boolean;
+    FSawAdobe: Boolean;
+    // 三个分量的文件按 RGB（而不是 YCbCr）存储
+    FRGBCoded: Boolean;
 
     procedure ParseDQT(Marker: TCnJPEGMarker; SegLen: Integer);
     procedure ParseDHT(Marker: TCnJPEGMarker; SegLen: Integer);
@@ -325,6 +334,9 @@ type
     procedure ParseDRI(Marker: TCnJPEGMarker; SegLen: Integer);
     procedure ParseAPP0(Marker: TCnJPEGMarker; SegLen: Integer);
     procedure ParseAPP14(Marker: TCnJPEGMarker; SegLen: Integer);
+    procedure DetermineColorCoding;
+    function SampleSubsampled(const Buf: array of Byte; BufW, BufH, X, Y,
+      SubH, SubV: Integer): Byte;
     procedure CalculateMCUParams;
     procedure ValidateCoefficientStorage;
     function HuffmanDecode(var Table: TCnJPEGHuffmanTable): Byte;
@@ -344,6 +356,10 @@ type
     procedure DecodeDCScanProgressive;
     procedure DecodeACScanProgressive;
     procedure FinalizeProgressive(OutBmp: TBitmap);
+    function GetScanBlocksPerRow(CompIdx: Integer): Integer;
+    function GetScanBlocksPerCol(CompIdx: Integer): Integer;
+    procedure DecodeDCProgressiveBlock(CompIdx: Integer;
+      DCTable: PCnJPEGHuffmanTable; CoefPtr: PSmallInt);
   public
     constructor Create;
     destructor Destroy; override;
@@ -403,6 +419,8 @@ type
     FCoefBlocks: array[0..3] of array of SmallInt;
     FCompBlocksPerRow: array[0..3] of Integer;
     FCompBlocksPerCol: array[0..3] of Integer;
+    // 渐进式的 AC 扫描各符号出现的次数：每个扫描先走一遍只统计，据此建 Huffman 表
+    FACFreq: array[0..255] of Integer;
 
     procedure BuildQuantTables(Quality: Integer);
     procedure BuildStandardHuffmanTables;
@@ -429,9 +447,15 @@ type
     procedure EncodeProgressive(SrcBmp: TBitmap);
     procedure EncodeDCFirstScan(CompList: array of Integer; NumComps: Integer; Al: Byte);
     procedure EncodeDCRefineScan(CompList: array of Integer; NumComps: Integer; Ah, Al: Byte);
-    procedure EncodeACFirstScan(CompIdx: Integer; Ss, Se, Al: Byte);
-    procedure EncodeACRefineScan(CompIdx: Integer; Ss, Se, Ah, Al: Byte);
+    procedure EncodeACFirstScan(CompIdx: Integer; Ss, Se, Al: Byte;
+      Emit: Boolean);
+    procedure EncodeACRefineScan(CompIdx: Integer; Ss, Se, Ah, Al: Byte;
+      Emit: Boolean);
     procedure WriteSOSForScan(Ss, Se, Ah, Al: Byte; CompIdx: Integer; IsAC: Boolean);
+    function GetScanBlocksPerRow(CompIdx: Integer): Integer;
+    function GetScanBlocksPerCol(CompIdx: Integer): Integer;
+    procedure BuildScanACTable(TblIdx: Integer);
+    procedure WriteDHTDC;
   public
     constructor Create;
     destructor Destroy; override;
@@ -503,7 +527,6 @@ type
     procedure CreateBitmap;
     procedure NewJPEGData;
     function GetBitmap: TBitmap;
-    function GetJPEGData: TCnJPEGData;
     procedure SetCompressionQuality(Value: TCnJPEGQualityRange);
     procedure SetGrayscale(Value: Boolean);
     procedure SetPixelFormat(Value: TCnJPEGPixelFormat);
@@ -635,10 +658,21 @@ const
   CN_JPEG_BLOCK_SIZE = 64;    // 8x8
   CN_JPEG_MAX_ABS_BITS = 15;  // 8-bit 精度下最大为 11，留余量；保证 1 shl N 在 Integer 内
 
+  // 渐进式编码：给每个 AC 扫描建 Huffman 表时，符号次数统计到这个数就不再加（总次数有限，码长有界）
+  CN_JPEG_FREQ_CAP = 1 shl 12;
+  CN_JPEG_MAX_CODE_LEN = 40;    // 建表时码长的上限，挪短之后不超过 16
+  CN_JPEG_EOB_TAIL_LIMIT = 8192;// EOB 游程里攒下的尾段修正位到了这么多位就先把游程写出去
+
+type
+  // 逆变换余弦表的类型，下标是 [u][x]
+  TCnJPEGIDCTCosTable = array[0..7, 0..7] of Integer;
+  PCnJPEGIDCTCosTable = ^TCnJPEGIDCTCosTable;
+
+const
   // IDCT 余弦表（定点，缩放因子 2^15 = 32768）
   // idct_cos[u][x] = round(C(u) * cos((2x+1)*u*PI/16) * 32768)
   // C(0) = 1/sqrt(2), C(u) = 1 for u > 0
-  CN_JPEG_IDCT_COS: array[0..7, 0..7] of Integer = (
+  CN_JPEG_IDCT_COS: TCnJPEGIDCTCosTable = (
     ( 23170,  23170,  23170,  23170,  23170,  23170,  23170,  23170),
     ( 32138,  27245,  18204,   6392,  -6392, -18204, -27245, -32138),
     ( 30274,  12539, -12539, -30274, -30274, -12539,  12539,  30274),
@@ -647,6 +681,44 @@ const
     ( 18204, -32138,   6392,  27245, -27245,  -6392,  32138, -18204),
     ( 12539, -30274,  30274, -12539, -12539,  30274, -30274,  12539),
     (  6392, -18204,  27245, -32138,  32138, -27245,  18204,  -6392)
+  );
+
+  // 缩放解码用的逆变换余弦表（定点，缩放因子 2^15 = 32768），M 是输出的块大小，4、2、1 各一张
+  // M×M 的每个输出样点是整个块里对应的 (8/M)×(8/M) 个像素的平均（和 libjpeg 的缩放逆变换相同），
+  // 所以 64 个系数全都参与，只是各乘一个只和频率有关的系数
+  // 记 r = 8/M，则 cos_M[u][x] = round( C(u) * ( SUM(i = 0..r-1)
+  //   cos((2*(r*x+i)+1)*u*PI/16) ) / r * 32768 )，其中 0 <= u < 8、0 <= x < M，其余的格是 0
+  // M = 8 时它就是上面的 CN_JPEG_IDCT_COS
+  // 只取左上角 M×M 个系数、或者基函数照 8 点的周期取值，得到的都不是缩小后的图
+  CN_JPEG_IDCT_COS4: TCnJPEGIDCTCosTable = (
+    ( 23170,  23170,  23170,  23170,       0,       0,       0,       0),
+    ( 29692,  12299, -12299, -29692,       0,       0,       0,       0),
+    ( 21407, -21407, -21407,  21407,       0,       0,       0,       0),
+    ( 10426, -25172,  25172, -10426,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0),
+    ( -6967,  16819, -16819,   6967,       0,       0,       0,       0),
+    ( -8867,   8867,   8867,  -8867,       0,       0,       0,       0),
+    ( -5906,  -2446,   2446,   5906,       0,       0,       0,       0)
+  );
+  CN_JPEG_IDCT_COS2: TCnJPEGIDCTCosTable = (
+    ( 23170,  23170,       0,       0,       0,       0,       0,       0),
+    ( 20995, -20995,       0,       0,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0),
+    ( -7373,   7373,       0,       0,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0),
+    (  4926,  -4926,       0,       0,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0),
+    ( -4176,   4176,       0,       0,       0,       0,       0,       0)
+  );
+  CN_JPEG_IDCT_COS1: TCnJPEGIDCTCosTable = (
+    ( 23170,       0,       0,       0,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0),
+    (     0,       0,       0,       0,       0,       0,       0,       0)
   );
 
   // 标准亮度量化表（自然顺序）
@@ -759,14 +831,22 @@ end;
 
 procedure CnJPEGRefineCoefficient(var Coef: SmallInt; Bit, Al: Byte);
 var
-  Delta: SmallInt;
+  V: Integer;
 begin
   if Bit = 0 then Exit;
-  Delta := SmallInt(1 shl Al);
-  if Coef < 0 then
-    Dec(Coef, Delta)
+  // 第 Al 位已经是 1，说明这个系数就是以 2^Al 为幅值新写进来的，修正位不改变它
+  V := Integer(Coef);
+  if (V and (1 shl Al)) <> 0 then Exit;
+  if V < 0 then
+    Dec(V, 1 shl Al)
   else
-    Inc(Coef, Delta);
+    Inc(V, 1 shl Al);
+  // 系数顶到上下限只可能是数据不对（首次扫描存进去的时候限过幅），留在限幅上，不让它回绕
+  if V < Low(SmallInt) then
+    V := Low(SmallInt);
+  if V > High(SmallInt) then
+    V := High(SmallInt);
+  Coef := SmallInt(V);
 end;
 
 // YCbCr→RGB 查找表（消除解码循环中的浮点运算）
@@ -1189,6 +1269,9 @@ begin
   FillChar(FACTableDefined[0], SizeOf(FACTableDefined), 0);
   FBitReader := nil;
   FAdobeTransform := 0;
+  FSawJFIF := False;
+  FSawAdobe := False;
+  FRGBCoded := False;
 end;
 
 destructor TCnJPEGDecoder.Destroy;
@@ -1418,6 +1501,20 @@ begin
   if (FScanSs > FScanSe) or (FScanSe > 63) or
      (FScanAh > 13) or (FScanAl > 13) then
     raise ECnJPEGException.Create(SCnErrorInvalidSegmentLength);
+  if FProgressive then
+  begin
+    // 渐进式的扫描组织（T.81 附录 G）：DC 扫描的 Ss、Se 都是 0；AC 扫描只含一个分量；
+    // 精化扫描的 Al 等于 Ah 减 1。不合规的扫描解不出有意义的数据，和 Baseline 一样拒绝
+    if FScanSs = 0 then
+    begin
+      if FScanSe <> 0 then
+        raise ECnJPEGException.Create(SCnErrorUnsupportedScanOrganization);
+    end
+    else if FScanCompCount <> 1 then
+      raise ECnJPEGException.Create(SCnErrorUnsupportedScanOrganization);
+    if (FScanAh > 0) and (FScanAl <> FScanAh - 1) then
+      raise ECnJPEGException.Create(SCnErrorUnsupportedScanOrganization);
+  end;
   for I := 0 to FScanCompCount - 1 do
   begin
     J := FScanCompIdx[I];
@@ -1458,6 +1555,7 @@ begin
     YDensity := Marker.ReadWord;
     ThumbW := Marker.ReadByte;
     ThumbH := Marker.ReadByte;
+    FSawJFIF := True;
     // 跳过缩略图数据
     if (ThumbW > 0) and (ThumbH > 0) then
       Marker.SkipBytes(ThumbW * ThumbH * 3);
@@ -1487,7 +1585,8 @@ begin
     Marker.ReadWord; // flags
     Transform := Marker.ReadByte;
     FAdobeTransform := Transform;
-    // Transform: 0=Unknown(CMYK), 1=YCbCr, 2=YCC(YCCK)
+    FSawAdobe := True;
+    // Transform：四个分量时 0、1 是 CMYK，2 是 YCCK；三个分量时 0 是 RGB，1 是 YCbCr
     if FNumComponents = 4 then
       FColorSpace := jcCMYK;
   end
@@ -1495,6 +1594,48 @@ begin
   begin
     Marker.SkipBytes(SegLen - 2 - 5);
   end;
+end;
+
+procedure TCnJPEGDecoder.DetermineColorCoding;
+begin
+  // 三个分量的 JPEG 不一定是 YCbCr：带 JFIF 标记的一定是；不带的话，Adobe APP14 的
+  // Transform = 0 表示三个分量原样存的是 RGB，没有 APP14 时看分量编号是不是 'R' 'G' 'B'
+  FRGBCoded := False;
+  if (FNumComponents = 3) and not FSawJFIF then
+  begin
+    if FSawAdobe then
+      FRGBCoded := FAdobeTransform = 0
+    else
+      FRGBCoded := (FComponents[0].ID = Ord('R')) and
+                   (FComponents[1].ID = Ord('G')) and
+                   (FComponents[2].ID = Ord('B'));
+  end;
+end;
+
+function TCnJPEGDecoder.SampleSubsampled(const Buf: array of Byte;
+  BufW, BufH, X, Y, SubH, SubV: Integer): Byte;
+var
+  FX, FY, X0, Y0, X1, Y1: Integer;
+begin
+  // 从 MCU 内该分量的样点里取 (X, Y) 处的值，没有降采样时直接取；有降采样时在相邻的
+  // 四个样点之间双线性插值（和三个分量时色度的做法相同）
+  if (SubH = FMaxH) and (SubV = FMaxV) then
+  begin
+    Result := Buf[Y * BufW + X];
+    Exit;
+  end;
+  FX := (X * SubH * 256) div FMaxH;
+  FY := (Y * SubV * 256) div FMaxV;
+  X0 := FX shr 8;
+  Y0 := FY shr 8;
+  X1 := X0 + 1;
+  Y1 := Y0 + 1;
+  if X1 >= BufW then X1 := X0;
+  if Y1 >= BufH then Y1 := Y0;
+  Result := Byte(((Buf[Y0 * BufW + X0] * (256 - (FX and $FF)) * (256 - (FY and $FF)) +
+                  Buf[Y0 * BufW + X1] * (FX and $FF) * (256 - (FY and $FF)) +
+                  Buf[Y1 * BufW + X0] * (256 - (FX and $FF)) * (FY and $FF) +
+                  Buf[Y1 * BufW + X1] * (FX and $FF) * (FY and $FF)) shr 16));
 end;
 
 procedure TCnJPEGDecoder.CalculateMCUParams;
@@ -1653,9 +1794,10 @@ var
   DQ: array[0..63] of Integer;
   Tmp: array[0..63] of Int64;  // Int64: keep full intermediate precision
   Sum: Int64;
+  CosTbl: PCnJPEGIDCTCosTable;
 begin
-  // Scaled IDCT: determine output block size M based on AScale
-  // M=8: full 8x8; M=4: top-left 4x4 coefs; M=2: top-left 2x2; M=1: DC only
+  // 缩放逆变换：输出块的大小 M 由 AScale 决定，每个输出样点是整个块里对应小方块的平均
+  // M=8: full 8x8; M=4: half size; M=2: quarter size; M=1: DC only
   case AScale of
     jsHalf:    M := 4;
     jsQuarter: M := 2;
@@ -1663,30 +1805,37 @@ begin
   else
     M := 8;
   end;
+  // 余弦表随 M 选（见 CN_JPEG_IDCT_COS4 等的说明）；64 个系数全都参与
+  case M of
+    4: CosTbl := @CN_JPEG_IDCT_COS4;
+    2: CosTbl := @CN_JPEG_IDCT_COS2;
+    1: CosTbl := @CN_JPEG_IDCT_COS1;
+  else
+    CosTbl := @CN_JPEG_IDCT_COS;
+  end;
   for I := 0 to 63 do
     DQ[I] := Coef[I] * FQuantTables[QuantID, I];
 
   // 行变换: Tmp[x*8+v] = sum_u cos[u][x] * DQ[v*8+u], 然后 >> 16
-  for V := 0 to M - 1 do
+  for V := 0 to 7 do
   begin
     for X := 0 to M - 1 do
     begin
       Sum := 0;
-      for U := 0 to M - 1 do
-        Inc(Sum, Int64(CN_JPEG_IDCT_COS[U, X]) * DQ[V * 8 + U]);
-      Tmp[X * M + V] := Sum;  // no intermediate truncation, keep full precision
+      for U := 0 to 7 do
+        Inc(Sum, Int64(CosTbl^[U, X]) * DQ[V * 8 + U]);
+      Tmp[X * 8 + V] := Sum;  // no intermediate truncation, keep full precision
     end;
   end;
 
-  // 列变换: Out[y*8+x] = (sum_v cos[v][y] * Tmp[x*8+v]) >> 16, +128, clamp
-  // Second pass: Out[y*M+x] = (sum_{v=0}^{M-1} cos[v][y] * Tmp[x*M+v]) >> 16, +128, clamp
+  // 列变换: Out[y*M+x] = (sum_{v=0}^{7} cos[v][y] * Tmp[x*8+v]) >> 32, +128, clamp
   for X := 0 to M - 1 do
   begin
     for Y := 0 to M - 1 do
     begin
       Sum := 0;
-      for V := 0 to M - 1 do
-        Inc(Sum, Int64(CN_JPEG_IDCT_COS[V, Y]) * Tmp[X * M + V]);
+      for V := 0 to 7 do
+        Inc(Sum, Int64(CosTbl^[V, Y]) * Tmp[X * 8 + V]);
       Sum := SarInt64(Sum + Int64($7FFFFFFF) + 1, 32);
       Inc(Sum, 128);
       if Sum < 0 then Sum := 0;
@@ -1782,6 +1931,19 @@ begin
         RowPtr[ImgX * 3 + 1] := YVal;  // G
         RowPtr[ImgX * 3 + 2] := YVal;  // R
       end
+      else if (FNumComponents = 3) and FRGBCoded then
+      begin
+        // 按 RGB 存储的文件：三个分量原样就是 R、G、B，不做颜色变换
+        R := SampleSubsampled(CompBuf[0], CompW[0], CompH[0], PX, PY,
+          FComponents[0].HSampFactor, FComponents[0].VSampFactor);
+        G := SampleSubsampled(CompBuf[1], CompW[1], CompH[1], PX, PY,
+          FComponents[1].HSampFactor, FComponents[1].VSampFactor);
+        B := SampleSubsampled(CompBuf[2], CompW[2], CompH[2], PX, PY,
+          FComponents[2].HSampFactor, FComponents[2].VSampFactor);
+        RowPtr[ImgX * 3]     := Byte(B);
+        RowPtr[ImgX * 3 + 1] := Byte(G);
+        RowPtr[ImgX * 3 + 2] := Byte(R);
+      end
       else if FNumComponents = 3 then
       begin
         // YCbCr → RGB
@@ -1848,11 +2010,15 @@ begin
       end
       else if FNumComponents = 4 then
       begin
-        // CMYK → RGB (Adobe 公式)
+        // CMYK → RGB，Adobe 的约定是四个分量存的都是取反后的值（0 表示该色料全量），
+        // 所以 R = C * K / 255，不再取反
         YVal := CompBuf[0, PY * CompW[0] + PX];
-        CbVal := CompBuf[1, PY * CompW[1] + PX];
-        CrVal := CompBuf[2, PY * CompW[2] + PX];
-        AVal := CompBuf[3, PY * CompW[3] + PX];  // K
+        CbVal := SampleSubsampled(CompBuf[1], CompW[1], CompH[1], PX, PY,
+          FComponents[1].HSampFactor, FComponents[1].VSampFactor);
+        CrVal := SampleSubsampled(CompBuf[2], CompW[2], CompH[2], PX, PY,
+          FComponents[2].HSampFactor, FComponents[2].VSampFactor);
+        AVal := SampleSubsampled(CompBuf[3], CompW[3], CompH[3], PX, PY,
+          FComponents[3].HSampFactor, FComponents[3].VSampFactor);
         if FAdobeTransform = 2 then
         begin
           // YCCK: YCbCr to RGB, then multiply by K
@@ -1865,10 +2031,10 @@ begin
         end
         else
         begin
-          // Inverted CMYK (transform=0 或无 APP14)
-          R := (255 - YVal) * AVal div 255;
-          G := (255 - CbVal) * AVal div 255;
-          B := (255 - CrVal) * AVal div 255;
+          // CMYK（transform = 0，或者没有 APP14）
+          R := YVal * AVal div 255;
+          G := CbVal * AVal div 255;
+          B := CrVal * AVal div 255;
         end;
         if R < 0 then R := 0;
         if R > 255 then R := 255;
@@ -1958,79 +2124,129 @@ begin
   Result := @FCoefBlocks[CompIdx][BlockIdx * 64];
 end;
 
+function TCnJPEGDecoder.GetScanBlocksPerRow(CompIdx: Integer): Integer;
+begin
+  // 非交错扫描里这个分量一行有多少个块：(宽 × 水平采样因子 + MCU 宽 - 1) div MCU 宽
+  // 它不大于按 MCU 补齐的 FCompBlocksPerRow，系数块的行距用的是后者
+  Result := (CnJPEGCheckedMulInt(FWidth, FComponents[CompIdx].HSampFactor) +
+    FMCUWidth - 1) div FMCUWidth;
+end;
+
+function TCnJPEGDecoder.GetScanBlocksPerCol(CompIdx: Integer): Integer;
+begin
+  Result := (CnJPEGCheckedMulInt(FHeight, FComponents[CompIdx].VSampFactor) +
+    FMCUHeight - 1) div FMCUHeight;
+end;
+
+procedure TCnJPEGDecoder.DecodeDCProgressiveBlock(CompIdx: Integer;
+  DCTable: PCnJPEGHuffmanTable; CoefPtr: PSmallInt);
+var
+  S: Byte;
+  Diff: Integer;
+begin
+  if FScanAh = 0 then
+  begin
+    // 首次扫描：Huffman 解码 DC 差分值
+    S := HuffmanDecode(DCTable^);
+    if S > CN_JPEG_MAX_ABS_BITS then
+      raise ECnJPEGException.Create(SCnErrorInvalidHuffmanCode);
+
+    if S = 0 then
+      Diff := 0
+    else
+    begin
+      Diff := FBitReader.GetBits(S);
+      if Diff < (1 shl (S - 1)) then
+        Diff := Diff - (1 shl S) + 1;
+    end;
+    Inc(FPrevDC[CompIdx], Diff);
+    // 逐次逼近的首扫存的是差分值累加后左移 Al 位的结果，低 Al 位是 0
+    CoefPtr^ := SmallInt(FPrevDC[CompIdx] shl FScanAl);
+  end
+  else
+  begin
+    // 精化扫描：读 1 位修正位，为 1 就把第 Al 位置上（T.81 G.1.2.1）
+    // 首扫存的是真值向下取整到 2^Al 的倍数，负系数同样是少存了一个 2^Al，
+    // 所以不分符号，都是把这一位或上去
+    if FBitReader.GetBit = 1 then
+      CoefPtr^ := SmallInt(Integer(CoefPtr^) or (1 shl FScanAl));
+  end;
+end;
+
 procedure TCnJPEGDecoder.DecodeDCScanProgressive;
 var
   MCUX, MCUY: Integer;
   CompIdx, ScanIdx: Integer;
   BX, BY: Integer;
-  S: Byte;
-  Diff, Val: Integer;
-  CoefPtr: PSmallInt;
+  BlockX, BlockY: Integer;
+  BlocksPerRow, BlocksPerCol: Integer;
   DCTable: PCnJPEGHuffmanTable;
-  MCUCount, TotalMCUs: Integer;
+  UnitCount, TotalUnits: Integer;
 begin
-  MCUCount := 0;
-  TotalMCUs := FMCUsPerRow * FMCUsPerCol;
+  // 重启间隔按 MCU 计：交错扫描的一个 MCU 含各分量的若干个块，非交错扫描的一个 MCU 就是一个块
+  UnitCount := 0;
 
-  for MCUY := 0 to FMCUsPerCol - 1 do
+  if FScanCompCount > 1 then
   begin
-    for MCUX := 0 to FMCUsPerRow - 1 do
+    // 交错扫描：按 MCU 走，每个分量在 MCU 里按采样因子有若干个块，图像不够的补齐
+    TotalUnits := FMCUsPerRow * FMCUsPerCol;
+
+    for MCUY := 0 to FMCUsPerCol - 1 do
     begin
-      for ScanIdx := 0 to FScanCompCount - 1 do
+      for MCUX := 0 to FMCUsPerRow - 1 do
       begin
-        CompIdx := FScanCompIdx[ScanIdx];
-        if CompIdx < 0 then Continue;
-        DCTable := @FDCTables[FComponents[CompIdx].DCTableID];
+        for ScanIdx := 0 to FScanCompCount - 1 do
+        begin
+          CompIdx := FScanCompIdx[ScanIdx];
+          DCTable := @FDCTables[FComponents[CompIdx].DCTableID];
 
-        for BY := 0 to FComponents[CompIdx].VSampFactor - 1 do
-          for BX := 0 to FComponents[CompIdx].HSampFactor - 1 do
-          begin
-            CoefPtr := GetCoefBlockPtr(CompIdx,
-              MCUX * FComponents[CompIdx].HSampFactor + BX,
-              MCUY * FComponents[CompIdx].VSampFactor + BY);
+          for BY := 0 to FComponents[CompIdx].VSampFactor - 1 do
+            for BX := 0 to FComponents[CompIdx].HSampFactor - 1 do
+              DecodeDCProgressiveBlock(CompIdx, DCTable,
+                GetCoefBlockPtr(CompIdx,
+                  MCUX * FComponents[CompIdx].HSampFactor + BX,
+                  MCUY * FComponents[CompIdx].VSampFactor + BY));
+        end;
 
-            if FScanAh = 0 then
-            begin
-              // 首次扫描：Huffman 解码 DC 差分值
-              S := HuffmanDecode(DCTable^);
-              if S > CN_JPEG_MAX_ABS_BITS then
-                raise ECnJPEGException.Create(SCnErrorInvalidHuffmanCode);
-
-              if S = 0 then
-                Diff := 0
-              else
-              begin
-                Diff := FBitReader.GetBits(S);
-                if Diff < (1 shl (S - 1)) then
-                  Diff := Diff - (1 shl S) + 1;
-              end;
-              Inc(FPrevDC[CompIdx], Diff);
-              CoefPtr^ := SmallInt(FPrevDC[CompIdx] shl FScanAl);
-            end
-            else
-            begin
-              // 精化扫描：读取 1 位修正 DC 系数
-              Val := FBitReader.GetBit;
-              if Val = 1 then
-              begin
-                // Refine bit: always add (1 shl Al) regardless of sign.
-                // After first scan, stored = SarInt32(C, Al) shl Al = C with
-                // lower Al bits cleared. Adding back the refine bit restores C.
-                CnJPEGRefineCoefficient(CoefPtr^, 1, FScanAl);
-              end;
-            end;
-          end;
+        Inc(UnitCount);
+        // 重启：对齐到字节边界（丢掉填充位），重置各分量的 DC 预测值
+        if (FRestartInterval > 0) and
+           (UnitCount mod FRestartInterval = 0) and
+           (UnitCount < TotalUnits) then
+        begin
+          FBitReader.AlignToByte;
+          for ScanIdx := 0 to FNumComponents - 1 do
+            FPrevDC[ScanIdx] := 0;
+          FBitReader.ClearMarker;
+        end;
       end;
+    end;
+  end
+  else
+  begin
+    // 非交错扫描（只含一个分量）：按这个分量实际的块数走，不补齐到整个 MCU（T.81 B.2.3）
+    CompIdx := FScanCompIdx[0];
+    DCTable := @FDCTables[FComponents[CompIdx].DCTableID];
+    BlocksPerRow := GetScanBlocksPerRow(CompIdx);
+    BlocksPerCol := GetScanBlocksPerCol(CompIdx);
+    TotalUnits := BlocksPerRow * BlocksPerCol;
 
-      Inc(MCUCount);
-      if (FRestartInterval > 0) and
-         (MCUCount mod FRestartInterval = 0) and
-         (MCUCount < TotalMCUs) then
+    for BlockY := 0 to BlocksPerCol - 1 do
+    begin
+      for BlockX := 0 to BlocksPerRow - 1 do
       begin
-        FBitReader.AlignToByte;
-        for ScanIdx := 0 to FNumComponents - 1 do
-          FPrevDC[ScanIdx] := 0;
-        FBitReader.ClearMarker;
+        DecodeDCProgressiveBlock(CompIdx, DCTable,
+          GetCoefBlockPtr(CompIdx, BlockX, BlockY));
+
+        Inc(UnitCount);
+        if (FRestartInterval > 0) and
+           (UnitCount mod FRestartInterval = 0) and
+           (UnitCount < TotalUnits) then
+        begin
+          FBitReader.AlignToByte;
+          FPrevDC[CompIdx] := 0;
+          FBitReader.ClearMarker;
+        end;
       end;
     end;
   end;
@@ -2043,7 +2259,7 @@ var
   K: Integer;
   RS: Byte;
   Run, Size: Byte;
-  Val: Integer;
+  Val, NewVal: Integer;
   CoefPtr: PSmallIntArray;
   ACTable: PCnJPEGHuffmanTable;
   BlocksPerRow, BlocksPerCol: Integer;
@@ -2051,12 +2267,13 @@ var
   EOBRun: Integer;
   Val64: Int64;
 begin
-  CompIdx := FScanCompIdx[0];  // AC 扫描为非交错（单分量）
+  // AC 扫描是非交错的（单分量）：按这个分量实际的块数走，不补齐到整个 MCU（T.81 B.2.3）
+  CompIdx := FScanCompIdx[0];
   if CompIdx < 0 then Exit;
   ACTable := @FACTables[FComponents[CompIdx].ACTableID];
 
-  BlocksPerRow := FCompBlocksPerRow[CompIdx];
-  BlocksPerCol := FCompBlocksPerCol[CompIdx];
+  BlocksPerRow := GetScanBlocksPerRow(CompIdx);
+  BlocksPerCol := GetScanBlocksPerCol(CompIdx);
   TotalBlocks := BlocksPerRow * BlocksPerCol;
 
   BlockCount := 0;
@@ -2118,141 +2335,78 @@ begin
       end
       else
       begin
-        // AC 精化扫描
-        if EOBRun > 0 then
+        // AC 精化扫描，读取顺序照 T.81 图 G.7：
+        //   在当前位置读 RS 码；是新系数（低 4 位不是 0）就紧接着读符号位；
+        //   再往后走，已有的非零系数各读一位修正位，零系数把游程计数减一，停在计数减到负数的
+        //   那个零位置上，新系数放在那里（ZRL 是一边读修正位一边跨过 16 个零系数）；
+        //   读到 EOBn 之后，从当前位置到谱选终点，已有的非零系数各读一位修正位
+        K := FScanSs;
+        if EOBRun = 0 then
         begin
-          Dec(EOBRun);
-          // Read refinement bits for all already-nonzero coefficients
-          K := FScanSs;
           while K <= FScanSe do
           begin
-            if CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] <> 0 then
-            begin
-              Val := FBitReader.GetBit;
-              if Val = 1 then
-              begin
-                CnJPEGRefineCoefficient(CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]], 1, FScanAl);
-              end;
-            end;
-            Inc(K);
-          end;
-        end
-        else
-        begin
-          K := FScanSs;
-          while K <= FScanSe do
-          begin
-            // Process already-nonzero coefficients: read refinement bits
-            while (K <= FScanSe) and
-                  (CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] <> 0) do
-            begin
-              Val := FBitReader.GetBit;
-              if Val = 1 then
-              begin
-                CnJPEGRefineCoefficient(CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]], 1, FScanAl);
-              end;
-              Inc(K);
-            end;
-            if K > FScanSe then Break;
-
-            // Zero coefficient: read RS code
             RS := HuffmanDecode(ACTable^);
             Run := RS shr 4;
             Size := RS and $0F;
+            NewVal := 0;
 
-            if Size = 0 then
+            if Size <> 0 then
             begin
-              if Run = 15 then
-              begin
-                // ZRL: skip 16 zero positions, reading ref bits for NZ
-                Val := 0;
-                while Val < 16 do
-                begin
-                  if K > FScanSe then Break;
-                  if CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] <> 0 then
-                  begin
-                    RS := FBitReader.GetBit;
-                    if RS = 1 then
-                    begin
-                      CnJPEGRefineCoefficient(CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]], 1, FScanAl);
-                    end;
-                  end
-                  else
-                    Inc(Val);
-                  Inc(K);
-                end;
-                Continue;
-              end;
-              // EOB run
+              // 新系数的幅值是 2^Al，RS 码的低 4 位是 1；符号位紧跟在 RS 码后面
+              if FBitReader.GetBit = 1 then
+                NewVal := 1 shl FScanAl
+              else
+                NewVal := -(1 shl FScanAl);
+            end
+            else if Run < 15 then
+            begin
+              // EOBn：游程长度是 2^Run 加上 Run 位附加值，本块算在游程里
               EOBRun := 1 shl Run;
               if Run > 0 then
                 EOBRun := EOBRun + FBitReader.GetBits(Run);
-              Dec(EOBRun);
-              // Read ref bits for remaining positions in this block
-              Inc(K);
-              while K <= FScanSe do
-              begin
-                if CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] <> 0 then
-                begin
-                  Val := FBitReader.GetBit;
-                  if Val = 1 then
-                  begin
-                    CnJPEGRefineCoefficient(CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]], 1, FScanAl);
-                  end;
-                end;
-                Inc(K);
-              end;
               Break;
             end;
+            // Run = 15、Size = 0 是 ZRL，后面只往后走，不放进新系数
 
-            // Size=1: new nonzero coefficient
-            // Skip Run zero positions, reading ref bits for NZ
-            Val := 0;
-            while Val < Run do
+            // 往后走：已有的非零系数读修正位，零系数把游程计数减一，
+            // 停在游程计数减到负数的那个零位置上
+            while True do
             begin
-              if K > FScanSe then Break;
               if CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] <> 0 then
-              begin
-                RS := FBitReader.GetBit;
-                if RS = 1 then
-                begin
-                  CnJPEGRefineCoefficient(CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]], 1, FScanAl);
-                end;
-              end
+                CnJPEGRefineCoefficient(CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]],
+                  FBitReader.GetBit, FScanAl)
               else
-                Inc(Val);
-              Inc(K);
-            end;
-
-            if K > FScanSe then Break;
-
-            // After skipping Run zeros, continue processing any nonzero
-            // positions (reading refinement bits) until we find the next
-            // zero position where the new coefficient should be placed.
-            // This matches libjpeg: the new coefficient goes at the first
-            // zero position after Run zeros, not at the position immediately
-            // after the Run-th zero (which might be nonzero from a prior scan).
-            while (K <= FScanSe) and
-                  (CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] <> 0) do
-            begin
-              Val := FBitReader.GetBit;
-              if Val = 1 then
               begin
-                CnJPEGRefineCoefficient(CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]], 1, FScanAl);
+                if Run = 0 then
+                  Break;
+                Dec(Run);
               end;
               Inc(K);
+              if K > FScanSe then
+                Break;  // 走出了谱选范围，还没停在该停的位置上
             end;
 
-            if K > FScanSe then Break;
-
-            // Read sign bit and set new coefficient at this zero position
-            Val := FBitReader.GetBit;
-            if Val = 1 then
-              CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] := SmallInt(1 shl FScanAl)
-            else
-              CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] := SmallInt(-(1 shl FScanAl));
+            if NewVal <> 0 then
+            begin
+              if K > FScanSe then
+                Break;
+              CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] := SmallInt(NewVal);
+            end;
             Inc(K);
           end;
+        end;
+
+        if EOBRun > 0 then
+        begin
+          // 从当前位置到谱选终点，已有的非零系数各读一位修正位
+          while K <= FScanSe do
+          begin
+            if CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] <> 0 then
+              CnJPEGRefineCoefficient(CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]],
+                FBitReader.GetBit, FScanAl);
+            Inc(K);
+          end;
+          Dec(EOBRun);
         end;
       end;
 
@@ -2288,7 +2442,7 @@ var
   R, G, B: Integer;
   RowPtr: PByteArray;
   ImgX, ImgY: Integer;
-  Val: Byte;
+  AVal: Byte;
   M, ScaledMCUW, ScaledMCUH: Integer;
   SubH, SubV: Integer;
 begin
@@ -2365,6 +2519,19 @@ begin
             RowPtr[ImgX * 3 + 1] := YVal;
             RowPtr[ImgX * 3 + 2] := YVal;
           end
+          else if (FNumComponents = 3) and FRGBCoded then
+          begin
+            // 按 RGB 存储的文件：三个分量原样就是 R、G、B，不做颜色变换
+            R := SampleSubsampled(CompBuf[0], CompW[0], CompH[0], PX, PY,
+              FComponents[0].HSampFactor, FComponents[0].VSampFactor);
+            G := SampleSubsampled(CompBuf[1], CompW[1], CompH[1], PX, PY,
+              FComponents[1].HSampFactor, FComponents[1].VSampFactor);
+            B := SampleSubsampled(CompBuf[2], CompW[2], CompH[2], PX, PY,
+              FComponents[2].HSampFactor, FComponents[2].VSampFactor);
+            RowPtr[ImgX * 3]     := Byte(B);
+            RowPtr[ImgX * 3 + 1] := Byte(G);
+            RowPtr[ImgX * 3 + 2] := Byte(R);
+          end
           else if FNumComponents = 3 then
           begin
             YVal := CompBuf[0, PY * CompW[0] + PX];
@@ -2423,27 +2590,31 @@ begin
           end
           else if FNumComponents = 4 then
           begin
-            // CMYK → RGB (Adobe 公式)
+            // CMYK → RGB，Adobe 的约定是四个分量存的都是取反后的值（0 表示该色料全量），
+            // 所以 R = C * K / 255，不再取反
             YVal := CompBuf[0, PY * CompW[0] + PX];
-            CbVal := CompBuf[1, PY * CompW[1] + PX];
-            CrVal := CompBuf[2, PY * CompW[2] + PX];
-            Val := CompBuf[3, PY * CompW[3] + PX];  // K
+            CbVal := SampleSubsampled(CompBuf[1], CompW[1], CompH[1], PX, PY,
+              FComponents[1].HSampFactor, FComponents[1].VSampFactor);
+            CrVal := SampleSubsampled(CompBuf[2], CompW[2], CompH[2], PX, PY,
+              FComponents[2].HSampFactor, FComponents[2].VSampFactor);
+            AVal := SampleSubsampled(CompBuf[3], CompW[3], CompH[3], PX, PY,
+              FComponents[3].HSampFactor, FComponents[3].VSampFactor);
             if FAdobeTransform = 2 then
             begin
               // YCCK: YCbCr to RGB, then multiply by K
               R := YVal + CnJPEGCrToR[CrVal];
               G := YVal + CnJPEGCbToG[CbVal] + CnJPEGCrToG[CrVal];
               B := YVal + CnJPEGCbToB[CbVal];
-              R := (R * Val) div 255;
-              G := (G * Val) div 255;
-              B := (B * Val) div 255;
+              R := (R * AVal) div 255;
+              G := (G * AVal) div 255;
+              B := (B * AVal) div 255;
             end
             else
             begin
-              // Inverted CMYK (transform=0 或无 APP14)
-              R := (255 - YVal) * Val div 255;
-              G := (255 - CbVal) * Val div 255;
-              B := (255 - CrVal) * Val div 255;
+              // CMYK（transform = 0，或者没有 APP14）
+              R := YVal * AVal div 255;
+              G := CbVal * AVal div 255;
+              B := CrVal * AVal div 255;
             end;
             if R < 0 then R := 0;
             if R > 255 then R := 255;
@@ -2637,6 +2808,11 @@ begin
   FSmoothing := ASmoothing;
   FProgressiveDisplay := AProgressiveDisplay;
   FRestartInterval := 0;
+  // 解码器对象可以接着解下一个文件，这几个只认文件头的状态要清掉
+  FAdobeTransform := 0;
+  FSawJFIF := False;
+  FSawAdobe := False;
+  FRGBCoded := False;
 
   Stream.Position := 0;
   Marker := TCnJPEGMarker.Create(Stream);
@@ -2717,6 +2893,8 @@ begin
         if FScanCompIdx[I] <> I then
           raise ECnJPEGException.Create(SCnErrorUnsupportedScanOrganization);
     end;
+    // 三个分量的文件：定下是按 YCbCr 还是按 RGB 存的
+    DetermineColorCoding;
     CalculateMCUParams;
     ValidateCoefficientStorage;
 
@@ -2775,32 +2953,34 @@ end;
 procedure TCnJPEGEncoder.BuildQuantTables(Quality: Integer);
 var
   I: Integer;
-  Scale: Double;
-  Q: Integer;
+  Scale: Integer;
+  Q: Int64;
 begin
+  // 缩放系数和 libjpeg 的 jpeg_quality_scaling 相同：质量 50 时为 100（原表不变）
   if Quality < 1 then Quality := 1;
   if Quality > 100 then Quality := 100;
   if Quality < 50 then
-    Scale := 5000.0 / Quality
+    Scale := 5000 div Quality
   else
-    Scale := 200.0 - Quality * 2.0;
+    Scale := 200 - Quality * 2;
 
-  // 亮度量化表（自然顺序存储）
+  // 亮度量化表，标准表常量是自然顺序，FQuantTables 也按自然顺序存放：
+  // 量化时用自然下标取步长，写 DQT 时才换成 ZigZag 顺序
   for I := 0 to 63 do
   begin
-    Q := Round(CN_JPEG_STD_LUMINANCE_QUANT[I] * Scale / 100.0);
+    Q := (Int64(CN_JPEG_STD_LUMINANCE_QUANT[I]) * Scale + 50) div 100;
     if Q < 1 then Q := 1;
     if Q > 255 then Q := 255;
-    FQuantTables[0, CN_JPEG_ZIGZAG_ORDER[I]] := Q;
+    FQuantTables[0, I] := Word(Q);
   end;
 
   // 色度量化表
   for I := 0 to 63 do
   begin
-    Q := Round(CN_JPEG_STD_CHROMINANCE_QUANT[I] * Scale / 100.0);
+    Q := (Int64(CN_JPEG_STD_CHROMINANCE_QUANT[I]) * Scale + 50) div 100;
     if Q < 1 then Q := 1;
     if Q > 255 then Q := 255;
-    FQuantTables[1, CN_JPEG_ZIGZAG_ORDER[I]] := Q;
+    FQuantTables[1, I] := Word(Q);
   end;
 end;
 
@@ -3739,27 +3919,209 @@ begin
   FBitWriter.Flush;
 end;
 
+function TCnJPEGEncoder.GetScanBlocksPerRow(CompIdx: Integer): Integer;
+begin
+  // AC 扫描是非交错的，只含这个分量实际的块数，不补齐到整个 MCU（T.81 B.2.3）
+  Result := (CnJPEGCheckedMulInt(FWidth, FHSampFactor[CompIdx]) +
+    FMCUWidth - 1) div FMCUWidth;
+end;
+
+function TCnJPEGEncoder.GetScanBlocksPerCol(CompIdx: Integer): Integer;
+begin
+  Result := (CnJPEGCheckedMulInt(FHeight, FVSampFactor[CompIdx]) +
+    FMCUHeight - 1) div FMCUHeight;
+end;
+
+procedure TCnJPEGEncoder.WriteDHTDC;
+var
+  W: Word;
+  B: Byte;
+  I, T, Total: Integer;
+begin
+  // 渐进式文件的 DC 表：标准的两张（灰度只有一张）。AC 表按扫描各建一张，见 BuildScanACTable
+  for T := 0 to 1 do
+  begin
+    Total := 0;
+    for I := 1 to 16 do
+      Inc(Total, FDCTables[T].Bits[I]);
+    W := CN_JPEG_DHT;
+    WriteWord(W);
+    W := 2 + 1 + 16 + Total;
+    WriteWord(W);
+    B := T;
+    CnJPEGWriteExact(FStream, B, 1);
+    for I := 1 to 16 do
+    begin
+      B := FDCTables[T].Bits[I];
+      CnJPEGWriteExact(FStream, B, 1);
+    end;
+    for I := 0 to Total - 1 do
+    begin
+      B := FDCTables[T].HuffVal[I];
+      CnJPEGWriteExact(FStream, B, 1);
+    end;
+    if FGrayscale then
+      Break;
+  end;
+end;
+
+procedure TCnJPEGEncoder.BuildScanACTable(TblIdx: Integer);
+var
+  Freq: array[0..256] of Integer;
+  CodeSize, Others: array[0..256] of Integer;
+  Bits: array[0..CN_JPEG_MAX_CODE_LEN] of Integer;
+  BitsArr: array[0..15] of Byte;
+  W: Word;
+  B: Byte;
+  I, J, C1, C2, V, P: Integer;
+begin
+  // 照 libjpeg 的 jpeg_gen_optimal_table 给一个 AC 扫描建 Huffman 表。256 号是虚设的符号，
+  // 次数为 1，排在最后，占住全 1 的码，不写进文件
+  for I := 0 to 255 do
+    Freq[I] := FACFreq[I];
+  Freq[256] := 1;
+  for I := 0 to 256 do
+  begin
+    CodeSize[I] := 0;
+    Others[I] := -1;
+  end;
+
+  // 反复合并次数最小的两个符号
+  while True do
+  begin
+    C1 := -1;
+    V := High(Integer);
+    for I := 0 to 256 do
+      if (Freq[I] <> 0) and (Freq[I] <= V) then
+      begin
+        V := Freq[I];
+        C1 := I;
+      end;
+    C2 := -1;
+    V := High(Integer);
+    for I := 0 to 256 do
+      if (Freq[I] <> 0) and (Freq[I] <= V) and (I <> C1) then
+      begin
+        V := Freq[I];
+        C2 := I;
+      end;
+    if C2 < 0 then
+      Break;
+    Inc(Freq[C1], Freq[C2]);
+    Freq[C2] := 0;
+    Inc(CodeSize[C1]);
+    while Others[C1] >= 0 do
+    begin
+      C1 := Others[C1];
+      Inc(CodeSize[C1]);
+    end;
+    Others[C1] := C2;
+    Inc(CodeSize[C2]);
+    while Others[C2] >= 0 do
+    begin
+      C2 := Others[C2];
+      Inc(CodeSize[C2]);
+    end;
+  end;
+
+  for I := 0 to CN_JPEG_MAX_CODE_LEN do
+    Bits[I] := 0;
+  for I := 0 to 256 do
+    if CodeSize[I] > 0 then
+    begin
+      if CodeSize[I] > CN_JPEG_MAX_CODE_LEN then
+        raise ECnJPEGException.Create(SCnErrorInvalidHuffmanTable);
+      Inc(Bits[CodeSize[I]]);
+    end;
+  // 超过 16 位的码两个一对地挪短（规范不允许码长超过 16 位）：这一对去掉，一个挪到短一位的位置上，
+  // 再从次长的有码的位置上拿出一个，接出两个长一位的码
+  for I := CN_JPEG_MAX_CODE_LEN downto 17 do
+    while Bits[I] > 0 do
+    begin
+      J := I - 2;
+      while Bits[J] = 0 do
+        Dec(J);
+      Dec(Bits[I], 2);
+      Inc(Bits[I - 1]);
+      Inc(Bits[J + 1], 2);
+      Dec(Bits[J]);
+    end;
+  // 虚设的符号排在最后，占的是最长那一档里的最后一个码，从计数里去掉
+  for I := 16 downto 1 do
+    if Bits[I] > 0 then
+    begin
+      Dec(Bits[I]);
+      Break;
+    end;
+
+  // 填 BITS 和 HUFFVAL：同样码长的按符号值从小到大排，虚设的符号不写
+  P := 0;
+  for I := 1 to 16 do
+  begin
+    BitsArr[I - 1] := Byte(Bits[I]);
+    FACTables[TblIdx].Bits[I] := Byte(Bits[I]);
+  end;
+  for I := 1 to CN_JPEG_MAX_CODE_LEN do
+    for J := 0 to 255 do
+      if CodeSize[J] = I then
+      begin
+        FACTables[TblIdx].HuffVal[P] := Byte(J);
+        Inc(P);
+      end;
+  BuildEncLookup(BitsArr, FACTables[TblIdx].HuffVal, P,
+    FACEncCode[TblIdx], FACEncSize[TblIdx]);
+
+  // 写 DHT
+  W := CN_JPEG_DHT;
+  WriteWord(W);
+  W := 2 + 1 + 16 + P;
+  WriteWord(W);
+  B := $10 or TblIdx;
+  CnJPEGWriteExact(FStream, B, 1);
+  for I := 1 to 16 do
+  begin
+    B := BitsArr[I - 1];
+    CnJPEGWriteExact(FStream, B, 1);
+  end;
+  for I := 0 to P - 1 do
+  begin
+    B := FACTables[TblIdx].HuffVal[I];
+    CnJPEGWriteExact(FStream, B, 1);
+  end;
+end;
+
 procedure TCnJPEGEncoder.EncodeACFirstScan(CompIdx: Integer;
-  Ss, Se, Al: Byte);
+  Ss, Se, Al: Byte; Emit: Boolean);
 var
   BlockX, BlockY, K: Integer;
   CoefPtr: PSmallIntArray;
-  ZigCoef: array[0..63] of SmallInt;
-  Run, Size, RS, Val, A: Integer;
-  TblIdx: Integer;
-  EOBRun: Integer;
-  BlocksPerRow, BlocksPerCol: Integer;
-  HasNonZero: Boolean;
+  Run, Size, Val, Mag: Integer;
+  TblIdx, EOBRun, BlocksPerRow, BlocksPerCol: Integer;
+  Started: Boolean;
+
+  // Emit 为 False 时不写数据，只统计各符号出现的次数
+  procedure PutCode(ARS: Integer);
+  begin
+    if Emit then
+      FBitWriter.PutBits(FACEncCode[TblIdx, ARS], FACEncSize[TblIdx, ARS])
+    else if FACFreq[ARS] < CN_JPEG_FREQ_CAP then
+      Inc(FACFreq[ARS]);
+  end;
+
+  procedure PutBits(AVal, ASize: Integer);
+  begin
+    if Emit then
+      FBitWriter.PutBits(Cardinal(AVal), ASize);
+  end;
 
   procedure FlushEOBRun;
   var
     N, Cat: Integer;
   begin
     if EOBRun <= 0 then Exit;
+    // 游程长度是 1 写 EOB0，否则写 EOBn（n 是游程长度的最高位）加 n 位附加值
     if EOBRun = 1 then
-    begin
-      FBitWriter.PutBits(FACEncCode[TblIdx, $00], FACEncSize[TblIdx, $00]);
-    end
+      PutCode($00)
     else
     begin
       Cat := 0;
@@ -3769,22 +4131,28 @@ var
         N := N shr 1;
         Inc(Cat);
       end;
-      RS := Cat shl 4;
-      FBitWriter.PutBits(FACEncCode[TblIdx, RS], FACEncSize[TblIdx, RS]);
-      Val := EOBRun - (1 shl Cat);
-      if Cat > 0 then
-        FBitWriter.PutBits(Cardinal(Val), Cat);
+      PutCode(Cat shl 4);
+      PutBits(EOBRun - (1 shl Cat), Cat);
     end;
     EOBRun := 0;
   end;
 
+  // 本块要写符号了，前面的 EOB 游程先写出去
+  procedure StartBlock;
+  begin
+    if not Started then
+    begin
+      FlushEOBRun;
+      Started := True;
+    end;
+  end;
+
 begin
-  FPrevDC[CompIdx] := 0;
   TblIdx := CompIdx;
   if TblIdx > 1 then TblIdx := 1;
 
-  BlocksPerRow := FCompBlocksPerRow[CompIdx];
-  BlocksPerCol := FCompBlocksPerCol[CompIdx];
+  BlocksPerRow := GetScanBlocksPerRow(CompIdx);
+  BlocksPerCol := GetScanBlocksPerCol(CompIdx);
   EOBRun := 0;
 
   for BlockY := 0 to BlocksPerCol - 1 do
@@ -3793,70 +4161,46 @@ begin
     begin
       CoefPtr := PSmallIntArray(GetEncCoefBlockPtr(CompIdx, BlockX, BlockY));
 
-      // ZigZag 重排 Ss..Se 范围
-      for K := 0 to 63 do
-        ZigCoef[K] := 0;
-      for K := Ss to Se do
-        ZigCoef[K] := CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]];
-
-      if EOBRun > 0 then
-      begin
-        HasNonZero := False;
-        for K := Ss to Se do
-        begin
-          if SarInt32(Integer(ZigCoef[K]), Al) <> 0 then
-          begin
-            HasNonZero := True;
-            Break;
-          end;
-        end;
-
-        if HasNonZero then
-          FlushEOBRun
-        else
-        begin
-          Dec(EOBRun);
-          Continue;
-        end;
-      end;
-
-      K := Ss;
+      Started := False;
       Run := 0;
-      while K <= Se do
+      for K := Ss to Se do
       begin
-        Val := SarInt32(Integer(ZigCoef[K]), Al);
-        if Val = 0 then
+        // 幅值是绝对值再右移 Al 位。带符号的右移不行：-1、-2 右移 1 位都得 -1
+        Mag := Abs(Integer(CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]])) shr Al;
+        if Mag = 0 then
         begin
           Inc(Run);
-          Inc(K);
           Continue;
         end;
 
         while Run >= 16 do
         begin
-          FBitWriter.PutBits(FACEncCode[TblIdx, $F0], FACEncSize[TblIdx, $F0]);
+          StartBlock;
+          PutCode($F0);
           Dec(Run, 16);
         end;
 
-        A := Abs(Val);
         Size := 0;
-        while A > 0 do
+        Val := Mag;
+        while Val > 0 do
         begin
           Inc(Size);
-          A := A shr 1;
+          Val := Val shr 1;
         end;
 
-        RS := (Run shl 4) or Size;
-        FBitWriter.PutBits(FACEncCode[TblIdx, RS], FACEncSize[TblIdx, RS]);
-
-        if Val < 0 then
-          Val := Val + (1 shl Size) - 1;
-        FBitWriter.PutBits(Cardinal(Val), Size);
+        StartBlock;
+        PutCode((Run shl 4) or Size);
+        // 负数写的是幅值按位取反
+        if CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] < 0 then
+          Val := (1 shl Size) - 1 - Mag
+        else
+          Val := Mag;
+        PutBits(Val, Size);
 
         Run := 0;
-        Inc(K);
       end;
 
+      // 末尾还有零（或者整块都是零）：本块算进 EOB 游程，等后面的块要写符号时再把游程写出去
       if Run > 0 then
       begin
         Inc(EOBRun);
@@ -3869,33 +4213,54 @@ begin
   if EOBRun > 0 then
     FlushEOBRun;
 
-  FBitWriter.Flush;
+  if Emit then
+    FBitWriter.Flush;
 end;
 
 procedure TCnJPEGEncoder.EncodeACRefineScan(CompIdx: Integer;
-  Ss, Se, Ah, Al: Byte);
+  Ss, Se, Ah, Al: Byte; Emit: Boolean);
 var
-  BlockX, BlockY, K: Integer;
+  BlockX, BlockY, K, I: Integer;
   CoefPtr: PSmallIntArray;
-  ZigCoef: array[0..63] of SmallInt;
-  Run, RS, Val: Integer;
-  TblIdx: Integer;
-  EOBRun: Integer;
-  BlocksPerRow, BlocksPerCol: Integer;
-  CoefVal: SmallInt;
-  BufBits: array[0..63] of Integer;
-  BufCount: Integer;
-  HasNewNonZero: Boolean;
+  Mag: array[0..63] of Integer;
+  Pending: array[0..63] of Integer;
+  TailBits: array of Byte;
+  PendingCount, TailCount: Integer;
+  Run, TblIdx, EOBRun, BlocksPerRow, BlocksPerCol: Integer;
+  LastNew: Integer;
+  Started: Boolean;
+
+  // Emit 为 False 时不写数据，只统计各符号出现的次数
+  procedure PutCode(ARS: Integer);
+  begin
+    if Emit then
+      FBitWriter.PutBits(FACEncCode[TblIdx, ARS], FACEncSize[TblIdx, ARS])
+    else if FACFreq[ARS] < CN_JPEG_FREQ_CAP then
+      Inc(FACFreq[ARS]);
+  end;
+
+  procedure PutBits(AVal, ASize: Integer);
+  begin
+    if Emit then
+      FBitWriter.PutBits(Cardinal(AVal), ASize);
+  end;
+
+  procedure PutPending;
+  var
+    J: Integer;
+  begin
+    for J := 0 to PendingCount - 1 do
+      PutBits(Pending[J], 1);
+    PendingCount := 0;
+  end;
 
   procedure FlushEOBRun;
   var
-    N, Cat: Integer;
+    N, Cat, J: Integer;
   begin
     if EOBRun <= 0 then Exit;
     if EOBRun = 1 then
-    begin
-      FBitWriter.PutBits(FACEncCode[TblIdx, $00], FACEncSize[TblIdx, $00]);
-    end
+      PutCode($00)
     else
     begin
       Cat := 0;
@@ -3905,121 +4270,106 @@ var
         N := N shr 1;
         Inc(Cat);
       end;
-      RS := Cat shl 4;
-      FBitWriter.PutBits(FACEncCode[TblIdx, RS], FACEncSize[TblIdx, RS]);
-      Val := EOBRun - (1 shl Cat);
-      if Cat > 0 then
-        FBitWriter.PutBits(Cardinal(Val), Cat);
+      PutCode(Cat shl 4);
+      PutBits(EOBRun - (1 shl Cat), Cat);
     end;
+    // 游程里各个块的尾段修正位排在 EOBn 码后面（只统计的那一遍没有存这些位，只记了位数）
+    if Emit then
+      for J := 0 to TailCount - 1 do
+        PutBits(TailBits[J], 1);
+    TailCount := 0;
     EOBRun := 0;
   end;
 
-  procedure OutputBufBits;
-  var
-    J: Integer;
+  // 本块要写符号了，前面的 EOB 游程先收尾
+  procedure StartBlock;
   begin
-    for J := 0 to BufCount - 1 do
-      FBitWriter.PutBit(BufBits[J]);
+    if not Started then
+    begin
+      FlushEOBRun;
+      Started := True;
+    end;
   end;
 
 begin
   TblIdx := CompIdx;
   if TblIdx > 1 then TblIdx := 1;
 
-  BlocksPerRow := FCompBlocksPerRow[CompIdx];
-  BlocksPerCol := FCompBlocksPerCol[CompIdx];
+  BlocksPerRow := GetScanBlocksPerRow(CompIdx);
+  BlocksPerCol := GetScanBlocksPerCol(CompIdx);
   EOBRun := 0;
+  TailCount := 0;
 
   for BlockY := 0 to BlocksPerCol - 1 do
   begin
     for BlockX := 0 to BlocksPerRow - 1 do
     begin
       CoefPtr := PSmallIntArray(GetEncCoefBlockPtr(CompIdx, BlockX, BlockY));
-      for K := 0 to 63 do
-        ZigCoef[K] := 0;
+      // 幅值 1 的是新系数，2 以上是以前扫描写入的老系数（只带一位修正位）。
+      // LastNew 是最后一个新系数的位置，没有新系数时是 -1
+      LastNew := -1;
       for K := Ss to Se do
-        ZigCoef[K] := CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]];
-
-      if EOBRun > 0 then
       begin
-        HasNewNonZero := False;
-        for K := Ss to Se do
-        begin
-          if (Abs(ZigCoef[K]) >= (1 shl Al)) and
-             (Abs(ZigCoef[K]) < (1 shl (Al + 1))) then
-          begin
-            HasNewNonZero := True;
-            Break;
-          end;
-        end;
-
-        if HasNewNonZero then
-          FlushEOBRun
-        else
-        begin
-          Inc(EOBRun);
-          if EOBRun = 32767 then
-            FlushEOBRun;
-          Continue;
-        end;
+        Mag[K] := Abs(Integer(CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]])) shr Al;
+        if Mag[K] = 1 then
+          LastNew := K;
       end;
 
-      K := Ss;
+      PendingCount := 0;
       Run := 0;
-      BufCount := 0;
-      while K <= Se do
+      Started := False;
+      for K := Ss to Se do
       begin
-        CoefVal := ZigCoef[K];
-
-        // Already nonzero: buffer refinement bit
-        if Abs(CoefVal) >= (1 shl (Al + 1)) then
-        begin
-          // Already nonzero: buffer refinement bit.
-          // Do NOT increment Run — Run counts only zero coefficients
-          // at the new precision. Already-nonzero coefficients are
-          // skipped by the decoder (which reads ref bits for them
-          // without counting toward Run).
-          BufBits[BufCount] := (Integer(CoefVal) shr Al) and 1;
-          Inc(BufCount);
-          Inc(K);
-          Continue;
-        end;
-
-        // Zero at new precision
-        if Abs(CoefVal) < (1 shl Al) then
+        if Mag[K] = 0 then
         begin
           Inc(Run);
-          Inc(K);
+          // 游程满 16 个零、后面还有新系数时写 ZRL，后面跟着途中攒下的修正位。
+          // 块尾的零不写 ZRL，折进 EOB
+          if (Run = 16) and (K < LastNew) then
+          begin
+            StartBlock;
+            PutCode($F0);
+            PutPending;
+            Run := 0;
+          end;
           Continue;
         end;
 
-        // 输出零游程
-        while Run >= 16 do
+        if Mag[K] >= 2 then
         begin
-          FBitWriter.PutBits(FACEncCode[TblIdx, $F0], FACEncSize[TblIdx, $F0]);
-          OutputBufBits;
-          BufCount := 0;
-          Dec(Run, 16);
-          // ZRL 期间修正位也要输出
+          // 老系数的修正位先攒着，跟着下一个 ZRL 或 RS 码写出
+          Pending[PendingCount] := Mag[K] and 1;
+          Inc(PendingCount);
+          Continue;
         end;
 
-        // 新非零系数：RS=Run<<4|1, 附加 1 位
-        RS := (Run shl 4) or 1;
-        FBitWriter.PutBits(FACEncCode[TblIdx, RS], FACEncSize[TblIdx, RS]);
-        OutputBufBits;
-        BufCount := 0;
-        if CoefVal > 0 then
-          FBitWriter.PutBit(1)
+        // 新系数：RS 码、符号位，然后是攒下的修正位
+        StartBlock;
+        PutCode((Run shl 4) or 1);
+        if CoefPtr[CN_JPEG_ZIGZAG_ORDER[K]] < 0 then
+          PutBits(0, 1)
         else
-          FBitWriter.PutBit(0);
+          PutBits(1, 1);
+        PutPending;
         Run := 0;
-        Inc(K);
       end;
 
-      if Run > 0 then
+      if LastNew < Se then
       begin
+        // 最后一个新系数后面还有位置（零，或者只需要修正位的老系数）：本块以 EOB 结束，算进 EOB 游程。
+        // 还没写过符号的块不用写任何码。攒下的修正位是 EOB 之后的尾段，排在游程的 EOBn 码后面
         Inc(EOBRun);
-        if EOBRun = 32767 then
+        if Emit and (Length(TailBits) < TailCount + PendingCount) then
+          SetLength(TailBits, TailCount + PendingCount + 1024);
+        for I := 0 to PendingCount - 1 do
+        begin
+          if Emit then
+            TailBits[TailCount] := Byte(Pending[I]);
+          Inc(TailCount);
+        end;
+        PendingCount := 0;
+        // 游程长度和攒下的位数都有上限，到了就先把游程写出去
+        if (EOBRun = 32767) or (TailCount >= CN_JPEG_EOB_TAIL_LIMIT) then
           FlushEOBRun;
       end;
     end;
@@ -4028,13 +4378,14 @@ begin
   if EOBRun > 0 then
     FlushEOBRun;
 
-  FBitWriter.Flush;
+  if Emit then
+    FBitWriter.Flush;
 end;
 
 procedure TCnJPEGEncoder.EncodeProgressive(SrcBmp: TBitmap);
 var
   CompList: array[0..3] of Integer;
-  NumComps, I: Integer;
+  NumComps, I, TblIdx: Integer;
   SrcPF: TPixelFormat;
 begin
   SrcPF := SrcBmp.PixelFormat;
@@ -4044,12 +4395,12 @@ begin
   // 1. 预计算所有 DCT 系数
   ComputeAllCoefBlocks(SrcBmp);
 
-  // 2. 写入文件头
+  // 2. 写入文件头。DC 用标准表；AC 表按每个扫描实际用到的符号各建一张，写在那个扫描的前面
   WriteSOI;
   WriteAPP0;
   WriteDQT;
   WriteSOF2;
-  WriteDHT;
+  WriteDHTDC;
 
   // 3. DC 首次扫描（所有分量交错，Al=1）
   NumComps := FNumComponents;
@@ -4074,24 +4425,34 @@ begin
     FBitWriter := nil;
   end;
 
-  // 5. AC 首次扫描 + 精化扫描，每个分量
+  // 5. AC 首次扫描 + 精化扫描，每个分量各一遍 (Ss=1, Se=63, 首扫 Ah=0, Al=1；精化 Ah=1, Al=0)。
+  //    每个扫描编码两遍：第一遍只统计符号出现的次数，据此建这个扫描的 Huffman 表、写 DHT；
+  //    第二遍才写数据
   for I := 0 to NumComps - 1 do
   begin
-    // AC 首次扫描 (Ss=1, Se=63, Ah=0, Al=1)
+    TblIdx := I;
+    if TblIdx > 1 then
+      TblIdx := 1;
+
+    FillChar(FACFreq[0], SizeOf(FACFreq), 0);
+    EncodeACFirstScan(I, 1, 63, 1, False);
+    BuildScanACTable(TblIdx);
     WriteSOSForScan(1, 63, 0, 1, I, True);
     FBitWriter := TCnJPEGBitWriter.Create(FStream);
     try
-      EncodeACFirstScan(I, 1, 63, 1);
+      EncodeACFirstScan(I, 1, 63, 1, True);
     finally
       FBitWriter.Free;
       FBitWriter := nil;
     end;
 
-    // AC 精化扫描 (Ss=1, Se=63, Ah=1, Al=0)
+    FillChar(FACFreq[0], SizeOf(FACFreq), 0);
+    EncodeACRefineScan(I, 1, 63, 1, 0, False);
+    BuildScanACTable(TblIdx);
     WriteSOSForScan(1, 63, 1, 0, I, True);
     FBitWriter := TCnJPEGBitWriter.Create(FStream);
     try
-      EncodeACRefineScan(I, 1, 63, 1, 0);
+      EncodeACRefineScan(I, 1, 63, 1, 0, True);
     finally
       FBitWriter.Free;
       FBitWriter := nil;
@@ -4385,12 +4746,6 @@ function TCnJPEGImage.GetBitmap: TBitmap;
 begin
   DIBNeeded;
   Result := FBitmap;
-end;
-
-function TCnJPEGImage.GetJPEGData: TCnJPEGData;
-begin
-  JPEGNeeded;
-  Result := FData;
 end;
 
 procedure TCnJPEGImage.SetCompressionQuality(Value: TCnJPEGQualityRange);
