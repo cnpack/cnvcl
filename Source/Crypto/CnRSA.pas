@@ -1753,15 +1753,10 @@ begin
   finally
     MinD.Free;
     Dif.Free;
-    S2.Clear;
     S2.Free;
-    S1.Clear;
     S1.Free;
-    R.Clear;
     R.Free;
-    Y.Clear;
     Y.Free;
-    Rem.Clear;
     Rem.Free;
   end;
 

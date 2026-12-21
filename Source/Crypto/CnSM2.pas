@@ -1052,7 +1052,6 @@ begin
       Exit;
     Result := BigNumberCompare(T, SM2.Order) < 0;
   finally
-    T.Clear;
     T.Free;
   end;
 end;
@@ -2732,7 +2731,6 @@ begin
     _CnSetLastError(ECN_SM2_OK);
   finally
     Stream.Free;
-    R.Clear;
     R.Free;
     if SM2IsNil then
       SM2.Free;
@@ -3047,15 +3045,12 @@ begin
       Break;
     end;
   finally
-    Inv.Clear;
     Inv.Free;
     P.Clear;
     P.Free;
     Q.Clear;
     Q.Free;
-    K2.Clear;
     K2.Free;
-    K1.Clear;
     K1.Free;
     if SM2IsNil then
       SM2.Free;
@@ -3147,9 +3142,7 @@ begin
     Result := True;
     _CnSetLastError(ECN_SM2_OK);
   finally
-    T.Clear;
     T.Free;
-    Inv.Clear;
     Inv.Free;
     if SM2IsNil then
       SM2.Free;
@@ -3701,9 +3694,6 @@ begin
       Break;
     end;
   finally
-    Inv.Clear;
-    RandKC.Clear;
-    K1.Clear;
     Inv.Free;
     Q.Free;
     P.Free;
@@ -3774,9 +3764,7 @@ begin
     Result := True;
     _CnSetLastError(ECN_SM2_OK);
   finally
-    Inv.Clear;
     Inv.Free;
-    K2.Clear;
     K2.Free;
     if SM2IsNil then
       SM2.Free;
@@ -3870,9 +3858,6 @@ begin
     Result := True;
     _CnSetLastError(ECN_SM2_OK);
   finally
-    Inv.Clear;
-    S1.Clear;
-    S2.Clear;
     Inv.Free;
     S2.Free;
     S1.Free;
