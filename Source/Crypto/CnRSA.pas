@@ -38,7 +38,14 @@ unit CnRSA;
 * 开发平台：WinXP + Delphi 5.0
 * 兼容测试：暂未进行
 * 本 地 化：该单元无需本地化处理
-* 修改记录：2026.10.24 V3.7
+* 修改记录：2026.12.24 V3.8
+*               修正 PSS 验签在模数位长 ≡ 1 (mod 8) 时越界写、并把放不进 emLen 的签名判为有效的问题；
+*               修正 Int64 密钥生成在私钥指数最高位为 1 时无故失败的问题；
+*               私钥运算改为对 λ(n) 求逆来推导公钥指数，FIPS 186 方式生成的私钥不再慢数倍；
+*               修正私钥 Assign 时源与目标的 CRT 标志不同会崩溃或泄漏的问题；
+*               修正公钥 PEM 里坏的 PUBLIC KEY 块在前时泄漏 Reader 的问题；
+*               保存 PEM 时指定了加密方式但口令为空改为返回 False
+*           2026.10.24 V3.7
 *               修正 OAEP 解密对空明文密文恒失败的缺陷（MStart 边界应含等号）；
 *               OAEP 解码入口补 k >= 2*hLen+2 长度检查防越界读；
 *               LoadKeysFromPem 补指数 e 合法性校验，拒绝 e=1 等非法密钥对
@@ -193,6 +200,7 @@ type
     FDP1: TCnBigNumber;  // CRT 加速的三个中间变量
     FDQ1: TCnBigNumber;
     FQInv: TCnBigNumber;
+    procedure AllocCRTParams;
     function GetBitsCount: Integer;
     function GetBytesCount: Integer;
   public
@@ -1437,7 +1445,7 @@ function CnInt64RSAGenerateKeys(out PrimeKey1: Cardinal; out PrimeKey2: Cardinal
 var
   N: Cardinal;
   Succ: Boolean;
-  Product, Y: TUInt64;
+  Product, Y, T: TUInt64;
 begin
   Succ := False;
   repeat
@@ -1473,11 +1481,16 @@ begin
   // 用辗转相除法求 PubKeyExponent * PrivKeyExponent mod Product = 1 中的 PrivKeyExponent
   // r = (p-1)(q-1) 也就是解方程 e * d + r * y = 1，其中 e、r 已知，求 d 与 y。
   CnInt64ExtendedEuclideanGcd(PubKeyExponent, Product, PrivKeyExponent, Y);
-  while UInt64IsNegative(PrivKeyExponent) do
+  if UInt64IsNegative(PrivKeyExponent) then
   begin
-     // 如果求出来的 d 小于 0，则不符合条件，需要将 d 加上倍数个 r，加到大于零为止
-     Y := (UInt64Div(-PrivKeyExponent, Product) + 1) * Product;
-     PrivKeyExponent := PrivKeyExponent + Y;
+    // 如果求出来的 d 小于 0，则不符合条件，需要换成 r 的最小非负剩余；
+    // 负数是以 64 位回绕表示的，真值是 X - 2^64（X 是回绕后的表示），所以 d = (X mod r - 2^64 mod r) mod r；
+    // 不能靠反复加 r 来凑，r 大于 2^63 时加完最高位仍为 1，会被接着当成负数
+    Y := UInt64Mod(PrivKeyExponent, Product);       // X mod r
+    T := UInt64Mod(CN_MAX_TUINT64, Product) + 1;    // 2^64 mod r
+    if UInt64Compare(T, Product) >= 0 then
+      T := 0;                                       // r 整除 2^64 时余数应为 0
+    PrivKeyExponent := AddMod(Y, Product - T, Product);
   end;
 
   // 校验 e * d ≡ 1 (mod (p-1)(q-1))，不满足说明 gcd(e, r) > 1，此组密钥无效
@@ -1552,10 +1565,16 @@ begin
     end;
 
     if not BigNumberGeneratePrime(PrivateKey.PrimeKey1, PrimeBits div 8) then
+    begin
+      _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
       Exit;
+    end;
 
     if not BigNumberGeneratePrime(PrivateKey.PrimeKey2, PrimeBits div 8) then
+    begin
+      _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
       Exit;
+    end;
 
     // 俩素数不能相等
     if BigNumberEqual(PrivateKey.PrimeKey1, PrivateKey.PrimeKey2) then
@@ -1568,7 +1587,10 @@ begin
       BigNumberSwap(PrivateKey.PrimeKey1, PrivateKey.PrimeKey2);
 
     if not BigNumberMul(PrivateKey.PrivKeyProduct, PrivateKey.PrimeKey1, PrivateKey.PrimeKey2) then
+    begin
+      _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
       Exit;
+    end;
 
     // p、q 的积是否满足 Bit 数，不满足时得 Continue
     if PrivateKey.PrivKeyProduct.GetBitsCount <> PrimeBits * 2 then
@@ -1577,7 +1599,10 @@ begin
     // TODO: pq 的积的 NAF 系数是否满足条件，不满足时得 Continue
 
     if not BigNumberMul(PublicKey.PubKeyProduct, PrivateKey.PrimeKey1, PrivateKey.PrimeKey2) then
+    begin
+      _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
       Exit;
+    end;
 
     if PublicKeyUse3 then
       PublicKey.PubKeyExponent.SetDec('3')
@@ -1686,17 +1711,26 @@ begin
       end;
 
       if not BigNumberGeneratePrimeByBitsCount(PrivateKey.PrimeKey1, PB1) then
+      begin
+        _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
         Exit;
+      end;
 
       if not BigNumberGeneratePrimeByBitsCount(PrivateKey.PrimeKey2, PB2) then
+      begin
+        _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
         Exit;
+      end;
 
       // 俩素数不能相等
       if BigNumberEqual(PrivateKey.PrimeKey1, PrivateKey.PrimeKey2) then
         Continue;
 
       if not BigNumberMul(PrivateKey.PrivKeyProduct, PrivateKey.PrimeKey1, PrivateKey.PrimeKey2) then
+      begin
+        _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
         Exit;
+      end;
 
       // p、q 的积是否满足 Bit 数，不满足时得 Continue
       if PrivateKey.PrivKeyProduct.GetBitsCount <> ModulusBits then
@@ -1704,7 +1738,10 @@ begin
 
       // 如果乘积的位数为 n，则 |p-q| 的位数要求比 n/3 大，也比 n/2 - 100 大
       if not BigNumberSub(Dif, PrivateKey.PrimeKey1, PrivateKey.PrimeKey2) then
+      begin
+        _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
         Exit;
+      end;
 
       if Dif.GetBitsCount <= MinDB then
         Continue;
@@ -1716,7 +1753,10 @@ begin
       // TODO: pq 的积的非相邻形式（Non-Adjacent Form）NAF 系数是否满足条件，不满足时得 Continue
 
       if not BigNumberMul(PublicKey.PubKeyProduct, PrivateKey.PrimeKey1, PrivateKey.PrimeKey2) then
+      begin
+        _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
         Exit;
+      end;
 
       if PublicKeyUse3 then
         PublicKey.PubKeyExponent.SetDec('3')
@@ -2287,7 +2327,8 @@ begin
     if LoadPemStreamToMemory(PemStream, PEM_RSA_PUBLIC_HEAD, PEM_RSA_PUBLIC_TAIL,
       Mem, Password, KeyHashMethod) then
     begin
-      // 读 PKCS#1 格式的公钥
+      // 读 PKCS#1 格式的公钥，上一次按 PKCS#8 读的 Reader 不用了，先释放，否则连同整棵节点树泄漏
+      FreeAndNil(Reader);
       Reader := TCnBerReader.Create(PByte(Mem.Memory), Mem.Size);
       try
         Reader.ParseToTree;
@@ -2339,6 +2380,14 @@ function CnRSASaveKeysToPem(const PemFileName: string; PrivateKey: TCnRSAPrivate
 var
   Stream: TStream;
 begin
+  // 指定了加密方式却没有口令属于参数错误，要赶在建文件之前拦下，免得把已有文件清空了
+  if (KeyEncryptMethod <> ckeNone) and (Password = '') then
+  begin
+    Result := False;
+    _CnSetLastError(ECN_RSA_INVALID_INPUT);
+    Exit;
+  end;
+
   Stream := TFileStream.Create(PemFileName, fmCreate);
   try
     Result := CnRSASaveKeysToPem(Stream, PrivateKey, PublicKey, KeyType,
@@ -2369,6 +2418,13 @@ begin
 
   if (PrivateKey = nil) or (PrivateKey.PrivKeyProduct.GetBytesCount <= 0) or
     (PrivateKey.PrivKeyExponent.GetBytesCount <= 0) then
+  begin
+    _CnSetLastError(ECN_RSA_INVALID_INPUT);
+    Exit;
+  end;
+
+  // 指定了加密方式却没有口令时，CnPemUtils 会不加密直接明文输出，这里按参数错误拒绝
+  if (KeyEncryptMethod <> ckeNone) and (Password = '') then
   begin
     _CnSetLastError(ECN_RSA_INVALID_INPUT);
     Exit;
@@ -2673,7 +2729,9 @@ end;
 // 以 c' = c·r^e mod n 作为实际参与运算的输入，运算完成后乘以 r^{-1} mod n 还原：
 //   (c · r^e)^d mod n = c^d · r^(ed) mod n = m · r mod n
 // 使私钥运算期间接触的中间值与目标明文脱钩，缓解计时与缓存侧信道攻击。
-// 公钥指数 e 由 e = d^{-1} mod φ(n)（φ(n) = (p-1)(q-1)）现场推导；
+// 公钥指数 e 由 e = d^{-1} mod λ(n)（λ(n) = lcm(p-1, q-1)）现场推导；这里不能对
+// φ(n) = (p-1)(q-1) 求逆，否则 d 按 FIPS 186 取 e^{-1} mod λ(n) 的私钥会推出一个
+// 与分解 n 等价的全长指数，既慢又不能按公钥指数对待；
 // 随机数取自系统安全随机源，任一环节失败即整体失败并返回 False，
 // 不降级为无盲化运算。
 function CnRSADecrypt(Res: TCnBigNumber; PrivateKey: TCnRSAPrivateKey;
@@ -2715,7 +2773,7 @@ begin
     BigNumberCopy(Ciphertext, Data);
     Res.Clear;
 
-    // 公钥指数 e = d^{-1} mod φ(n)，φ(n) = (p - 1)(q - 1)
+    // 公钥指数 e = d^{-1} mod λ(n)，λ(n) = lcm(p - 1, q - 1)
     // 注意大数库禁止目标参数与源/模数参数为同一对象，需经临时量中转
     PubExponent := TCnBigNumber.Create;
     S1 := TCnBigNumber.Create;
@@ -2725,7 +2783,11 @@ begin
     BigNumberSubWord(S1, 1);
     BigNumberCopy(S2, PrivateKey.PrimeKey2);
     BigNumberSubWord(S2, 1);
-    BigNumberMul(PubExponent, S1, S2);
+    if not BigNumberLcm(PubExponent, S1, S2) then
+    begin
+      _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
+      Exit;
+    end;
 
     if not BigNumberModularInverse(S2, PrivateKey.PrivKeyExponent, PubExponent, True) then
     begin
@@ -2833,6 +2895,7 @@ begin
     // 根据对方用 CRT 加速的状态，复制这仨，如果对方没这仨，自己还得算
     if TCnRSAPrivateKey(Source).UseCRT then
     begin
+      AllocCRTParams;  // 本对象未必是按 CRT 创建的，三个中间变量可能还没建
       FUseCRT := True;
       if not TCnRSAPrivateKey(Source).FDP1.IsZero then
       begin
@@ -2857,12 +2920,24 @@ begin
   FPrivKeyProduct.Clear;
   FPrivKeyExponent.Clear;
 
-  if FUseCRT then
+  // Assign 之后 CRT 标志可能与构造时不同，三个中间变量有没有建要以对象本身为准
+  if FDP1 <> nil then
   begin
     FQInv.Clear;
     FDQ1.Clear;
     FDP1.Clear;
   end;
+end;
+
+// 三个 CRT 中间变量只在按 CRT 创建时才有，Assign 可能中途把对象改成使用 CRT，所以按需补建
+procedure TCnRSAPrivateKey.AllocCRTParams;
+begin
+  if FDP1 = nil then
+    FDP1 := TCnBigNumber.Create;
+  if FDQ1 = nil then
+    FDQ1 := TCnBigNumber.Create;
+  if FQInv = nil then
+    FQInv := TCnBigNumber.Create;
 end;
 
 procedure TCnRSAPrivateKey.UpdateCRT;
@@ -2908,21 +2983,15 @@ begin
   FPrivKeyExponent := TCnBigNumber.Create;
 
   if FUseCRT then
-  begin
-    FDP1 := TCnBigNumber.Create;
-    FDQ1 := TCnBigNumber.Create;
-    FQInv := TCnBigNumber.Create;
-  end;
+    AllocCRTParams;
 end;
 
 destructor TCnRSAPrivateKey.Destroy;
 begin
-  if FUseCRT then
-  begin
-    FQInv.Free;
-    FDQ1.Free;
-    FDP1.Free;
-  end;
+  // 不看 FUseCRT，从非 CRT 对象 Assign 过来的对象标志是 False，中间变量却建着
+  FQInv.Free;
+  FDQ1.Free;
+  FDP1.Free;
 
   FPrivKeyExponent.Free;
   FPrivKeyProduct.Free;
@@ -4887,12 +4956,22 @@ begin
     if RSAPublicCrypt(Data, PublicKey, Res) then
     begin
       emLen := (PublicKey.PubKeyProduct.GetBitsCount - 1 + 7) div 8;
-      SetLength(ResBuf, emLen);
-      Res.ToBinary(@ResBuf[0], emLen);
-      EM := ResBuf;
-      emLen := Length(EM);
-      if emLen <= 0 then
+      if (emLen <= 0) or (emLen > K) then
         Exit;
+
+      // m = s^e mod n 最多有 k 字节，模数位长 ≡ 1 (mod 8) 时比 emLen 多 1 字节，
+      // 缓冲区必须按 k 分配，否则 ToBinary 会越界写；
+      // m 放不进 emLen 字节，按 RFC 8017 的 I2OSP 属于 integer too large，判为无效签名
+      SetLength(ResBuf, K);
+      Res.ToBinary(@ResBuf[0], K);
+      if Res.GetBytesCount > emLen then
+      begin
+        _CnSetLastError(ECN_RSA_PADDING_ERROR);
+        Exit;
+      end;
+
+      // 右对齐，只取低 emLen 字节
+      EM := Copy(ResBuf, K - emLen, emLen);
       if EM[emLen - 1] <> $BC then
       begin
         _CnSetLastError(ECN_RSA_PADDING_ERROR);

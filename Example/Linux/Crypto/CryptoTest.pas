@@ -901,6 +901,12 @@ function TestRSALongStream2: Boolean;
 function TestRSAVerifyCorruptedSignature: Boolean;
 function TestRSADecryptInvalidPadding: Boolean;
 function TestRSAOAEP: Boolean;
+function TestRSAPSSVerifyOversizedEncoded: Boolean;
+function TestRSAInt64GenerateKeys: Boolean;
+function TestRSADecryptLambdaPrivateExponent: Boolean;
+function TestRSAPrivateKeyAssignCRT: Boolean;
+function TestRSALoadPublicKeyAfterBadBlock: Boolean;
+function TestRSASaveKeysEmptyPassword: Boolean;
 
 // ================================ KDF ========================================
 
@@ -2933,6 +2939,12 @@ begin
   MyAssert(TestRSAVerifyCorruptedSignature, 'TestRSAVerifyCorruptedSignature');
   MyAssert(TestRSADecryptInvalidPadding, 'TestRSADecryptInvalidPadding');
   MyAssert(TestRSAOAEP, 'TestRSAOAEP');
+  MyAssert(TestRSAPSSVerifyOversizedEncoded, 'TestRSAPSSVerifyOversizedEncoded');
+  MyAssert(TestRSAInt64GenerateKeys, 'TestRSAInt64GenerateKeys');
+  MyAssert(TestRSADecryptLambdaPrivateExponent, 'TestRSADecryptLambdaPrivateExponent');
+  MyAssert(TestRSAPrivateKeyAssignCRT, 'TestRSAPrivateKeyAssignCRT');
+  MyAssert(TestRSALoadPublicKeyAfterBadBlock, 'TestRSALoadPublicKeyAfterBadBlock');
+  MyAssert(TestRSASaveKeysEmptyPassword, 'TestRSASaveKeysEmptyPassword');
 
 // ================================ KDF ========================================
 
@@ -33963,6 +33975,16 @@ end;
 
 // ================================ RSA ========================================
 
+const
+  // 回归用例用的密钥：e = 65537，d 按 (p-1)(q-1) 生成；
+  // 模数 1025 位，位长 ≡ 1 (mod 8)，PSS 验签的 emLen 比 k 少 1 字节
+  RSA_REG_P = '17672203052010263857573232039870731848387911869507381503274395708692491496355551479876772617597018895931860296874586173370018690776451824612808942396548291';
+  RSA_REG_Q = '11068300567004093881943496508338743558955049035127024172814818528591183966264951334674376488286035037618127349558801593334515511680926826605805389619845631';
+  RSA_REG_N = '19560125506077668185757384013616026497116669110170095927528115486360130433958519230367826462333659269590147523800686189205384332582610990939266127732837967173673189082680790514368659321831383107062874' +
+    '7645413697526143890584011275094762634952026900007477873322988767098400892805986319045801785268771326656866621';
+  RSA_REG_D = '98028948875768041192181710778219691212261317564663747309101874231273705556154166977650984963509016083996581384444441748088995285667006118284357838379093174454294789015059061141300898550670583446530208' +
+    '946039007951171925212468220405527622580631263988536312340269188523160293068071391265190012327042838228272973';
+
 function TestRSA1: Boolean;
 var
   Priv: TCnRSAPrivateKey;
@@ -35202,6 +35224,523 @@ begin
   finally
     InvalidRes.Free;
     InvalidNum.Free;
+    Pub.Free;
+    Priv.Free;
+  end;
+end;
+
+function TestRSAPSSVerifyOversizedEncoded: Boolean;
+{* 覆盖 2026-12-23 审计 M1：模数位长 ≡ 1 (mod 8) 时 emLen 比 k 少 1 字节，PSS 验签原先按 emLen 分配
+   缓冲区，却让 ToBinary 写入 k 字节，越界写 1 字节；恢复出的整数放不进 emLen 字节时，还把截断后的
+   内容当成编码块判为有效。现在这种签名必须判为无效（RFC 8017 的 I2OSP：integer too large），
+   合法签名不受影响。越界写本身要靠开着范围检查的构建才能直接看到，这个用例检查的是判定结果。 }
+var
+  Priv: TCnRSAPrivateKey;
+  Pub: TCnRSAPublicKey;
+  Message, Sign, BadSign, EM, Wide, MHash, Salt, Enc: TBytes;
+  Modulus, M: TCnBigNumber;
+  Hash: TCnSHA256Digest;
+  I, K, EmLen, Tail: Integer;
+
+  // MGF1，基于 SHA-256
+  function Mgf1Sha256(const Seed: TCnSHA256Digest; MaskLen: Integer): TBytes;
+  var
+    Src: array[0..35] of Byte;
+    Dig: TCnSHA256Digest;
+    I, Off, Count: Integer;
+  begin
+    Move(Seed[0], Src[0], SizeOf(Seed));
+    SetLength(Result, MaskLen);
+    Off := 0;
+    Count := 0;
+    while Off < MaskLen do
+    begin
+      Src[32] := (Count shr 24) and $FF;
+      Src[33] := (Count shr 16) and $FF;
+      Src[34] := (Count shr 8) and $FF;
+      Src[35] := Count and $FF;
+      Dig := SHA256Buffer(Src, SizeOf(Src));
+      for I := 0 to High(Dig) do
+        if Off + I < MaskLen then
+          Result[Off + I] := Dig[I];
+      Inc(Off, SizeOf(Dig));
+      Inc(Count);
+    end;
+  end;
+
+  // PSS 编码（RFC 8017 9.1.1），摘要与盐都是 32 字节：EM = maskedDB || H || 0xBC
+  function PssEncodeSha256(const AHash, ASalt: TBytes; AEmLen: Integer): TBytes;
+  var
+    MPrime, DB, DbMask: TBytes;
+    H: TCnSHA256Digest;
+    I, DbLen: Integer;
+  begin
+    SetLength(MPrime, 8 + Length(AHash) + Length(ASalt));
+    FillChar(MPrime[0], Length(MPrime), 0);
+    Move(AHash[0], MPrime[8], Length(AHash));
+    Move(ASalt[0], MPrime[8 + Length(AHash)], Length(ASalt));
+    H := SHA256Buffer(MPrime[0], Length(MPrime));
+
+    DbLen := AEmLen - Length(H) - 1;
+    SetLength(DB, DbLen);
+    FillChar(DB[0], DbLen, 0);
+    DB[DbLen - Length(ASalt) - 1] := 1;
+    Move(ASalt[0], DB[DbLen - Length(ASalt)], Length(ASalt));
+
+    DbMask := Mgf1Sha256(H, DbLen);
+    SetLength(Result, AEmLen);
+    for I := 0 to DbLen - 1 do
+      Result[I] := DB[I] xor DbMask[I];
+    Move(H[0], Result[DbLen], Length(H));
+    Result[AEmLen - 1] := $BC;
+  end;
+
+  // 用私钥对一个整数做私钥运算，结果按 k 字节输出，也就是这个整数的“签名”
+  function SignInteger(const Buf: TBytes): TBytes;
+  var
+    A, B: TCnBigNumber;
+  begin
+    Result := nil;
+    A := TCnBigNumber.FromBinary(@Buf[0], Length(Buf));
+    B := TCnBigNumber.Create;
+    try
+      if CnRSADecrypt(B, Priv, A) then
+      begin
+        SetLength(Result, Pub.BytesCount);
+        B.ToBinary(@Result[0], Length(Result));
+      end;
+    finally
+      B.Free;
+      A.Free;
+    end;
+  end;
+
+begin
+  Result := False;
+  Priv := TCnRSAPrivateKey.Create;
+  Pub := TCnRSAPublicKey.Create;
+  Modulus := TCnBigNumber.Create;
+  M := TCnBigNumber.Create;
+  try
+    Priv.PrimeKey1.SetDec(RSA_REG_P);
+    Priv.PrimeKey2.SetDec(RSA_REG_Q);
+    Priv.PrivKeyProduct.SetDec(RSA_REG_N);
+    Priv.PrivKeyExponent.SetDec(RSA_REG_D);
+    Pub.PubKeyExponent.SetDec('65537');
+    Pub.PubKeyProduct.SetDec(RSA_REG_N);
+
+    // 前提：这把密钥的 k = 129、emLen = 128
+    K := Pub.BytesCount;
+    EmLen := (Pub.BitsCount - 1 + 7) div 8;
+    if (K <> 129) or (EmLen <> 128) then Exit;
+
+    Message := AnsiToBytes('Data To Sign.');
+    Sign := CnRSAPSSSignBytes(Message, Priv, rsdtSHA256);
+    if (Length(Sign) <> K) or not CnRSAPSSVerifyBytes(Message, Sign, Pub, rsdtSHA256) then Exit;
+
+    // 自己编一个编码块 EM，使整数 m = EM·256 + Tail 要 k = 129 字节才放得下（EM 首字节不为 0），
+    // 并且 m < n。盐换着试，直到碰上一个合适的
+    BigNumberCopy(Modulus, Priv.PrivKeyProduct);
+    Hash := SHA256Buffer(Message[0], Length(Message));
+    SetLength(MHash, 32);
+    Move(Hash[0], MHash[0], 32);
+    SetLength(Salt, 32);
+    SetLength(Wide, K);
+    EM := nil;
+    for I := 0 to 200000 do
+    begin
+      Salt[0] := (I shr 24) and $FF;
+      Salt[1] := (I shr 16) and $FF;
+      Salt[2] := (I shr 8) and $FF;
+      Salt[3] := I and $FF;
+      Enc := PssEncodeSha256(MHash, Salt, EmLen);
+      if Enc[0] = 0 then
+        Continue;
+      Move(Enc[0], Wide[0], EmLen);
+      Wide[EmLen] := 0;
+      BigNumberSetBinary(@Wide[0], K, M);
+      if BigNumberCompare(M, Modulus) < 0 then
+      begin
+        EM := Enc;
+        Break;
+      end;
+    end;
+    if EM = nil then Exit;
+
+    // 这个 emLen 字节的编码块本身就是合法签名，验签必须通过
+    Sign := SignInteger(EM);
+    if (Length(Sign) <> K) or not CnRSAPSSVerifyBytes(Message, Sign, Pub, rsdtSHA256) then Exit;
+
+    // 多出 1 个字节的整数：它的“签名”恢复出的整数放不进 emLen 字节，必须判为无效
+    for Tail := 0 to 3 do
+    begin
+      case Tail of
+        1: Wide[EmLen] := $01;
+        2: Wide[EmLen] := $7F;
+        3: Wide[EmLen] := $FF;
+      else
+        Wide[EmLen] := $00;
+      end;
+      BadSign := SignInteger(Wide);
+      if Length(BadSign) <> K then Exit;
+      if CnRSAPSSVerifyBytes(Message, BadSign, Pub, rsdtSHA256) then Exit;
+      if GetLastCnRSAError <> ECN_RSA_PADDING_ERROR then Exit;
+    end;
+
+    Result := CnRSAPSSVerifyBytes(Message, Sign, Pub, rsdtSHA256);
+  finally
+    M.Free;
+    Modulus.Free;
+    Pub.Free;
+    Priv.Free;
+  end;
+end;
+
+function TestRSAInt64GenerateKeys: Boolean;
+{* 覆盖 2026-12-23 审计 M2：Int64 密钥生成把扩展欧几里得解出的、最高位为 1 的系数一律当成负数，
+   再靠反复加 (p-1)(q-1) 来补正；(p-1)(q-1) 大于 2^63 时补正出来的 d 是错的，于是无故返回 False，
+   要求乘积为 64 位时约两成的素数对被白白丢掉。现在除了 e = 65537 整除 (p-1) 或 (q-1) 这种本来
+   就无解的情形，每组素数都应生成成功，密钥配套，加解密能还原。 }
+var
+  P1, P2: Cardinal;
+  N, D, NE, E, Data, Res, Back: TUInt64;
+  I, HighBit, OKCount, TryCount: Integer;
+begin
+  Result := False;
+  for HighBit := 0 to 1 do
+  begin
+    OKCount := 0;
+    TryCount := 0;
+    while OKCount < 64 do
+    begin
+      Inc(TryCount);
+      if TryCount > 1000 then Exit;
+      if not CnInt64RSAGenerateKeys(P1, P2, N, D, NE, E, HighBit = 1) then
+      begin
+        // 失败只允许是因为 65537 整除 (p-1) 或 (q-1)
+        if ((P1 - 1) mod 65537 <> 0) and ((P2 - 1) mod 65537 <> 0) then
+          Exit;
+        Continue;
+      end;
+
+      Inc(OKCount);
+      if not CnInt64RSAVerifyKeys(P1, P2, N, D, NE, E) then Exit;
+      if (HighBit = 1) and not UInt64IsNegative(N) then Exit; // 要求了乘积是 64 位
+
+      // 用私钥“加密”、公钥“解密”要能还原，数据大到接近模数也一样
+      for I := 0 to 1 do
+      begin
+        if I = 0 then
+          Data := UInt64Div(N, 3) + 7
+        else
+          Data := 123456789;
+        if not CnInt64RSAEncrypt(Data, N, D, Res) then Exit;
+        if not CnInt64RSADecrypt(Res, NE, E, Back) then Exit;
+        if UInt64Compare(Back, Data) <> 0 then Exit;
+      end;
+    end;
+  end;
+
+  Result := True;
+end;
+
+function TestRSADecryptLambdaPrivateExponent: Boolean;
+{* 覆盖 2026-12-23 审计 M3：私钥运算需要公钥指数来盲化和复核，私钥对象里没有存 e，而是现场从 d 推导。
+   原先对 (p-1)(q-1) 求逆，只有 d 取的是 e 对 (p-1)(q-1) 的模逆时才得到 e；d 按 FIPS 186 取的是
+   e 对 lcm(p-1, q-1) 的模逆时，得到的多半是一个与分解 n 等价的全长指数，每次私钥运算因此多做两次
+   全长模幂，慢好几倍。现在对 lcm(p-1, q-1) 求逆，两种私钥得到的都是 e。
+   这个缺陷对外只表现为耗时，所以除了两种私钥都能正确解密之外，还用计时断言：同一把密钥的
+   λ 型私钥运算不应明显慢于 φ 型（两种私钥交替各测 4 轮，取每轮最小耗时，比值须小于 2.5；
+   修复前约 4.6）。计时用 Now，精度有限，所以先试跑定出每轮的次数，让一轮不少于约 100 毫秒。 }
+const
+  ROUNDS = 4;
+var
+  PhiPriv, LamPriv: TCnRSAPrivateKey;
+  Pub: TCnRSAPublicKey;
+  E, P, Q, Phi, Lam, Data, Cipher, Res: TCnBigNumber;
+  I, Round, Ops: Integer;
+  Start: TDateTime;
+  PhiTime, LamTime, Elapsed: Int64;
+begin
+  Result := False;
+  PhiPriv := TCnRSAPrivateKey.Create(True); // 启用 CRT
+  LamPriv := TCnRSAPrivateKey.Create(True);
+  Pub := TCnRSAPublicKey.Create;
+  E := TCnBigNumber.Create;
+  P := TCnBigNumber.Create;
+  Q := TCnBigNumber.Create;
+  Phi := TCnBigNumber.Create;
+  Lam := TCnBigNumber.Create;
+  Data := TCnBigNumber.Create;
+  Cipher := TCnBigNumber.Create;
+  Res := TCnBigNumber.Create;
+  try
+    Pub.PubKeyExponent.SetDec('65537');
+    Pub.PubKeyProduct.SetDec(RSA_REG_N);
+
+    // φ 型私钥：d = e^{-1} mod (p-1)(q-1)，就是 RSA_REG_D
+    PhiPriv.PrimeKey1.SetDec(RSA_REG_P);
+    PhiPriv.PrimeKey2.SetDec(RSA_REG_Q);
+    PhiPriv.PrivKeyProduct.SetDec(RSA_REG_N);
+    PhiPriv.PrivKeyExponent.SetDec(RSA_REG_D);
+    PhiPriv.UpdateCRT;
+
+    // λ 型私钥：同一对素数，d = e^{-1} mod lcm(p-1, q-1)
+    BigNumberCopy(P, PhiPriv.PrimeKey1);
+    BigNumberSubWord(P, 1);
+    BigNumberCopy(Q, PhiPriv.PrimeKey2);
+    BigNumberSubWord(Q, 1);
+    E.SetDec('65537');
+    if not BigNumberLcm(Lam, P, Q) then Exit;
+    LamPriv.PrimeKey1.SetDec(RSA_REG_P);
+    LamPriv.PrimeKey2.SetDec(RSA_REG_Q);
+    LamPriv.PrivKeyProduct.SetDec(RSA_REG_N);
+    if not BigNumberModularInverse(LamPriv.PrivKeyExponent, E, Lam, True) then Exit;
+    LamPriv.UpdateCRT;
+
+    // 前提：这把密钥的 λ 型私钥与 φ 型私钥的 d 不同，并且按原来的算法（对 (p-1)(q-1) 求逆）
+    // 从它推出的不是 e，否则这把密钥测不出这个问题
+    if BigNumberEqual(LamPriv.PrivKeyExponent, PhiPriv.PrivKeyExponent) then Exit;
+    BigNumberMul(Phi, P, Q);
+    if not BigNumberModularInverse(Res, LamPriv.PrivKeyExponent, Phi, True) then Exit;
+    if BigNumberEqual(Res, E) then Exit;
+
+    // 两种私钥都是合法的 RSA 私钥，同一份密文解出同一个明文
+    if not CnRSAVerifyKeys(PhiPriv, Pub) then Exit;
+    if not CnRSAVerifyKeys(LamPriv, Pub) then Exit;
+    Data.SetDec('1234567890123456789012345678901234567890');
+    if not CnRSAEncrypt(Data, Pub, Cipher) then Exit;
+    if not CnRSADecrypt(Res, PhiPriv, Cipher) then Exit;
+    if not BigNumberEqual(Res, Data) then Exit;
+    if not CnRSADecrypt(Res, LamPriv, Cipher) then Exit;
+    if not BigNumberEqual(Res, Data) then Exit;
+
+    // 先用 φ 型私钥试跑，定出每轮的次数，让一轮不少于约 100 毫秒
+    Ops := 0;
+    Start := Now;
+    repeat
+      for I := 1 to 8 do
+        if not CnRSADecrypt(Res, PhiPriv, Cipher) then Exit;
+      Inc(Ops, 8);
+    until Trunc((Now - Start) * MSecsPerDay) >= 100;
+
+    // 两种私钥交替各测几轮，每轮做 Ops 次运算，取各自的最小值
+    PhiTime := MaxInt;
+    LamTime := MaxInt;
+    for Round := 1 to ROUNDS do
+    begin
+      Start := Now;
+      for I := 1 to Ops do
+        if not CnRSADecrypt(Res, PhiPriv, Cipher) then Exit;
+      Elapsed := Trunc((Now - Start) * MSecsPerDay);
+      if Elapsed < PhiTime then
+        PhiTime := Elapsed;
+
+      Start := Now;
+      for I := 1 to Ops do
+        if not CnRSADecrypt(Res, LamPriv, Cipher) then Exit;
+      Elapsed := Trunc((Now - Start) * MSecsPerDay);
+      if Elapsed < LamTime then
+        LamTime := Elapsed;
+    end;
+    if PhiTime <= 0 then
+      PhiTime := 1;
+
+    Result := LamTime * 2 < PhiTime * 5;
+  finally
+    Res.Free;
+    Cipher.Free;
+    Data.Free;
+    Lam.Free;
+    Phi.Free;
+    Q.Free;
+    P.Free;
+    E.Free;
+    Pub.Free;
+    LamPriv.Free;
+    PhiPriv.Free;
+  end;
+end;
+
+function TestRSAPrivateKeyAssignCRT: Boolean;
+{* 覆盖 2026-12-23 审计 M4：私钥对象只在按 CRT 创建时才建三个 CRT 中间变量，Assign 却直接改写 CRT 标志。
+   源用 CRT、目标不用时，赋值往 nil 上拷贝，抛 EAccessViolation；反方向则标志被清掉，三个变量在
+   析构时漏掉不释放。现在源、目标的 CRT 标志不管哪种组合（源算过或没算过 CRT 参数）都应正常完成，
+   赋值后的对象能照常做私钥运算。
+   泄漏要靠 heaptrc 之类的工具检查，这个用例只检查功能。 }
+var
+  Src, Dst: TCnRSAPrivateKey;
+  Pub: TCnRSAPublicKey;
+  Data, Cipher, Res: TCnBigNumber;
+  SrcCRT, DstCRT, SrcUpdated: Boolean;
+  I: Integer;
+begin
+  Result := False;
+  Src := nil;
+  Dst := nil;
+  Pub := TCnRSAPublicKey.Create;
+  Data := TCnBigNumber.Create;
+  Cipher := TCnBigNumber.Create;
+  Res := TCnBigNumber.Create;
+  try
+    Pub.PubKeyExponent.SetDec('65537');
+    Pub.PubKeyProduct.SetDec(RSA_REG_N);
+    Data.SetDec('123456789012345678901234567890');
+    if not CnRSAEncrypt(Data, Pub, Cipher) then Exit;
+
+    // 前四种是源、目标 CRT 标志的四种组合，源事先算好了 CRT 参数；后两种源没算过，赋值时目标得自己算
+    for I := 0 to 5 do
+    begin
+      case I of
+        0: begin SrcCRT := True;  DstCRT := False; end;
+        1: begin SrcCRT := False; DstCRT := True;  end;
+        2: begin SrcCRT := True;  DstCRT := True;  end;
+        3: begin SrcCRT := False; DstCRT := False; end;
+        4: begin SrcCRT := True;  DstCRT := False; end;
+        5: begin SrcCRT := True;  DstCRT := True;  end;
+      else
+        Exit;
+      end;
+      SrcUpdated := I < 4;
+      Src := TCnRSAPrivateKey.Create(SrcCRT);
+      Dst := TCnRSAPrivateKey.Create(DstCRT);
+      Src.PrimeKey1.SetDec(RSA_REG_P);
+      Src.PrimeKey2.SetDec(RSA_REG_Q);
+      Src.PrivKeyProduct.SetDec(RSA_REG_N);
+      Src.PrivKeyExponent.SetDec(RSA_REG_D);
+      if SrcCRT and SrcUpdated then
+        Src.UpdateCRT;
+
+      Dst.Assign(Src);
+      if Dst.UseCRT <> SrcCRT then Exit;
+      if not BigNumberEqual(Dst.PrimeKey1, Src.PrimeKey1) then Exit;
+      if not BigNumberEqual(Dst.PrimeKey2, Src.PrimeKey2) then Exit;
+      if not BigNumberEqual(Dst.PrivKeyProduct, Src.PrivKeyProduct) then Exit;
+      if not BigNumberEqual(Dst.PrivKeyExponent, Src.PrivKeyExponent) then Exit;
+      if not CnRSADecrypt(Res, Dst, Cipher) then Exit;
+      if not BigNumberEqual(Res, Data) then Exit;
+
+      // 源对象释放以后，赋值得到的对象仍然可用
+      Src.Free;
+      Src := nil;
+      if not CnRSADecrypt(Res, Dst, Cipher) then Exit;
+      if not BigNumberEqual(Res, Data) then Exit;
+      Dst.Free;
+      Dst := nil;
+    end;
+
+    Result := True;
+  finally
+    Dst.Free;
+    Src.Free;
+    Res.Free;
+    Cipher.Free;
+    Data.Free;
+    Pub.Free;
+  end;
+end;
+
+function TestRSALoadPublicKeyAfterBadBlock: Boolean;
+{* 覆盖 2026-12-23 审计 M5：PEM 里先有一个能解码、也能完整解析成 BER，但不是 SPKI 结构的 PUBLIC KEY 块
+   （这里是 DER 串 30 03 02 01 05，SEQUENCE 里只有一个 INTEGER 5），后面跟一个合法的 RSA PUBLIC KEY 块时，
+   装载入口会回退去读第二个块，原先第一个块建出来的 BER Reader 没释放就被覆盖，每次泄漏 16 块内存。
+   现在应正常装入后面的公钥。泄漏要靠 heaptrc 之类的工具检查（修复前重复 100 次泄漏 1600 块），
+   这个用例只检查装入结果。 }
+const
+  PEM = '-----BEGIN PUBLIC KEY-----' + SCRLF +
+    'MAMCAQU=' + SCRLF +
+    '-----END PUBLIC KEY-----' + SCRLF +
+    '-----BEGIN RSA PUBLIC KEY-----' + SCRLF +
+    'MIGJAoGBARaLoYIYB13jcDoNCToG+9mofEgB5bv8AkRofvJW5yPwTEXa7BwiO6wY' + SCRLF +
+    'tMZ6d4vuQGSpYJdn9vufP1LjsFwMKxj948rgq89/U495cxt+2+y43DHIsYdDTWIE' + SCRLF +
+    'AgxbHn4bzCoqD4P/pjcshv6H+Dw+mdtfqBE0bxDZxFdFTzG8dWk9AgMBAAE=' + SCRLF +
+    '-----END RSA PUBLIC KEY-----';
+var
+  Stream: TMemoryStream;
+  S: AnsiString;
+  Pub: TCnRSAPublicKey;
+  N: TCnBigNumber;
+  I: Integer;
+begin
+  Result := False;
+  Stream := TMemoryStream.Create;
+  Pub := TCnRSAPublicKey.Create;
+  N := TCnBigNumber.Create;
+  try
+    S := AnsiString(PEM);
+    Stream.Write(S[1], Length(S));
+    N.SetDec(RSA_REG_N);
+    for I := 1 to 100 do
+    begin
+      Stream.Position := 0;
+      Pub.PubKeyProduct.Clear;
+      Pub.PubKeyExponent.Clear;
+      if not CnRSALoadPublicKeyFromPem(Stream, Pub) then Exit;
+      if not BigNumberEqual(Pub.PubKeyProduct, N) then Exit;
+      if Pub.PubKeyExponent.ToDec <> '65537' then Exit;
+    end;
+    Result := True;
+  finally
+    N.Free;
+    Pub.Free;
+    Stream.Free;
+  end;
+end;
+
+function TestRSASaveKeysEmptyPassword: Boolean;
+{* 覆盖 2026-12-23 审计 M6：保存 PEM 时指定了加密方式但口令为空，CnPemUtils 不加密直接明文输出，
+   CnRSASaveKeysToPem 却照样返回 True，私钥明文落盘。现在应返回 False，错误码为
+   ECN_RSA_INVALID_INPUT，并且不往流里写任何内容；带口令时照常加密保存，不带口令读不回来。 }
+var
+  Priv, Priv2: TCnRSAPrivateKey;
+  Pub, Pub2: TCnRSAPublicKey;
+  Stream: TMemoryStream;
+  KeyType: TCnRSAKeyType;
+  I: Integer;
+begin
+  Result := False;
+  Priv := TCnRSAPrivateKey.Create;
+  Pub := TCnRSAPublicKey.Create;
+  Priv2 := TCnRSAPrivateKey.Create;
+  Pub2 := TCnRSAPublicKey.Create;
+  Stream := TMemoryStream.Create;
+  try
+    Priv.PrimeKey1.SetDec(RSA_REG_P);
+    Priv.PrimeKey2.SetDec(RSA_REG_Q);
+    Priv.PrivKeyProduct.SetDec(RSA_REG_N);
+    Priv.PrivKeyExponent.SetDec(RSA_REG_D);
+    Pub.PubKeyExponent.SetDec('65537');
+    Pub.PubKeyProduct.SetDec(RSA_REG_N);
+
+    for I := 0 to 1 do
+    begin
+      if I = 0 then
+        KeyType := CnRSA.cktPKCS1  // 枚举名与 CnECC 的重复，要带单元名
+      else
+        KeyType := CnRSA.cktPKCS8;
+
+      // 指定了加密方式却没有口令：必须拒绝，不得明文输出
+      Stream.Size := 0;
+      if CnRSASaveKeysToPem(Stream, Priv, Pub, KeyType, ckeAES256, ckhSha256, '') then Exit;
+      if GetLastCnRSAError <> ECN_RSA_INVALID_INPUT then Exit;
+      if Stream.Size <> 0 then Exit;
+
+      // 带口令：保存成功，必须带口令才读得回来
+      if not CnRSASaveKeysToPem(Stream, Priv, Pub, KeyType, ckeAES256, ckhSha256, 'Password') then
+        Exit;
+      if Stream.Size = 0 then Exit;
+      Stream.Position := 0;
+      if CnRSALoadKeysFromPem(Stream, Priv2, Pub2, ckhSha256, '') then Exit;
+      Stream.Position := 0;
+      if not CnRSALoadKeysFromPem(Stream, Priv2, Pub2, ckhSha256, 'Password') then Exit;
+      if not BigNumberEqual(Priv2.PrivKeyExponent, Priv.PrivKeyExponent) then Exit;
+    end;
+
+    Result := True;
+  finally
+    Stream.Free;
+    Pub2.Free;
+    Priv2.Free;
     Pub.Free;
     Priv.Free;
   end;
