@@ -150,13 +150,7 @@ const
 begin
   FPropCount := GetPropList(ClassInfo, csSupportTypes, nil);
   if FPropCount > 0 then
-  begin
-{$IFDEF COMPILER5}
-    FPropList := CnGetMemory(FPropCount * SizeOf(PPropInfo));
-{$ELSE}
     FPropList := GetMemory(FPropCount * SizeOf(PPropInfo));
-{$ENDIF}
-  end;
   GetPropList(ClassInfo, csSupportTypes, FPropList);
 end;
 
@@ -179,11 +173,7 @@ end;
 
 procedure TCnIniCfg.FreePropLists;
 begin
-{$IFDEF COMPILER5}
-  CnFreeMemory(FPropList);
-{$ELSE}
   FreeMemory(FPropList);
-{$ENDIF}
 end;
 
 function TCnIniCfg.GetDefaultValue(const PropName: string): Variant;
