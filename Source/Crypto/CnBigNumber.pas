@@ -3194,11 +3194,7 @@ begin
   if Num.FD <> nil then
   begin
     MemorySafeZero(Num.FD, Num.FDMax * SizeOf(TCnBigNumberElement));
-{$IFDEF COMPILER5}
-    CnFreeMemory(Num.FD);
-{$ELSE}
     FreeMemory(Num.FD);
-{$ENDIF}
   end;
 
   Num.FTop := 0;
@@ -3414,11 +3410,7 @@ begin
   if (Words <= 0) or (Words > (MaxInt div (4 * BN_BITS2))) then
     Exit;
 
-{$IFDEF COMPILER5}
-  A := PCnBigNumberElement(CnGetMemory(SizeOf(TCnBigNumberElement) * Words));
-{$ELSE}
   A := PCnBigNumberElement(GetMemory(SizeOf(TCnBigNumberElement) * Words));
-{$ENDIF}
   if A = nil then
     Exit;
 
@@ -3492,11 +3484,7 @@ begin
     if Num.FD <> nil then
     begin
       MemorySafeZero(Num.FD, Num.FDMax * SizeOf(TCnBigNumberElement));
-{$IFDEF COMPILER5}
-      CnFreeMemory(Num.FD);
-{$ELSE}
       FreeMemory(Num.FD);
-{$ENDIF}
     end;
     Num.FD := P;
     Num.FDMax := Words;
@@ -6476,11 +6464,7 @@ begin
   BnData := nil;
   T := nil;
   try
-{$IFDEF COMPILER5}
-    BnData := PCnBigNumberElement(CnGetMemory(((N div 9) + 1) * SizeOf(TCnBigNumberElement)));
-{$ELSE}
     BnData := PCnBigNumberElement(GetMemory(((N div 9) + 1) * SizeOf(TCnBigNumberElement)));
-{$ENDIF}
     if BnData = nil then
       Exit;
 
@@ -6540,11 +6524,7 @@ begin
     if BnData <> nil then
     begin
       MemorySafeZero(BnData, ((N div 9) + 1) * SizeOf(TCnBigNumberElement));
-{$IFDEF COMPILER5}
-      CnFreeMemory(BnData);
-{$ELSE}
       FreeMemory(BnData);
-{$ENDIF}
     end;
 
     FLocalBigNumberPool.Recycle(T);
@@ -12159,14 +12139,9 @@ begin
   BigNumberClear(Self);
   if FD <> nil then
   begin
-{$IFDEF COMPILER5}
-    CnFreeMemory(FD);
-{$ELSE}
     FreeMemory(FD);
-{$ENDIF}
+    FD := nil;
   end;
-
-  FD := nil;
   inherited;
 end;
 

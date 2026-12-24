@@ -2076,21 +2076,15 @@ begin
   if NewCapacity = 0 then
   begin
     if FList <> nil then
-{$IFDEF COMPILER5}
-      CnFreeMem(FList);
-{$ELSE}
+    begin
       FreeMem(FList);
-{$ENDIF}
-    FList := nil;
+      FList := nil;
+    end;
     FCapacity := 0;
     Exit;
   end;
 
-{$IFDEF COMPILER5}
-  CnReallocMem(FList, NewCapacity * SizeOf(TCnAnsiStringItem));
-{$ELSE}
   ReallocMem(FList, NewCapacity * SizeOf(TCnAnsiStringItem));
-{$ENDIF}
   FCapacity := NewCapacity;
 end;
 

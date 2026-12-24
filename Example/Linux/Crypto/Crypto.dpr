@@ -26,6 +26,7 @@ program Crypto;
 {$R *.res}
 
 uses
+  // 如果在 Delphi 5 下跑，推荐安装并在此处 uses FastMM4
   SysUtils,
   Cn25519 in '..\..\..\Source\Crypto\Cn25519.pas',
   CnAEAD in '..\..\..\Source\Crypto\CnAEAD.pas',

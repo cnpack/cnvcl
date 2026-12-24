@@ -5838,29 +5838,22 @@ begin
   else
     Cnt := Half;
 
-{$IFDEF COMPILER5}
-  OP := CnGetMemory(Cnt + 1);
-{$ELSE}
   OP := GetMemory(Cnt + 1);
-{$ENDIF}
+  try
+    P := OP;
+    P^ := B;
 
-  P := OP;
-  P^ := B;
-
-  Inc(P);
-  PublicKey.X.ToBinary(PAnsiChar(P), Half);
-  if B = EC_PUBLICKEY_UNCOMPRESSED then
-  begin
-    Inc(P, Half);
-    PublicKey.Y.ToBinary(PAnsiChar(P), Half);
+    Inc(P);
+    PublicKey.X.ToBinary(PAnsiChar(P), Half);
+    if B = EC_PUBLICKEY_UNCOMPRESSED then
+    begin
+      Inc(P, Half);
+      PublicKey.Y.ToBinary(PAnsiChar(P), Half);
+    end;
+    Writer.AddBasicNode(CN_BER_TAG_BIT_STRING, OP, Cnt + 1, ParentNode);
+  finally
+    FreeMemory(OP);
   end;
-  Writer.AddBasicNode(CN_BER_TAG_BIT_STRING, OP, Cnt + 1, ParentNode);
-
-{$IFDEF COMPILER5}
-  CnFreeMemory(OP);
-{$ELSE}
-  FreeMemory(OP);
-{$ENDIF}
 end;
 
 function GetCurveFieldBytes(CurveType: TCnEccCurveType): Integer;

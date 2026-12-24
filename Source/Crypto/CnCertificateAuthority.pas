@@ -3538,13 +3538,8 @@ begin
   // 解析出原始签名内容，跳过 BIT String 的前导对齐 0
   SignLength := SignNode.BerDataLength - 1;
 
-{$IFDEF COMPILER5}
-  CnFreeMemory(SignValue);
-  SignValue := CnGetMemory(SignLength);
-{$ELSE}
   FreeMemory(SignValue);
   SignValue := GetMemory(SignLength);
-{$ENDIF}
 
   P := PByte(SignNode.BerDataAddress);
   Inc(P);
@@ -3586,13 +3581,8 @@ begin
         Node := Reader.Items[4];
         DigestLength := Node.BerDataLength;
 
-{$IFDEF COMPILER5}
-        CnFreeMemory(DigestValue);
-        DigestValue := CnGetMemory(DigestLength);
-{$ELSE}
         FreeMemory(DigestValue);
         DigestValue := GetMemory(DigestLength);
-{$ENDIF}
         Move(Node.BerDataAddress^, DigestValue^, DigestLength);
 
         Result := True;
@@ -3965,13 +3955,9 @@ begin
           HashStream) then
           Exit;
 
-{$IFDEF COMPILER5}
-        CnFreeMemory(CertificateRequest.DigestValue);
-        CertificateRequest.DigestValue := CnGetMemory(HashStream.Size);
-{$ELSE}
         FreeMemory(CertificateRequest.DigestValue);
         CertificateRequest.DigestValue := GetMemory(HashStream.Size);
-{$ENDIF}
+
         CertificateRequest.DigestLength := HashStream.Size;
         Move(HashStream.Memory^, CertificateRequest.DigestValue^, HashStream.Size);
 
@@ -4571,13 +4557,9 @@ begin
   FCertificateRequestInfo.Free;
   FEccPublicKey.Free;
   FRSAPublicKey.Free;
-{$IFDEF COMPILER5}
-  CnFreeMemory(FSignValue);
-  CnFreeMemory(FDigestValue);
-{$ELSE}
+
   FreeMemory(FSignValue);
   FreeMemory(FDigestValue);
-{$ENDIF}
   inherited;
 end;
 
@@ -5000,13 +4982,8 @@ begin
           if CalcDigestData(P^, Reader.Items[1].BerLength, Certificate.CASignType,
             HashStream) then
           begin
-{$IFDEF COMPILER5}
-            CnFreeMemory(Certificate.DigestValue);
-            Certificate.DigestValue := CnGetMemory(HashStream.Size);
-{$ELSE}
             FreeMemory(Certificate.DigestValue);
             Certificate.DigestValue := GetMemory(HashStream.Size);
-{$ENDIF}
 
             Certificate.DigestLength := HashStream.Size;
             Move(HashStream.Memory^, Certificate.DigestValue^, HashStream.Size);
@@ -5036,13 +5013,7 @@ begin
         DummyInteger);
 
       if DummyPointer <> nil then
-      begin
-{$IFDEF COMPILER5}
-        CnFreeMemory(DummyPointer);
-{$ELSE}
         FreeMemory(DummyPointer);
-{$ENDIF}
-      end;
 
       if Result then
         Certificate.OuterSignType := SignTypeTmp; // 外层不受签名保护的算法单独记录，不回写 CASignType
@@ -5084,13 +5055,8 @@ end;
 
 destructor TCnCertificate.Destroy;
 begin
-{$IFDEF COMPILER5}
-  if FSignValue <> nil then CnFreeMemory(FSignValue);
-  if FDigestValue <> nil then CnFreeMemory(FDigestValue);
-{$ELSE}
   if FSignValue <> nil then FreeMemory(FSignValue);
   if FDigestValue <> nil then FreeMemory(FDigestValue);
-{$ENDIF}
 
   FBasicCertificate.Free;
   inherited;
