@@ -9278,6 +9278,10 @@ begin
     if BigNumberCopy(W, X) = nil then  // W := X := Num - 1;
       Exit;
 
+    // FIPS 186-5 B.3.1 要求 Miller-Rabin 底数位于 [2, Num - 2]，排除 1 和 Num - 1 两个平凡底数
+    if not BigNumberSubWord(W, 2) then  // W := Num - 3，作为 [0, Num - 4] 的随机范围
+      Exit;
+
     T := 0;
     while not X.IsOdd do // X and 1 = 0
     begin
@@ -9291,7 +9295,7 @@ begin
       if not BigNumberRandRange(R, W) then
         Exit;
 
-      if not BigNumberAddWord(R, 1) then
+      if not BigNumberAddWord(R, 2) then
         Exit;
 
       if BigNumberFermatCheckComposite(R, Num, X, T) then

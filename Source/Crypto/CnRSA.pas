@@ -1536,11 +1536,28 @@ begin
   Result := Int64RSACrypt(Res, PubKeyProduct, PubKeyExponent, Data);
 end;
 
+// 根据素数位长返回 Miller-Rabin 测试次数，参考 FIPS 186-5 表 B.1 与附录 C.1
+// 的平均情况误差界，使常用位长至少达到 2^-112 的误判概率上限；512 位以下保持通用默认值
+function CnRSAGetPrimeTestCount(PrimeBits: Integer): Integer;
+begin
+  if PrimeBits < 512 then
+    Result := CN_BN_MILLER_RABIN_DEF_COUNT  // 非 FIPS 覆盖范围，保持保守默认
+  else if PrimeBits < 1024 then
+    Result := 9   // 512 位：2^-112（1024 位模数兼容）
+  else if PrimeBits < 1536 then
+    Result := 5   // 1024 位：2^-112（2048 位模数）
+  else if PrimeBits < 2048 then
+    Result := 4   // 1536 位：2^-128（3072 位模数）
+  else
+    Result := 4;  // 2048 位及以上：2^-144（4096 位模数）
+end;
+
 function CnRSAGenerateKeysByPrimeBits(PrimeBits: Integer; PrivateKey: TCnRSAPrivateKey;
   PublicKey: TCnRSAPublicKey; PublicKeyUse3: Boolean): Boolean;
 var
   Suc: Boolean;
   IterationCount: Integer;
+  PrimeTestCount: Integer;
   R, Y, Rem, S1, S2: TCnBigNumber;
 begin
   Result := False;
@@ -1553,6 +1570,7 @@ begin
   PrivateKey.Clear;
   PublicKey.Clear;
 
+  PrimeTestCount := CnRSAGetPrimeTestCount((PrimeBits div 8) * 8);
   Suc := False;
   IterationCount := 0;
   while not Suc do
@@ -1564,13 +1582,13 @@ begin
       Exit;
     end;
 
-    if not BigNumberGeneratePrime(PrivateKey.PrimeKey1, PrimeBits div 8) then
+    if not BigNumberGeneratePrime(PrivateKey.PrimeKey1, PrimeBits div 8, PrimeTestCount) then
     begin
       _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
       Exit;
     end;
 
-    if not BigNumberGeneratePrime(PrivateKey.PrimeKey2, PrimeBits div 8) then
+    if not BigNumberGeneratePrime(PrivateKey.PrimeKey2, PrimeBits div 8, PrimeTestCount) then
     begin
       _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
       Exit;
@@ -1710,13 +1728,15 @@ begin
         Exit;
       end;
 
-      if not BigNumberGeneratePrimeByBitsCount(PrivateKey.PrimeKey1, PB1) then
+      if not BigNumberGeneratePrimeByBitsCount(PrivateKey.PrimeKey1, PB1,
+        CnRSAGetPrimeTestCount(PB1)) then
       begin
         _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
         Exit;
       end;
 
-      if not BigNumberGeneratePrimeByBitsCount(PrivateKey.PrimeKey2, PB2) then
+      if not BigNumberGeneratePrimeByBitsCount(PrivateKey.PrimeKey2, PB2,
+        CnRSAGetPrimeTestCount(PB2)) then
       begin
         _CnSetLastError(ECN_RSA_BIGNUMBER_ERROR);
         Exit;
@@ -1814,6 +1834,14 @@ begin
   // 验证 d
   Result := False;
   if (PrivateKey = nil) or (PublicKey = nil) then
+  begin
+    _CnSetLastError(ECN_RSA_INVALID_INPUT);
+    Exit;
+  end;
+
+  // 素数必须大于 1，否则后续 p-1 为零会导致除零或错误通过校验
+  if (BigNumberCompare(PrivateKey.PrimeKey1, CnBigNumberOne) <= 0) or
+    (BigNumberCompare(PrivateKey.PrimeKey2, CnBigNumberOne) <= 0) then
   begin
     _CnSetLastError(ECN_RSA_INVALID_INPUT);
     Exit;
@@ -2423,6 +2451,14 @@ begin
     Exit;
   end;
 
+  // 素数必须大于 1，否则 p-1、q-1 为零会在模运算中除零或生成错误参数
+  if (BigNumberCompare(PrivateKey.PrimeKey1, CnBigNumberOne) <= 0) or
+    (BigNumberCompare(PrivateKey.PrimeKey2, CnBigNumberOne) <= 0) then
+  begin
+    _CnSetLastError(ECN_RSA_INVALID_INPUT);
+    Exit;
+  end;
+
   // 指定了加密方式却没有口令时，CnPemUtils 会不加密直接明文输出，这里按参数错误拒绝
   if (KeyEncryptMethod <> ckeNone) and (Password = '') then
   begin
@@ -2946,6 +2982,17 @@ var
 begin
   if not FUseCRT then
     Exit;
+
+  // p、q 必须为大于 1 的正整数，否则 p-1、q-1 及模逆运算会除零或产生错误结果
+  if (BigNumberCompare(FPrimeKey1, CnBigNumberOne) <= 0) or
+    (BigNumberCompare(FPrimeKey2, CnBigNumberOne) <= 0) then
+  begin
+    FDP1.Clear;
+    FDQ1.Clear;
+    FQInv.Clear;
+    _CnSetLastError(ECN_RSA_INVALID_INPUT);
+    Exit;
+  end;
 
   T := TCnBigNumber.Create;
   try
@@ -4856,7 +4903,6 @@ begin
       Exit;
     end;
 
-    SetLength(DB, emLen - hLen - 1);
     psLen := emLen - hLen - sLen - 2;
     if psLen < 0 then
     begin
@@ -4864,6 +4910,7 @@ begin
       Exit;
     end;
 
+    SetLength(DB, emLen - hLen - 1);
     if psLen > 0 then
       FillChar(DB[0], psLen, 0);
     DB[psLen] := 1;
