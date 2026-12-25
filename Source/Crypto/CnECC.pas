@@ -5456,7 +5456,10 @@ function CnEccDiffieHellmanGenerateOutKey(Ecc: TCnEcc; SelfPrivateKey: TCnEccPri
 begin
   // PublicKey = SelfPrivateKey * G
   Result := False;
-  if (Ecc <> nil) and (SelfPrivateKey <> nil) and not BigNumberIsNegative(SelfPrivateKey) then
+  // 私钥必须满足 0 < d < n，判据与 InternalEccIsValidPrivateKey 相同
+  if (Ecc <> nil) and (SelfPrivateKey <> nil) and
+    (BigNumberCompare(SelfPrivateKey, CnBigNumberZero) > 0) and
+    (BigNumberCompare(SelfPrivateKey, Ecc.Order) < 0) then
   begin
     PublicKey.Assign(Ecc.Generator);
     Ecc.MultiplePoint(SelfPrivateKey, PublicKey);
@@ -5469,7 +5472,10 @@ function CnEccDiffieHellmanComputeKey(Ecc: TCnEcc; SelfPrivateKey: TCnEccPrivate
 begin
   // SecretKey = SelfPrivateKey * OtherPublicKey
   Result := False;
-  if (Ecc <> nil) and (SelfPrivateKey <> nil) and not BigNumberIsNegative(SelfPrivateKey) then
+  // 私钥必须满足 0 < d < n，判据与 InternalEccIsValidPrivateKey 相同
+  if (Ecc <> nil) and (SelfPrivateKey <> nil) and
+    (BigNumberCompare(SelfPrivateKey, CnBigNumberZero) > 0) and
+    (BigNumberCompare(SelfPrivateKey, Ecc.Order) < 0) then
   begin
     if not CheckEccPublicKey(Ecc, OtherPublicKey) then // 对方公钥必须是椭圆曲线上的点，防止经典的无效曲线攻击
       Exit;
@@ -6111,6 +6117,10 @@ begin
           begin
             // 4 又是曲线类型
             Node := Reader.Items[4];
+            // 4 不是命名曲线的 OID（例如显式曲线参数）时，私钥和公钥都不在固定的下标上，无法载入
+            if Node.BerTag <> CN_BER_TAG_OBJECT_IDENTIFIER then
+              Exit;
+
             CurveType2 := GetCurveTypeFromOID(Node.BerAddress, Node.BerLength);
             if (CurveType <> ctCustomized) and (CurveType2 <> CurveType) then
               Exit;
@@ -6123,6 +6133,10 @@ begin
               PutIndexedBigIntegerToBigNumber(Reader.Items[2], PrivateKey);
               if not ValidateEccPrivateKeyByCurveType(CurveType, PrivateKey) then
                 Exit;
+
+              // 只要私钥时，私钥校验通过就算载入成功
+              if PublicKey = nil then
+                Result := True;
             end;
 
             // 读 6 里的公钥，并按曲线校验其合法性
@@ -6165,6 +6179,10 @@ begin
             begin
               // 4 又是曲线类型
               Node := Reader.Items[4];
+            // 4 不是命名曲线的 OID（例如显式曲线参数）时，私钥和公钥都不在固定的下标上，无法载入
+              if Node.BerTag <> CN_BER_TAG_OBJECT_IDENTIFIER then
+                Exit;
+
               CurveType := GetCurveTypeFromOID(Node.BerAddress, Node.BerLength);
 
               if PrivateKey <> nil then
@@ -6172,6 +6190,10 @@ begin
                 PutIndexedBigIntegerToBigNumber(Reader.Items[8], PrivateKey);
                 if not ValidateEccPrivateKeyByCurveType(CurveType, PrivateKey) then
                   Exit;
+
+              // 只要私钥时，私钥校验通过就算载入成功
+                if PublicKey = nil then
+                  Result := True;
               end;
 
               if PublicKey <> nil then
@@ -6214,6 +6236,13 @@ function CnEccSaveKeysToPem(const PemFileName: string; PrivateKey: TCnEccPrivate
 var
   Stream: TStream;
 begin
+  // 指定了加密方式却没有口令属于参数错误，要赶在建文件之前拦下，免得把已有文件清空了
+  if (KeyEncryptMethod <> ckeNone) and (Password = '') then
+  begin
+    Result := False;
+    Exit;
+  end;
+
   Stream := TFileStream.Create(PemFileName, fmCreate);
   try
     Result := CnEccSaveKeysToPem(Stream, PrivateKey, PublicKey, CurveType,
@@ -6258,6 +6287,10 @@ var
 begin
   Result := False;
   if (PrivateKey = nil) or (PublicKey = nil) then
+    Exit;
+
+  // 指定了加密方式却没有口令时，CnPemUtils 会不加密直接明文输出，这里按参数错误拒绝
+  if (KeyEncryptMethod <> ckeNone) and (Password = '') then
     Exit;
 
   OIDLen := GetOIDFromCurveType(CurveType, OIDPtr);
