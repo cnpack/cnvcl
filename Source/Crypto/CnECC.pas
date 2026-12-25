@@ -2884,17 +2884,40 @@ end;
 // 生成椭圆曲线 y^2 = x^3 + Ax + B mod p 的各个参数，难以实现
 function CnInt64EccGenerateParams(out FiniteFieldSize, CoefficientA, CoefficientB,
   GX, GY, Order: Int64): Boolean;
+const
+  CN_MAX_GENERATE_TRIES = 256; // 单次调用最多尝试的随机参数组数，防止异常情况下无限循环
 var
-  I: Integer;
-  N: Int64;
+  I, Tries: Integer;
+  N, T, D: Int64;
   P: TCnInt64EccPoint;
   Ecc64: TCnInt64Ecc;
 begin
+  Result := False;
+  FiniteFieldSize := 0;
+  CoefficientA := 0;
+  CoefficientB := 0;
+  GX := 0;
+  GY := 0;
+  Order := 0;
+
   // 步骤：随机选有限域素数 p，与随机的 a、b，用 SEA 算法计算该曲线的阶 N
   // 判断 N 是大素数或其一半或三分之一是大素数，然后这个大素数作为循环子群的阶 n
   // 再根据 n 寻找基点 G 的坐标。如果 n 就等于 N 这个大素数，则 G 随便选都行。
 
+  Tries := 0;
   repeat
+    Inc(Tries);
+    if Tries > CN_MAX_GENERATE_TRIES then // 超过尝试上限则返回失败，避免调用方长时间不返回
+    begin
+      FiniteFieldSize := 0;
+      CoefficientA := 0;
+      CoefficientB := 0;
+      GX := 0;
+      GY := 0;
+      Order := 0;
+      Exit;
+    end;
+
     // FiniteFieldSize := CnGenerateUInt32Prime; // 先用小点儿的素数，但也不能太小
     // 弃用 Delphi 弱随机的 Randomize/Random（Mersenne Twister，状态可预测），
     // 改用 CnRandom 单元的操作系统 CSPRNG 拒绝采样接口，取值均匀无模偏差，
@@ -2905,9 +2928,13 @@ begin
     CoefficientB := RandomInt64LessThan(256);
     N := 1; // 0,0 天然就算
 
-    // A、B 都比较小，这里不用担心溢出
-    if (4 * CoefficientA * CoefficientA * CoefficientA - 27 * CoefficientB * CoefficientB)
-      mod FiniteFieldSize = 0 then
+    // 要确保 4*a^3+27*b^2 mod p <> 0，判别式必须按有限域取模判断，跳过奇异曲线
+    T := Int64NonNegativeMulMod(CoefficientA, CoefficientA, FiniteFieldSize);
+    T := Int64NonNegativeMulMod(T, CoefficientA, FiniteFieldSize);
+    T := Int64NonNegativeMulMod(T, 4, FiniteFieldSize);
+    D := Int64NonNegativeMulMod(CoefficientB, CoefficientB, FiniteFieldSize);
+    D := Int64NonNegativeMulMod(D, 27, FiniteFieldSize);
+    if Int64NonNegativeAddMod(T, D, FiniteFieldSize) = 0 then
       Continue;
 
     GX := 0;
@@ -2919,14 +2946,33 @@ begin
     for I := 0 to FiniteFieldSize - 1 do
     begin
       // 这里得用 Int64 先转换一下，否则 I 的三次方超过 Integer 溢出了
-      N := N + CnInt64Legendre(Int64(I) * Int64(I) * Int64(I) + CoefficientA * I + CoefficientB, FiniteFieldSize);
+      // 先对 p 取模，且当结果为 0 时勒让德符号 (0/p) = 0，直接跳过，避免传入 0 触发异常
+      T := (Int64(I) * Int64(I) * Int64(I) + CoefficientA * I + CoefficientB) mod FiniteFieldSize;
+      if T <> 0 then
+        // p 为素数时雅可比符号等于勒让德符号，但雅可比符号用互反律计算更快，避免长时间循环
+        N := N + CnInt64JacobiSymbol(T, FiniteFieldSize);
     end;
   until CnInt64IsPrime(N);
 
   // 然后随机找一个 X 求 Y
   Ecc64 := TCnInt64Ecc.Create(CoefficientA, CoefficientB, FiniteFieldSize, 0, 0, FiniteFieldSize);
   try
+    Tries := 0;
     repeat
+      Inc(Tries);
+      if Tries > CN_MAX_GENERATE_TRIES then
+      begin
+        FiniteFieldSize := 0;
+        CoefficientA := 0;
+        CoefficientB := 0;
+        GX := 0;
+        GY := 0;
+        Order := 0;
+        Exit;
+      end;
+
+      GX := 0;
+      GY := 0;
       P.X := RandomInt64LessThan(FiniteFieldSize - 1) + 1;
       for I := 0 to FiniteFieldSize - 1 do
       begin
@@ -3148,7 +3194,7 @@ end;
 
 constructor TCnInt64Ecc.Create(A, B, FieldPrime, GX, GY, Order: Int64);
 var
-  R: Int64;
+  R, T, D: Int64;
 begin
   inherited Create;
 
@@ -3160,8 +3206,13 @@ begin
     not ((GY >= 0) and (GY < FieldPrime)) then
     raise ECnEccException.Create(SCnErrorEccGeneratorPointMustBeInInfiniteField);
 
-  // 要确保 4*a^3+27*b^2 <> 0
-  if 4 * A * A * A + 27 * B * B = 0 then
+  // 要确保 4*a^3+27*b^2 mod p <> 0，判别式必须按有限域取模判断
+  T := Int64NonNegativeMulMod(A, A, FieldPrime);
+  T := Int64NonNegativeMulMod(T, A, FieldPrime);
+  T := Int64NonNegativeMulMod(T, 4, FieldPrime);
+  D := Int64NonNegativeMulMod(B, B, FieldPrime);
+  D := Int64NonNegativeMulMod(D, 27, FieldPrime);
+  if Int64NonNegativeAddMod(T, D, FieldPrime) = 0 then
     raise ECnEccException.Create(SCnErrorEcc4A327B2);
 
   FCoefficientA := A;
@@ -7324,6 +7375,8 @@ end;
 
 constructor TCnInt64PolynomialEcc.Create(A, B, FieldPrime: Int64; Ext: Integer;
   GX, GY: array of const; Order: Int64; PrimitivePolynomial: array of const);
+var
+  T, D: Int64;
 begin
   inherited Create;
 
@@ -7335,8 +7388,13 @@ begin
   if Ext <= 1 then
     raise ECnEccException.Create(SCnErrorEccFieldExtensionMustOne);
 
-  // 要确保 4*a^3+27*b^2 <> 0
-  if 4 * A * A * A + 27 * B * B = 0 then
+  // 要确保 4*a^3+27*b^2 mod p <> 0，判别式必须按有限域取模判断
+  T := Int64NonNegativeMulMod(A, A, FieldPrime);
+  T := Int64NonNegativeMulMod(T, A, FieldPrime);
+  T := Int64NonNegativeMulMod(T, 4, FieldPrime);
+  D := Int64NonNegativeMulMod(B, B, FieldPrime);
+  D := Int64NonNegativeMulMod(D, 27, FieldPrime);
+  if Int64NonNegativeAddMod(T, D, FieldPrime) = 0 then
     raise ECnEccException.Create(SCnErrorEcc4A327B2);
 
   FCoefficientA := A;
