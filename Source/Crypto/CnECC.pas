@@ -39,7 +39,13 @@ unit CnECC;
 * 开发平台：WinXP + Delphi 5.0
 * 兼容测试：暂未进行，注意部分辅助函数缺乏固定长度处理，待修正，但 ASN.1 包装可无需指定固定长度
 * 本 地 化：该单元无需本地化处理
-* 修改记录：2026.10.24 V2.8
+* 修改记录：2026.12.25 V2.9
+*               修正保存 PEM 时指定了加密方式但口令为空仍明文输出私钥的问题，改为返回 False；
+*               修正 ECDH 的私钥为 0 或不小于曲线阶时仍返回成功的问题，改为返回 False；
+*               修正只载入私钥时 CnEccLoadKeysFromPem 返回 False 的问题；
+*               修正 PKCS8 私钥的曲线参数不是命名曲线时读出错误密钥的问题，改为返回 False；
+*               修正扩域椭圆曲线点加时和点的 X 被算错的问题
+*           2026.10.24 V2.8
 *               修正 BER 写出 ECC 公钥时 X/Y 按变长序列化的问题：坐标首字节
 *               为 0 时（约 2/256 概率）两半不等长，读侧等分错位或拒绝加载，
 *               现按曲线域字节数定长写出（WriteEccPublicKeyToBitStringNode
@@ -7056,6 +7062,7 @@ begin
       AddBigNumberToWriter(Writer, Sig.R, Root);
       AddBigNumberToWriter(Writer, Sig.S, Root);
 
+      OutSignStream.Size := 0; // 写之前先清空内容
       Writer.SaveToStream(OutSignStream);
       Result := True;
     end;
@@ -7749,9 +7756,9 @@ begin
     Int64PolynomialGaloisSub(X, X, P.X, FFiniteFieldSize);
     Int64PolynomialGaloisSub(X, X, Q.X, FFiniteFieldSize);
 
-    // Ysum = (K * (X1 - Xsum) - Y1) mod p
-    Int64PolynomialGaloisSub(X, P.X, X, FFiniteFieldSize);
-    Int64PolynomialGaloisMul(Y, K, X, FFiniteFieldSize, FPrimitive);
+    // Ysum = (K * (X1 - Xsum) - Y1) mod p，X 保持着和点的 X，差值放到 Y 里去算
+    Int64PolynomialGaloisSub(Y, P.X, X, FFiniteFieldSize);
+    Int64PolynomialGaloisMul(Y, K, Y, FFiniteFieldSize, FPrimitive);
     Int64PolynomialGaloisSub(Y, Y, P.Y, FFiniteFieldSize);
 
     Int64PolynomialCopy(Sum.X, X);
@@ -9253,9 +9260,9 @@ begin
     BigNumberPolynomialGaloisSub(X, X, P.X, FFiniteFieldSize);
     BigNumberPolynomialGaloisSub(X, X, Q.X, FFiniteFieldSize);
 
-    // Ysum = (K * (X1 - Xsum) - Y1) mod p
-    BigNumberPolynomialGaloisSub(X, P.X, X, FFiniteFieldSize);
-    BigNumberPolynomialGaloisMul(Y, K, X, FFiniteFieldSize, FPrimitive);
+    // Ysum = (K * (X1 - Xsum) - Y1) mod p，X 保持着和点的 X，差值放到 Y 里去算
+    BigNumberPolynomialGaloisSub(Y, P.X, X, FFiniteFieldSize);
+    BigNumberPolynomialGaloisMul(Y, K, Y, FFiniteFieldSize, FPrimitive);
     BigNumberPolynomialGaloisSub(Y, Y, P.Y, FFiniteFieldSize);
 
     BigNumberPolynomialCopy(Sum.X, X);

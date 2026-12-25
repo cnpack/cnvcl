@@ -4281,6 +4281,7 @@ begin
       // 保存用私钥加密后的内容至文件
       Stream.Clear;
       Stream.Write(ResBuf[0], PrivateKey.GetBytesCount);
+      OutSignStream.Size := 0; // 写之前先清空内容
       Stream.SaveToStream(OutSignStream);
 
       Result := True;
