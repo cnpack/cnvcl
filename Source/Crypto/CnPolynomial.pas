@@ -3270,7 +3270,7 @@ function BigNumberPolynomialGaloisPowerWindowed(Res: TCnBigNumberPolynomial;
 
 function BigNumberPolynomialGaloisPowerBarrett(Res: TCnBigNumberPolynomial;
   P: TCnBigNumberPolynomial; Exponent: TCnBigNumber; Prime: TCnBigNumber;
-  Modulus: TCnBigNumberPolynomial): Boolean;
+  Modulus: TCnBigNumberPolynomial): Boolean; overload;
 {* 使用 Barrett 约简实现快速多项式幂运算。预先计算 mu = x^(2n) div Modulus，
    然后在每次平方步骤中，用 Karatsuba 乘法来代替传统的长除法。
    要求 Modulus 模多项式必须是首一的（monic）。Res 可以是 P。
@@ -3282,6 +3282,57 @@ function BigNumberPolynomialGaloisPowerBarrett(Res: TCnBigNumberPolynomial;
      Exponent: Cardinal                   - 指数
      Prime: TCnBigNumber                  - 有限域上界
      Modulus: TCnBigNumberPolynomial      - 模多项式
+
+   返回值：Boolean                        - 返回是否计算成功
+}
+
+function BigNumberPolynomialGaloisPowerBarrett(Res: TCnBigNumberPolynomial;
+  P: TCnBigNumberPolynomial; Exponent: TCnBigNumber; Prime: TCnBigNumber;
+  Modulus: TCnBigNumberPolynomial; Mu: TCnBigNumberPolynomial): Boolean; overload;
+{* 使用外部预计算的 Barrett 参数 Mu = x^(2n) div Modulus 进行多项式幂运算。
+   当 Mu 为 nil 时内部自动计算；Mu 不为 nil 时必须与 Modulus 对应且次数为
+   Modulus.MaxDegree。其余要求与五参数版本相同。
+
+   参数：
+     Res: TCnBigNumberPolynomial          - 用来容纳结果的一元大整系数多项式
+     P: TCnBigNumberPolynomial            - 底数
+     Exponent: TCnBigNumber               - 指数
+     Prime: TCnBigNumber                  - 有限域上界
+     Modulus: TCnBigNumberPolynomial      - 模多项式
+     Mu: TCnBigNumberPolynomial           - 预计算的 Barrett 参数
+
+   返回值：Boolean                        - 返回是否计算成功
+}
+
+function BigNumberPolynomialGaloisBarrettMu(Mu: TCnBigNumberPolynomial;
+  Modulus: TCnBigNumberPolynomial; Prime: TCnBigNumber): Boolean;
+{* 预计算 Barrett 约简所需的 Mu = x^(2n) div Modulus。
+   要求 Modulus 是首一多项式且次数不小于 1。
+
+   参数：
+     Mu: TCnBigNumberPolynomial           - 用来容纳预计算参数的多项式
+     Modulus: TCnBigNumberPolynomial      - 首一模多项式
+     Prime: TCnBigNumber                  - 有限域上界
+
+   返回值：Boolean                        - 返回是否计算成功
+}
+
+function BigNumberPolynomialGaloisMulBarrett(Res: TCnBigNumberPolynomial;
+  P1: TCnBigNumberPolynomial; P2: TCnBigNumberPolynomial;
+  Prime: TCnBigNumber; Modulus: TCnBigNumberPolynomial;
+  Mu: TCnBigNumberPolynomial): Boolean;
+{* 两个一元大整系数多项式在 Prime 次方阶有限域上相乘，并使用预计算的
+   Barrett 参数 Mu 对首一多项式 Modulus 取模。要求 Mu 由
+   BigNumberPolynomialGaloisBarrettMu 针对同一个 Modulus 预计算得到。
+   Res 可以是 P1 或 P2。
+
+   参数：
+     Res: TCnBigNumberPolynomial          - 用来容纳结果的一元大整系数多项式
+     P1: TCnBigNumberPolynomial           - 乘数一
+     P2: TCnBigNumberPolynomial           - 乘数二
+     Prime: TCnBigNumber                  - 有限域上界
+     Modulus: TCnBigNumberPolynomial      - 首一模多项式
+     Mu: TCnBigNumberPolynomial           - 预计算的 Barrett 参数
 
    返回值：Boolean                        - 返回是否计算成功
 }
@@ -11095,18 +11146,98 @@ begin
   end;
 end;
 
+function BigNumberPolynomialGaloisBarrettMu(Mu: TCnBigNumberPolynomial;
+  Modulus: TCnBigNumberPolynomial; Prime: TCnBigNumber): Boolean;
+var
+  N: Integer;
+  X2N: TCnBigNumberPolynomial;
+begin
+  Result := False;
+  if (Mu = nil) or (Modulus = nil) or (Prime = nil) then Exit;
+  if (Modulus.MaxDegree < 1) or (not BigNumberPolynomialIsMonic(Modulus)) then Exit;
+
+  N := Modulus.MaxDegree;
+  X2N := nil;
+  try
+    X2N := FLocalBigNumberPolynomialPool.Obtain;
+    X2N.Clear;
+    X2N.MaxDegree := 2 * N;
+    X2N[2 * N].SetOne;
+    Result := BigNumberPolynomialGaloisDiv(Mu, nil, X2N, Modulus, Prime);
+  finally
+    FLocalBigNumberPolynomialPool.Recycle(X2N);
+  end;
+end;
+
+function BigNumberPolynomialGaloisMulBarrett(Res: TCnBigNumberPolynomial;
+  P1: TCnBigNumberPolynomial; P2: TCnBigNumberPolynomial;
+  Prime: TCnBigNumber; Modulus: TCnBigNumberPolynomial;
+  Mu: TCnBigNumberPolynomial): Boolean;
+var
+  N: Integer;
+  R, Reduced, Q1, Q2, TempMul, TempSub: TCnBigNumberPolynomial;
+begin
+  Result := False;
+  if (Res = nil) or (P1 = nil) or (P2 = nil) or (Prime = nil) or
+     (Modulus = nil) or (Mu = nil) then Exit;
+  if (Modulus.MaxDegree < 1) or (not BigNumberPolynomialIsMonic(Modulus)) then Exit;
+
+  N := Modulus.MaxDegree;
+  if Mu.MaxDegree <> N then Exit;
+
+  R := nil;
+  Reduced := nil;
+  Q1 := nil;
+  Q2 := nil;
+  TempMul := nil;
+  TempSub := nil;
+  try
+    R := FLocalBigNumberPolynomialPool.Obtain;
+    if not BigNumberPolynomialGaloisMul(R, P1, P2, Prime, nil) then Exit;
+
+    if R.MaxDegree >= N then
+    begin
+      Reduced := FLocalBigNumberPolynomialPool.Obtain;
+      Q1 := FLocalBigNumberPolynomialPool.Obtain;
+      Q2 := FLocalBigNumberPolynomialPool.Obtain;
+      TempMul := FLocalBigNumberPolynomialPool.Obtain;
+      TempSub := FLocalBigNumberPolynomialPool.Obtain;
+      PolyBarrettReduce(Reduced, R, Modulus, Mu, Prime, Q1, Q2, TempMul, TempSub);
+      BigNumberPolynomialCopy(Res, Reduced);
+    end
+    else
+      BigNumberPolynomialCopy(Res, R);
+
+    Result := True;
+  finally
+    FLocalBigNumberPolynomialPool.Recycle(TempSub);
+    FLocalBigNumberPolynomialPool.Recycle(TempMul);
+    FLocalBigNumberPolynomialPool.Recycle(Q2);
+    FLocalBigNumberPolynomialPool.Recycle(Q1);
+    FLocalBigNumberPolynomialPool.Recycle(Reduced);
+    FLocalBigNumberPolynomialPool.Recycle(R);
+  end;
+end;
+
 function BigNumberPolynomialGaloisPowerBarrett(Res: TCnBigNumberPolynomial;
   P: TCnBigNumberPolynomial; Exponent: TCnBigNumber; Prime: TCnBigNumber;
   Modulus: TCnBigNumberPolynomial): Boolean;
+begin
+  Result := BigNumberPolynomialGaloisPowerBarrett(Res, P, Exponent, Prime, Modulus, nil);
+end;
+
+function BigNumberPolynomialGaloisPowerBarrett(Res: TCnBigNumberPolynomial;
+  P: TCnBigNumberPolynomial; Exponent: TCnBigNumber; Prime: TCnBigNumber;
+  Modulus: TCnBigNumberPolynomial; Mu: TCnBigNumberPolynomial): Boolean; overload;
 var
   N, I, J, K: Integer;
   Bits, Window, WStart, WEnd, WValue, Start: Integer;
   E: TCnBigNumber;
-  X2N, Mu, Q1, Q2, TempMul, TempSub: TCnBigNumberPolynomial;
+  X2N, WorkMu, Q1, Q2, TempMul, TempSub: TCnBigNumberPolynomial;
   Base, Acc, Prod, Reduced: TCnBigNumberPolynomial;
   D: TCnBigNumberPolynomial;
   Val: array[0..31] of TCnBigNumberPolynomial;
-  UseBarrett: Boolean;
+  UseBarrett, OwnMu: Boolean;
 begin
   Result := False;
   if (Res = nil) or (P = nil) or (Exponent = nil) or (Prime = nil) or (Modulus = nil) then Exit;
@@ -11117,8 +11248,10 @@ begin
 
   N := Modulus.MaxDegree;
   UseBarrett := (N >= CN_POLYMUL_KARATSUBA_TRIGGER_THRESHOLD);
+  if UseBarrett and (Mu <> nil) and (Mu.MaxDegree <> N) then
+    Exit;
 
-  E := nil; Mu := nil; X2N := nil; Q1 := nil; Q2 := nil;
+  E := nil; WorkMu := Mu; OwnMu := False; X2N := nil; Q1 := nil; Q2 := nil;
   TempMul := nil; TempSub := nil;
   Base := nil; Acc := nil; Prod := nil; Reduced := nil;
 
@@ -11135,14 +11268,18 @@ begin
 
     if UseBarrett then
     begin
-      // Precompute mu = x^(2n) div f(x)
-      X2N := FLocalBigNumberPolynomialPool.Obtain;
-      X2N.Clear;
-      X2N.MaxDegree := 2 * N;   // expands list, new coeffs default to 0
-      X2N[2 * N].SetOne;        // x^(2n)
+      if WorkMu = nil then
+      begin
+        // Precompute mu = x^(2n) div f(x)
+        X2N := FLocalBigNumberPolynomialPool.Obtain;
+        X2N.Clear;
+        X2N.MaxDegree := 2 * N;   // expands list, new coeffs default to 0
+        X2N[2 * N].SetOne;        // x^(2n)
 
-      Mu := FLocalBigNumberPolynomialPool.Obtain;
-      BigNumberPolynomialGaloisDiv(Mu, nil, X2N, Modulus, Prime);
+        WorkMu := FLocalBigNumberPolynomialPool.Obtain;
+        BigNumberPolynomialGaloisDiv(WorkMu, nil, X2N, Modulus, Prime);
+        OwnMu := True;
+      end;
 
       Q1 := FLocalBigNumberPolynomialPool.Obtain;
       Q2 := FLocalBigNumberPolynomialPool.Obtain;
@@ -11187,7 +11324,7 @@ begin
             BigNumberNonNegativeMod(Prod[K], Prod[K], Prime);
           Prod.CorrectTop;
           if UseBarrett and (Prod.MaxDegree >= N) then
-            PolyBarrettReduce(Reduced, Prod, Modulus, Mu, Prime, Q1, Q2, TempMul, TempSub)
+            PolyBarrettReduce(Reduced, Prod, Modulus, WorkMu, Prime, Q1, Q2, TempMul, TempSub)
           else if Prod.MaxDegree >= N then
             BigNumberPolynomialGaloisMod(Reduced, Prod, Modulus, Prime)
           else
@@ -11203,7 +11340,7 @@ begin
               BigNumberNonNegativeMod(Prod[K], Prod[K], Prime);
             Prod.CorrectTop;
             if UseBarrett and (Prod.MaxDegree >= N) then
-              PolyBarrettReduce(Reduced, Prod, Modulus, Mu, Prime, Q1, Q2, TempMul, TempSub)
+              PolyBarrettReduce(Reduced, Prod, Modulus, WorkMu, Prime, Q1, Q2, TempMul, TempSub)
             else if Prod.MaxDegree >= N then
               BigNumberPolynomialGaloisMod(Reduced, Prod, Modulus, Prime)
             else
@@ -11225,7 +11362,7 @@ begin
                 BigNumberNonNegativeMod(Prod[K], Prod[K], Prime);
               Prod.CorrectTop;
               if UseBarrett and (Prod.MaxDegree >= N) then
-                PolyBarrettReduce(Reduced, Prod, Modulus, Mu, Prime, Q1, Q2, TempMul, TempSub)
+                PolyBarrettReduce(Reduced, Prod, Modulus, WorkMu, Prime, Q1, Q2, TempMul, TempSub)
               else if Prod.MaxDegree >= N then
                 BigNumberPolynomialGaloisMod(Reduced, Prod, Modulus, Prime)
               else
@@ -11261,7 +11398,7 @@ begin
                 BigNumberNonNegativeMod(Prod[K], Prod[K], Prime);
               Prod.CorrectTop;
               if UseBarrett and (Prod.MaxDegree >= N) then
-                PolyBarrettReduce(Reduced, Prod, Modulus, Mu, Prime, Q1, Q2, TempMul, TempSub)
+                PolyBarrettReduce(Reduced, Prod, Modulus, WorkMu, Prime, Q1, Q2, TempMul, TempSub)
               else if Prod.MaxDegree >= N then
                 BigNumberPolynomialGaloisMod(Reduced, Prod, Modulus, Prime)
               else
@@ -11274,7 +11411,7 @@ begin
             BigNumberNonNegativeMod(Prod[K], Prod[K], Prime);
           Prod.CorrectTop;
           if UseBarrett and (Prod.MaxDegree >= N) then
-            PolyBarrettReduce(Reduced, Prod, Modulus, Mu, Prime, Q1, Q2, TempMul, TempSub)
+            PolyBarrettReduce(Reduced, Prod, Modulus, WorkMu, Prime, Q1, Q2, TempMul, TempSub)
           else if Prod.MaxDegree >= N then
             BigNumberPolynomialGaloisMod(Reduced, Prod, Modulus, Prime)
           else
@@ -11308,7 +11445,7 @@ begin
           Prod.CorrectTop;
 
           if UseBarrett and (Prod.MaxDegree >= N) then
-            PolyBarrettReduce(Reduced, Prod, Modulus, Mu, Prime, Q1, Q2, TempMul, TempSub)
+            PolyBarrettReduce(Reduced, Prod, Modulus, WorkMu, Prime, Q1, Q2, TempMul, TempSub)
           else if Prod.MaxDegree >= N then
             BigNumberPolynomialGaloisMod(Reduced, Prod, Modulus, Prime)
           else
@@ -11327,7 +11464,7 @@ begin
           Prod.CorrectTop;
 
           if UseBarrett and (Prod.MaxDegree >= N) then
-            PolyBarrettReduce(Reduced, Prod, Modulus, Mu, Prime, Q1, Q2, TempMul, TempSub)
+            PolyBarrettReduce(Reduced, Prod, Modulus, WorkMu, Prime, Q1, Q2, TempMul, TempSub)
           else if Prod.MaxDegree >= N then
             BigNumberPolynomialGaloisMod(Reduced, Prod, Modulus, Prime)
           else
@@ -11349,7 +11486,8 @@ begin
     FLocalBigNumberPolynomialPool.Recycle(TempMul);
     FLocalBigNumberPolynomialPool.Recycle(Q2);
     FLocalBigNumberPolynomialPool.Recycle(Q1);
-    FLocalBigNumberPolynomialPool.Recycle(Mu);
+    if OwnMu then
+      FLocalBigNumberPolynomialPool.Recycle(WorkMu);
     FLocalBigNumberPolynomialPool.Recycle(X2N);
     FLocalBigNumberPool.Recycle(E);
   end;

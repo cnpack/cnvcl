@@ -4985,6 +4985,108 @@ end;
 
 {$ENDIF}
 
+{$IFDEF BN_DATA_USE_64}
+{$IFDEF CALL_SYSV_AMD64}
+
+// BN64 SysV AMD64: RP = AP + BP, return final carry.
+function BigNumberAddWords64(RP: PCnBigNumberElementArray; AP: PCnBigNumberElementArray;
+  BP: PCnBigNumberElementArray; N: Integer): Cardinal; assembler; {$IFDEF FPC} nostackframe; {$ENDIF}
+asm
+  // SysV AMD64: RDI=RP, RSI=AP, RDX=BP, ECX=N.
+  XOR EAX, EAX
+  TEST ECX, ECX
+  JLE @@Done
+  CLC
+@@Loop:
+  MOV RAX, [RSI]
+  ADC RAX, [RDX]
+  MOV [RDI], RAX
+  LEA RSI, [RSI + 8]
+  LEA RDX, [RDX + 8]
+  LEA RDI, [RDI + 8]
+  DEC ECX
+  JNZ @@Loop
+  SETC AL
+  MOVZX EAX, AL
+@@Done:
+end;
+
+// BN64 SysV AMD64: RP = AP - BP, return final borrow.
+function BigNumberSubWords64(RP: PCnBigNumberElementArray; AP: PCnBigNumberElementArray;
+  BP: PCnBigNumberElementArray; N: Integer): Cardinal; assembler; {$IFDEF FPC} nostackframe; {$ENDIF}
+asm
+  // SysV AMD64: RDI=RP, RSI=AP, RDX=BP, ECX=N.
+  XOR EAX, EAX
+  TEST ECX, ECX
+  JLE @@Done
+  CLC
+@@Loop:
+  MOV RAX, [RSI]
+  SBB RAX, [RDX]
+  MOV [RDI], RAX
+  LEA RSI, [RSI + 8]
+  LEA RDX, [RDX + 8]
+  LEA RDI, [RDI + 8]
+  DEC ECX
+  JNZ @@Loop
+  SETC AL
+  MOVZX EAX, AL
+@@Done:
+end;
+
+{$ENDIF}
+
+{$IFDEF WIN64}
+
+// BN64 Win64: RP = AP + BP, return final carry.
+function BigNumberAddWords64(RP: PCnBigNumberElementArray; AP: PCnBigNumberElementArray;
+  BP: PCnBigNumberElementArray; N: Integer): Cardinal; assembler; {$IFDEF FPC} nostackframe; {$ENDIF}
+asm
+  // Win64 ABI: RCX=RP, RDX=AP, R8=BP, R9D=N.
+  XOR EAX, EAX
+  TEST R9D, R9D
+  JLE @@Done
+  CLC
+@@Loop:
+  MOV RAX, [RDX]
+  ADC RAX, [R8]
+  MOV [RCX], RAX
+  LEA RDX, [RDX + 8]
+  LEA R8, [R8 + 8]
+  LEA RCX, [RCX + 8]
+  DEC R9D
+  JNZ @@Loop
+  SETC AL
+  MOVZX EAX, AL
+@@Done:
+end;
+
+// BN64 Win64: RP = AP - BP, return final borrow.
+function BigNumberSubWords64(RP: PCnBigNumberElementArray; AP: PCnBigNumberElementArray;
+  BP: PCnBigNumberElementArray; N: Integer): Cardinal; assembler; {$IFDEF FPC} nostackframe; {$ENDIF}
+asm
+  // Win64 ABI: RCX=RP, RDX=AP, R8=BP, R9D=N.
+  XOR EAX, EAX
+  TEST R9D, R9D
+  JLE @@Done
+  CLC
+@@Loop:
+  MOV RAX, [RDX]
+  SBB RAX, [R8]
+  MOV [RCX], RAX
+  LEA RDX, [RDX + 8]
+  LEA R8, [R8 + 8]
+  LEA RCX, [RCX + 8]
+  DEC R9D
+  JNZ @@Loop
+  SETC AL
+  MOVZX EAX, AL
+@@Done:
+end;
+
+{$ENDIF}
+{$ENDIF}
+
 function BigNumberAddWords(RP: PCnBigNumberElementArray; AP: PCnBigNumberElementArray;
   BP: PCnBigNumberElementArray; N: Integer): Cardinal;
 var
@@ -4994,6 +5096,16 @@ var
   LL: Int64;
 {$ENDIF}
 begin
+{$IFDEF BN_DATA_USE_64}
+{$IFDEF CALL_SYSV_AMD64}
+  Result := BigNumberAddWords64(RP, AP, BP, N);
+  Exit;
+{$ENDIF}
+{$IFDEF WIN64}
+  Result := BigNumberAddWords64(RP, AP, BP, N);
+  Exit;
+{$ENDIF}
+{$ENDIF}
   Result := 0;
   if N <= 0 then
     Exit;
@@ -5063,6 +5175,16 @@ function BigNumberSubWords(RP: PCnBigNumberElementArray; AP: PCnBigNumberElement
 var
   T1, T2, C: TCnBigNumberElement;
 begin
+{$IFDEF BN_DATA_USE_64}
+{$IFDEF CALL_SYSV_AMD64}
+  Result := BigNumberSubWords64(RP, AP, BP, N);
+  Exit;
+{$ENDIF}
+{$IFDEF WIN64}
+  Result := BigNumberSubWords64(RP, AP, BP, N);
+  Exit;
+{$ENDIF}
+{$ENDIF}
   Result := 0;
   if N <= 0 then
     Exit;
@@ -5179,6 +5301,66 @@ asm
 end;
 
 {$ENDIF}
+
+{$IFDEF WIN64}
+
+// BN64 Win64: multiply AP[i] by W and return the final carry.
+function BigNumberMulWords64(RP: PCnBigNumberElementArray; AP: PCnBigNumberElementArray;
+  N: Integer; W: UInt64): UInt64; assembler; {$IFDEF FPC} nostackframe; {$ENDIF}
+asm
+  // Win64 ABI: RCX=RP, RDX=AP, R8D=N, R9=W.
+  // R10 holds AP, R11 holds carry; all used registers are volatile.
+  MOV R10, RDX
+  XOR R11D, R11D
+  TEST R8D, R8D
+  JLE @@Done
+
+@@Loop:
+  MOV RAX, [R10]
+  MUL R9                  // RDX:RAX = AP[i] * W
+  ADD RAX, R11            // add the previous carry
+  ADC RDX, 0              // add the low-word carry to the high word
+  MOV [RCX], RAX
+  MOV R11, RDX
+  ADD R10, 8
+  ADD RCX, 8
+  DEC R8D
+  JNZ @@Loop
+
+@@Done:
+  MOV RAX, R11
+end;
+
+// BN64 Win64: accumulate AP[i] * W + RP[i] + Carry and return carry.
+function BigNumberMulAddWords64(RP: PCnBigNumberElementArray; AP: PCnBigNumberElementArray;
+  N: Integer; W: UInt64): UInt64; assembler; {$IFDEF FPC} nostackframe; {$ENDIF}
+asm
+  // Win64 ABI: RCX=RP, RDX=AP, R8D=N, R9=W.
+  // R10 holds AP, R11 holds carry; all used registers are volatile.
+  MOV R10, RDX
+  XOR R11D, R11D
+  TEST R8D, R8D
+  JLE @@Done
+
+@@Loop:
+  MOV RAX, [R10]
+  MUL R9                  // RDX:RAX = AP[i] * W
+  ADD RAX, [RCX]          // add the original RP[i]
+  ADC RDX, 0
+  ADD RAX, R11            // add the previous carry
+  ADC RDX, 0
+  MOV [RCX], RAX
+  MOV R11, RDX
+  ADD R10, 8
+  ADD RCX, 8
+  DEC R8D
+  JNZ @@Loop
+
+@@Done:
+  MOV RAX, R11
+end;
+
+{$ENDIF}
 {$ENDIF}
 
 function BigNumberMulAddWords(RP: PCnBigNumberElementArray; AP: PCnBigNumberElementArray;
@@ -5186,6 +5368,10 @@ function BigNumberMulAddWords(RP: PCnBigNumberElementArray; AP: PCnBigNumberElem
 begin
 {$IFDEF BN_DATA_USE_64}
 {$IFDEF CALL_SYSV_AMD64}
+  Result := BigNumberMulAddWords64(RP, AP, N, W);
+  Exit;
+{$ENDIF}
+{$IFDEF WIN64}
   Result := BigNumberMulAddWords64(RP, AP, N, W);
   Exit;
 {$ENDIF}
@@ -5221,6 +5407,10 @@ function BigNumberMulWords(RP: PCnBigNumberElementArray; AP: PCnBigNumberElement
 begin
 {$IFDEF BN_DATA_USE_64}
 {$IFDEF CALL_SYSV_AMD64}
+  Result := BigNumberMulWords64(RP, AP, N, W);
+  Exit;
+{$ENDIF}
+{$IFDEF WIN64}
   Result := BigNumberMulWords64(RP, AP, N, W);
   Exit;
 {$ENDIF}

@@ -1568,7 +1568,7 @@ function CnSeaElkiesKernelPolynomial(Res: TCnBigNumberPolynomial;
   ScalarLambda: PInteger): Boolean;
 var
   OwnDPs: Boolean;
-  PsiL, PsiM, Y2, XPowP, XPmX: TCnBigNumberPolynomial;
+  PsiL, PsiM, Mu, Y2, XPowP, XPmX: TCnBigNumberPolynomial;
   T1, T2, G, H: TCnBigNumberPolynomial;
   Lambda, TargetDeg, FullDeg: Integer;
   ScalarLam: Integer;
@@ -1581,6 +1581,7 @@ begin
 
   OwnDPs := False;
   PsiM := nil;
+  Mu := nil;
   Y2 := nil;
   XPowP := nil;
   XPmX := nil;
@@ -1613,6 +1614,11 @@ begin
     BigNumberPolynomialCopy(PsiM, PsiL);
     BigNumberPolynomialGaloisMonic(PsiM, P);
 
+    // 预计算一次 Barrett 参数 Mu，供 x^p、Y2^((p-1)/2) 以及 Lambda 循环中的
+    // 多项式乘法复用，避免每次都做长除法约简。
+    Mu := FSeaPolynomialPool.Obtain;
+    if not BigNumberPolynomialGaloisBarrettMu(Mu, PsiM, P) then Exit;
+
     // 设置 Y2 = x^3 + Ax + B
     Y2 := FSeaPolynomialPool.Obtain;
     Y2.SetCoefficients([B, A, 0, 1]);
@@ -1621,7 +1627,7 @@ begin
     XPowP := FSeaPolynomialPool.Obtain;
     XPowP.SetCoefficients([0, 1]); // x
     {$IFDEF SEA_TRACE} _SeaT('[ElkKern] L=%d x^p mod Psi start deg=%d', [L, PsiM.MaxDegree]); {$ENDIF}
-    if not BigNumberPolynomialGaloisPowerBarrett(XPowP, XPowP, P, P, PsiM) then Exit;
+    if not BigNumberPolynomialGaloisPowerBarrett(XPowP, XPowP, P, P, PsiM, Mu) then Exit;
     {$IFDEF SEA_TRACE} _SeaT('[ElkKern] L=%d x^p mod Psi done', [L]); {$ENDIF}
 
     // XPmX = x^p - x mod PsiM
@@ -1644,7 +1650,7 @@ begin
       BigNumberCopy(BQ, P);
       BQ.SubWord(1);
       BigNumberShiftRightOne(BQ, BQ); // (p-1)/2
-      BigNumberPolynomialGaloisPowerBarrett(T2, Y2, BQ, P, PsiM);
+      BigNumberPolynomialGaloisPowerBarrett(T2, Y2, BQ, P, PsiM, Mu);
       if T2.IsOne then
         ScalarLam := 1
       else
@@ -1680,22 +1686,22 @@ begin
       if (Lambda and 1) <> 0 then
       begin
         // lambda 为奇数: G = (x^p - x) * F[lambda]^2 + F[lambda-1] * F[lambda+1] * Y2
-        BigNumberPolynomialGaloisMul(T1, TCnBigNumberPolynomial(DPs[Lambda]), TCnBigNumberPolynomial(DPs[Lambda]), P, PsiM);
-        BigNumberPolynomialGaloisMul(T1, T1, XPmX, P, PsiM);
+        BigNumberPolynomialGaloisMulBarrett(T1, TCnBigNumberPolynomial(DPs[Lambda]), TCnBigNumberPolynomial(DPs[Lambda]), P, PsiM, Mu);
+        BigNumberPolynomialGaloisMulBarrett(T1, T1, XPmX, P, PsiM, Mu);
 
-        BigNumberPolynomialGaloisMul(T2, TCnBigNumberPolynomial(DPs[Lambda - 1]), TCnBigNumberPolynomial(DPs[Lambda + 1]), P, PsiM);
-        BigNumberPolynomialGaloisMul(T2, T2, Y2, P, PsiM);
+        BigNumberPolynomialGaloisMulBarrett(T2, TCnBigNumberPolynomial(DPs[Lambda - 1]), TCnBigNumberPolynomial(DPs[Lambda + 1]), P, PsiM, Mu);
+        BigNumberPolynomialGaloisMulBarrett(T2, T2, Y2, P, PsiM, Mu);
 
         BigNumberPolynomialGaloisAdd(G, T1, T2, P, PsiM);
       end
       else
       begin
         // lambda 为偶数: G = (x^p - x) * F[lambda]^2 * Y2 + F[lambda-1] * F[lambda+1]
-        BigNumberPolynomialGaloisMul(T1, TCnBigNumberPolynomial(DPs[Lambda]), TCnBigNumberPolynomial(DPs[Lambda]), P, PsiM);
-        BigNumberPolynomialGaloisMul(T1, T1, XPmX, P, PsiM);
-        BigNumberPolynomialGaloisMul(T1, T1, Y2, P, PsiM);
+        BigNumberPolynomialGaloisMulBarrett(T1, TCnBigNumberPolynomial(DPs[Lambda]), TCnBigNumberPolynomial(DPs[Lambda]), P, PsiM, Mu);
+        BigNumberPolynomialGaloisMulBarrett(T1, T1, XPmX, P, PsiM, Mu);
+        BigNumberPolynomialGaloisMulBarrett(T1, T1, Y2, P, PsiM, Mu);
 
-        BigNumberPolynomialGaloisMul(T2, TCnBigNumberPolynomial(DPs[Lambda - 1]), TCnBigNumberPolynomial(DPs[Lambda + 1]), P, PsiM);
+        BigNumberPolynomialGaloisMulBarrett(T2, TCnBigNumberPolynomial(DPs[Lambda - 1]), TCnBigNumberPolynomial(DPs[Lambda + 1]), P, PsiM, Mu);
 
         BigNumberPolynomialGaloisAdd(G, T1, T2, P, PsiM);
       end;
@@ -1756,6 +1762,7 @@ begin
     FSeaPolynomialPool.Recycle(XPmX);
     FSeaPolynomialPool.Recycle(XPowP);
     FSeaPolynomialPool.Recycle(Y2);
+    FSeaPolynomialPool.Recycle(Mu);
     FSeaPolynomialPool.Recycle(PsiM);
     if OwnDPs then
       DPs.Free;
