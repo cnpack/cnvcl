@@ -9,16 +9,18 @@ CnPack 开发组 2026 年工作总结
 
 二、CnPack IDE 专家包持续向 Lazarus 4 移植，源码高亮、输入助手、过程列表、编辑器工具栏、编码工具集、IDE 增强菜单、替换专家、工程扩展、Uses 专家、重新打开专家等功能陆续迁移或部分支持，并补充 Lazarus 工程组、热键等测试用例。
 
-三、CnVcl 中的 CnSEA 椭圆曲线求阶算法取得重大进展，求阶能力从 48 位逐步推进到 112、128、160、192 位，且已验证通过 secp224r1（224 位）曲线及 256 位 SM2 曲线的正确求阶。
+三、CnVcl 组件库持续扩充：新增简繁中文转换单元 CnChinese、水印图片嵌入与提取、JPEG/GIF 编解码与 SVG 渲染、XML 解析。密码算法库新增 SLHDSA 无状态杂凑数字签名算法、BLAKE3 杂凑算法、Base32 编解码、二维码生成与解码等，并全面加强安全防护。
 
-四、CnVcl 组件库持续扩充：新增简繁中文转换单元 CnChinese、水印图片嵌入与提取、JPEG/GIF 编解码与 SVG 渲染、XML 解析。密码算法库新增 SLHDSA 无状态杂凑数字签名算法、BLAKE3 杂凑算法、Base32 编解码、二维码生成与解码等，并全面加强安全防护。
+四、CnSEA 椭圆曲线求阶算法取得重大进展，求阶能力从 48 位逐步推进到 112、128、160、192 位，且已验证通过 secp224r1（224 位）曲线及 256 位 SM2 曲线的正确求阶。
 
-五、CnPack 密码算法库（CnCrypto）改用木兰宽松许可证第 2 版发布，并继续维护独立仓库与相关文档。
+五、CnPack 密码算法库（CnCrypto）荣获 Gitee 2025 开源项目大赛大奖。改用木兰宽松许可证第 2 版发布，并继续维护独立仓库与相关文档。
 
     地址：
     https://gitee.com/cnpack/cncrypto
 
-六、CnPack 源码继续于 GitHub 上维护，并定期同步至国内镜像 Gitee。
+六、CnPack 网站与论坛进行了迁移改版。
+
+七、CnPack 源码继续于 GitHub 上维护，并定期同步至国内镜像 Gitee。
 
     地址：
     https://github.com/cnpack
@@ -65,15 +67,17 @@ CnPack Working Report in 2026
 
 2. CnPack IDE Wizards continued porting to Lazarus 4. Source Highlight, Input Helper, Procedure List, Editor Toolbar, Coding Toolset, IDE Enhance Menu, Replace Wizard, Project Extension, Uses Wizard, Reopen Wizard, and other features were gradually migrated or partially supported, with additional test cases for Lazarus project groups and hotkeys.
 
-3. The CnSEA elliptic curve order computation algorithm in CnVcl made major progress, advancing its capability from 48-bit curves step by step to 112, 128, 160, and 192 bits, and has been verified to correctly compute the orders of the secp224r1 (224-bit) curve and the 256-bit SM2 curve.
+3. The CnVcl component library continued to expand: added the CnChinese simplified/traditional Chinese conversion unit, watermark image embedding and extraction, JPEG/GIF codecs and SVG rendering, and XML parsing. The cryptography library added the SLHDSA stateless hash-based digital signature algorithm, BLAKE3 hash algorithm, Base32 encoding/decoding, QR code generation and decoding, and other features, and comprehensively strengthened security protections.
 
-4. The CnVcl component library continued to expand: added the CnChinese simplified/traditional Chinese conversion unit, watermark image embedding and extraction, JPEG/GIF codecs and SVG rendering, and XML parsing. The cryptography library added the SLHDSA stateless hash-based digital signature algorithm, BLAKE3 hash algorithm, Base32 encoding/decoding, QR code generation and decoding, and other features, and comprehensively strengthened security protections.
+4. The CnSEA elliptic curve order computation algorithm made major progress, advancing its capability from 48-bit curves step by step to 112, 128, 160, and 192 bits, and has been verified to correctly compute the orders of the secp224r1 (224-bit) curve and the 256-bit SM2 curve.
 
-5. The CnPack Crypto Library (CnCrypto) switched to the Mulan Permissive Software License, Version 2 for release, and continues to maintain its independent repository and related documentation.
+5. The CnPack Crypto Library (CnCrypto) won a major award in the Gitee 2025 Open Source Project Competition. It switched to the Mulan Permissive Software License, Version 2 for release, and continues to maintain its independent repository and related documentation.
 
   https://gitee.com/cnpack/cncrypto
 
-6. CnPack sources continue to be maintained on GitHub and regularly synchronized to the domestic mirror on Gitee.
+6. The CnPack website and forum were migrated and redesigned.
+
+7. CnPack sources continue to be maintained on GitHub and regularly synchronized to the domestic mirror on Gitee.
 
   https://github.com/cnpack
   https://gitee.com/cnpack
