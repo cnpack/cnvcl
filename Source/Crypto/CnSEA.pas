@@ -2053,7 +2053,9 @@ begin
       BigNumberPolynomialCopy(GX, PiPX);
       BigNumberPolynomialCopy(GY, PiPY);
 
-      GiantMax := M + 1;
+      // lambda can be any value in [1, L-1] and is represented as b*M +/- a,
+      // so the giant-step bound must cover ceil((L-1)/M), not just M+1.
+      GiantMax := (L - 1 + M - 1) div M + 1;
       for GiantIdx := 0 to GiantMax do
       begin
         // 检查 G 是否为单位元（lambda = b*m）
@@ -2077,7 +2079,12 @@ begin
               if BigNumberPolynomialGaloisEqual(GY, BabyY[BabyIdx], P) then
                 Lambda := (BabyIdx + 1) + GiantIdx * M
               else
-                Lambda := L - ((BabyIdx + 1) + GiantIdx * M);
+              begin
+                // G = -[a]P, so pi(P) = [b*M - a]P (mod L).
+                Lambda := (GiantIdx * M - (BabyIdx + 1)) mod L;
+                if Lambda < 0 then
+                  Inc(Lambda, L);
+              end;
               Found := True;
               Break;
             end;
@@ -2827,28 +2834,11 @@ begin
         end
         else
         begin
-          // Elkies 失败：E 没有有理的 L 阶子群（例如 CM 曲线的 Phi_L 在 F_p 中
-          // 有根，但根来自曲线的扭曲而不是 E 本身），此时 L 实际是 Atkin 素数；
-          // 或者 Frobenius 在 E[L] 上是标量 ±c (c ≠ ±1)，此时 t = ±2c。
-          // 这两种情况下按 Phi_L 的分裂型得到的候选集都不一定包含真实的迹，
-          // 改为直接按 t^2 - 4p 为非剩余、或 t^2 = 4p (mod L) 生成候选集。
-          {$IFDEF SEA_TRACE} _SeaT('[SEA] L=%d Elkies FAIL -> Atkin', [L]); {$ENDIF}
-          AtkinTraces.Clear;
-          ElkiesOk := CnSeaAtkinGenericTraces(AtkinTraces, L, P, True);
-          if ElkiesOk then
-          begin
-            Info := TCnSeaAtkinInfo.Create;
-            Info.L := L;
-            Info.R := 0;
-            Info.PossibleTraces.AddList(AtkinTraces);
-            AtkinInfos.Add(Info);
-            Ta[I] := -1;
-            {$IFDEF SEA_TRACE} _SeaT('[SEA] L=%d fallback Atkin %d cand', [L, AtkinTraces.Count]); {$ENDIF}
-          end
-          else
-          begin
-            Ta[I] := -1;
-          end;
+          // Elkies eigen search failure does NOT prove that L is an Atkin prime.
+          // On a true Elkies prime t^2 - 4p is a quadratic residue, so the generic
+          // Atkin filter would exclude the real trace. Skip this modulus instead.
+          {$IFDEF SEA_TRACE} _SeaT('[SEA] L=%d Elkies FAIL -> skip', [L]); {$ENDIF}
+          Ta[I] := -1;
         end;
       end
       else if PrimeType = sptAtkin then
