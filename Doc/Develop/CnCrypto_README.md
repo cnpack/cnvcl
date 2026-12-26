@@ -128,7 +128,7 @@ The CnPack Crypto Library does not involve VCL/FMX UI components and is provided
 
 Alternatively, the library also provides a runtime package. Open `cncrypto\Package\CnCrypto.dpk` in any version of Delphi to compile it into a BPL file for use. Note: If you have already installed the full CnPack Component Package, you should **not** compile or use the CnPack Crypto Library package, as this will cause unit naming conflicts.
 
-> **Note**: When compiling the BPL in Delphi 5, manually change `vcl` to `vcl50` in the `requires` clause. However, Delphi 5/C++Builder 5 is no longer recommended due to its dated memory management mechanism and compiler bugs.
+> **Note**: When compiling the BPL in Delphi 5, manually change `vcl` to `vcl50` in the `requires` clause. However, Delphi 5/C++Builder 5 is no longer recommended due to its dated memory management mechanism and compiler bugs in overloaded function resolution. If you must use it, please install FastMM4 yourself and `uses` it at the very top of the project.
 
 > Additionally, for some older versions of the Delphi mobile platform, due to their incomplete implementation and lack of single-byte string and char types, we are unable to provide support.
 

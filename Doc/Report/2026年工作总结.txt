@@ -1,0 +1,106 @@
+CnPack 开发组 2026 年工作总结
+
+    CnPack 在 2026 年取得的主要成绩如下：
+
+一、CnPack IDE 专家包连续发布 1.7.1、1.8.0、1.8.1、1.8.2 版本，持续跟进 RAD Studio 新版本，先后支持 RAD Studio 13.1 和 13.2。IDE 界面汉化功能大幅增强，覆盖 Delphi 5 至 RAD Studio 13 的多个版本，支持菜单、对话框、编辑器标签、CPU/FPU 窗口及历史记录等界面中文化；代码格式化新增 C/C++ 支持、ImageList 编辑器新增 Iconify 的 SVG 图标源、窗体转换工具新增编码与 BOM 转换等功能。
+
+    每日构建版下载地址：
+    https://www.cnpack.org/downbuilds.php
+
+二、CnPack IDE 专家包持续向 Lazarus 4 移植，源码高亮、输入助手、过程列表、编辑器工具栏、编码工具集、IDE 增强菜单、替换专家、工程扩展、Uses 专家、重新打开专家等功能陆续迁移或部分支持，并补充 Lazarus 工程组、热键等测试用例。
+
+三、CnVcl 中的 CnSEA 椭圆曲线求阶算法取得重大进展，求阶能力从 48 位逐步推进到 112、128、160、192 位，且已验证通过 secp224r1（224 位）曲线及 256 位 SM2 曲线的正确求阶。
+
+四、CnVcl 组件库持续扩充：新增简繁中文转换单元 CnChinese、水印图片嵌入与提取、JPEG/GIF 编解码与 SVG 渲染、XML 解析。密码算法库新增 SLHDSA 无状态杂凑数字签名算法、BLAKE3 杂凑算法、Base32 编解码、二维码生成与解码等，并全面加强安全防护。
+
+五、CnPack 密码算法库（CnCrypto）改用木兰宽松许可证第 2 版发布，并继续维护独立仓库与相关文档。
+
+    地址：
+    https://gitee.com/cnpack/cncrypto
+
+六、CnPack 源码继续于 GitHub 上维护，并定期同步至国内镜像 Gitee。
+
+    地址：
+    https://github.com/cnpack
+    https://gitee.com/cnpack
+
+    2027 年 CnPack 开发组的计划如下：
+
+一、CnWizards 继续增强功能、修复 Bug，跟进未来新版本 RAD Studio，并持续推进 Lazarus 4 移植与功能完善。
+
+二、CnWizards 将进一步加强国内外的宣传工作，继续扩大用户群。
+
+三、继续扩充及移植 CnPack 组件包与 CnPack 密码算法库，完善安全性与性能，补充各类文档。
+
+四、继续进行 CnPack 开发组的团队建设与规模发展。
+
+    CnPack 开发组网站：https://www.cnpack.org
+    CnPack 开发组论坛：https://bbs.cnpack.org
+    CnPack 开发组管理员信箱：master@cnpack.org
+    CnPack 微信公众号：CnPack开发组
+
+    CnPack 开发组内部 QQ 群：CnPack I~VI（满），
+                             CnPack VII 超级群：47744868
+
+    CnPack 开发组内部微信群：有兴趣的朋友请添加管理员 21808552 并联系加入。
+
+    （注：邮件列表与 QQ/微信群原则上只供开发组成员与用户加入；不建议同一用户重复加入多个 QQ 群）
+
+    团结奋斗！！共同进步！！
+
+
+                                              CnPack 开发组 刘啸、周劲羽
+                                                              2027-01-01
+
+========================================================================
+
+CnPack Working Report in 2026
+
+  Below are the achievements of CnPack in 2026:
+
+1. CnPack IDE Wizards continuously released versions 1.7.1, 1.8.0, 1.8.1, and 1.8.2, continuously following new RAD Studio releases and adding support for RAD Studio 13.1 and 13.2. The IDE UI localization feature was greatly enhanced, covering multiple versions from Delphi 5 to RAD Studio 13, with Chinese localization for menus, dialogs, editor tabs, CPU/FPU windows, and history views. The Code Formatter added C/C++ support, the ImageList editor added an Iconify SVG icon source, and the form conversion tool added encoding and BOM conversion.
+
+  Our nightly build version:
+  https://www.cnpack.org/downbuilds.php
+
+2. CnPack IDE Wizards continued porting to Lazarus 4. Source Highlight, Input Helper, Procedure List, Editor Toolbar, Coding Toolset, IDE Enhance Menu, Replace Wizard, Project Extension, Uses Wizard, Reopen Wizard, and other features were gradually migrated or partially supported, with additional test cases for Lazarus project groups and hotkeys.
+
+3. The CnSEA elliptic curve order computation algorithm in CnVcl made major progress, advancing its capability from 48-bit curves step by step to 112, 128, 160, and 192 bits, and has been verified to correctly compute the orders of the secp224r1 (224-bit) curve and the 256-bit SM2 curve.
+
+4. The CnVcl component library continued to expand: added the CnChinese simplified/traditional Chinese conversion unit, watermark image embedding and extraction, JPEG/GIF codecs and SVG rendering, and XML parsing. The cryptography library added the SLHDSA stateless hash-based digital signature algorithm, BLAKE3 hash algorithm, Base32 encoding/decoding, QR code generation and decoding, and other features, and comprehensively strengthened security protections.
+
+5. The CnPack Crypto Library (CnCrypto) switched to the Mulan Permissive Software License, Version 2 for release, and continues to maintain its independent repository and related documentation.
+
+  https://gitee.com/cnpack/cncrypto
+
+6. CnPack sources continue to be maintained on GitHub and regularly synchronized to the domestic mirror on Gitee.
+
+  https://github.com/cnpack
+  https://gitee.com/cnpack
+
+Below is the plan of CnPack for 2027:
+
+1. Continue to enhance features and fix bugs for CnWizards, follow future RAD Studio releases, and continue porting to and improving Lazarus 4 support.
+
+2. CnWizards will further strengthen its promotion efforts both domestically and internationally, aiming to continue expanding the user base.
+
+3. Continue to expand and port the CnPack component packages and the CnPack Cryptography Algorithm Library, improve security and performance, and supplement various documentation.
+
+4. Continue with the team building and scaling of the CnPack Development Group.
+
+  CnPack Website: https://www.cnpack.org
+  CnPack BBS: https://bbs.cnpack.org
+  CnPack Email: master@cnpack.org
+  CnPack WeChat Official Account: CnPack开发组
+
+  CnPack QQ Groups: CnPack I~VI (Full)
+  CnPack VII Super Group: 47744868
+
+  CnPack WeChat Group: Friends interested in joining are requested to add Administrator (ID: 21808552) for contact and inclusion.
+
+  (Note: The mailing list and QQ/WeChat groups are primarily for CnPack members and users. It is not recommended for the same user to join multiple QQ groups.)
+
+  Let's work together and make solid progress!
+
+                              CnPack Administrators: Liu Xiao, Zhou JingYu
+                                                                2027-01-01
