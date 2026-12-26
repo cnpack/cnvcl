@@ -210,6 +210,213 @@ begin
 end;
 
 // ------------------------------------------------------------------
+// Affine point on E over F_p (Inf = point at infinity)
+// ------------------------------------------------------------------
+type
+  TAffinePoint = record
+    X, Y: TCnBigNumber;
+    Inf: Boolean;
+  end;
+
+procedure AffineInit(var Pt: TAffinePoint);
+begin
+  Pt.X := TCnBigNumber.Create;
+  Pt.Y := TCnBigNumber.Create;
+  Pt.Inf := True;
+end;
+
+procedure AffineFree(var Pt: TAffinePoint);
+begin
+  Pt.Y.Free;
+  Pt.X.Free;
+end;
+
+// Res := P1 + P2 on y^2 = x^3 + A*x + B mod P (Res may alias P1 or P2)
+procedure AffineAdd(var Res: TAffinePoint; const P1, P2: TAffinePoint;
+  A, P: TCnBigNumber);
+var
+  X1, Y1, X2, Y2, T1, T2, Lam: TCnBigNumber;
+begin
+  if P1.Inf then
+  begin
+    BigNumberCopy(Res.X, P2.X);
+    BigNumberCopy(Res.Y, P2.Y);
+    Res.Inf := P2.Inf;
+    Exit;
+  end;
+  if P2.Inf then
+  begin
+    BigNumberCopy(Res.X, P1.X);
+    BigNumberCopy(Res.Y, P1.Y);
+    Res.Inf := P1.Inf;
+    Exit;
+  end;
+
+  X1 := TCnBigNumber.Create;
+  Y1 := TCnBigNumber.Create;
+  X2 := TCnBigNumber.Create;
+  Y2 := TCnBigNumber.Create;
+  T1 := TCnBigNumber.Create;
+  T2 := TCnBigNumber.Create;
+  Lam := TCnBigNumber.Create;
+  try
+    BigNumberCopy(X1, P1.X);
+    BigNumberCopy(Y1, P1.Y);
+    BigNumberCopy(X2, P2.X);
+    BigNumberCopy(Y2, P2.Y);
+
+    if BigNumberCompare(X1, X2) = 0 then
+    begin
+      // P + (-P) = O, and a 2-torsion point doubles to O
+      if (BigNumberCompare(Y1, Y2) <> 0) or BigNumberIsZero(Y1) then
+      begin
+        Res.Inf := True;
+        Exit;
+      end;
+      // Lam = (3*x^2 + A) / (2*y)
+      BigNumberDirectMulMod(T1, X1, X1, P);
+      BigNumberMulWordNonNegativeMod(T1, T1, 3, P);
+      BigNumberAddMod(T1, T1, A, P);
+      BigNumberAddMod(T2, Y1, Y1, P);
+    end
+    else
+    begin
+      // Lam = (y2 - y1) / (x2 - x1)
+      BigNumberSubMod(T1, Y2, Y1, P);
+      BigNumberSubMod(T2, X2, X1, P);
+    end;
+    if not BigNumberModularInverse(Lam, T2, P) then
+      raise Exception.Create('Verification: modular inverse failed.');
+    BigNumberDirectMulMod(Lam, Lam, T1, P);
+
+    // x3 = Lam^2 - x1 - x2,  y3 = Lam*(x1 - x3) - y1
+    BigNumberDirectMulMod(T1, Lam, Lam, P);
+    BigNumberSubMod(T1, T1, X1, P);
+    BigNumberSubMod(T1, T1, X2, P);
+    BigNumberSubMod(T2, X1, T1, P);
+    BigNumberDirectMulMod(T2, Lam, T2, P);
+    BigNumberSubMod(T2, T2, Y1, P);
+    BigNumberCopy(Res.X, T1);
+    BigNumberCopy(Res.Y, T2);
+    Res.Inf := False;
+  finally
+    Lam.Free;
+    T2.Free;
+    T1.Free;
+    Y2.Free;
+    X2.Free;
+    Y1.Free;
+    X1.Free;
+  end;
+end;
+
+// Res := N * Pt (double and add over the hex digits of N)
+procedure AffineMul(var Res: TAffinePoint; N: TCnBigNumber;
+  const Pt: TAffinePoint; A, P: TCnBigNumber);
+var
+  Q: TAffinePoint;
+  S: string;
+  I, J, D: Integer;
+begin
+  AffineInit(Q);
+  try
+    Res.Inf := True;
+    BigNumberCopy(Q.X, Pt.X);
+    BigNumberCopy(Q.Y, Pt.Y);
+    Q.Inf := Pt.Inf;
+    S := UpperCase(N.ToHex);
+    for I := Length(S) downto 1 do
+    begin
+      if S[I] in ['0'..'9'] then
+        D := Ord(S[I]) - Ord('0')
+      else
+        D := Ord(S[I]) - Ord('A') + 10;
+      for J := 0 to 3 do
+      begin
+        if ((D shr J) and 1) = 1 then
+          AffineAdd(Res, Res, Q, A, P);
+        AffineAdd(Q, Q, Q, A, P);
+      end;
+    end;
+  finally
+    AffineFree(Q);
+  end;
+end;
+
+// ------------------------------------------------------------------
+// Independent verification: pick affine points on E and check [N]P = O.
+// Plain BigNumber arithmetic is used on purpose: TCnEcc.Load requires a
+// non-zero generator and a prime order, while #E is usually composite.
+// Returns True when every point tested was annihilated by N.
+// ------------------------------------------------------------------
+function VerifyCurveOrder(A, B, P, N: TCnBigNumber;
+  NumPoints: Integer): Boolean;
+var
+  Pt, R: TAffinePoint;
+  Rhs, Y: TCnBigNumber;
+  XInt, Found, Failed: Integer;
+begin
+  Result := False;
+  AffineInit(Pt);
+  AffineInit(R);
+  Rhs := TCnBigNumber.Create;
+  Y := TCnBigNumber.Create;
+  try
+    Found := 0;
+    Failed := 0;
+    XInt := 0;
+    while (Found < NumPoints) and (XInt <= 10000000) do
+    begin
+      Inc(XInt);
+      Pt.X.SetInt64(XInt);
+      // Rhs = x^3 + A*x + B mod P
+      BigNumberDirectMulMod(Rhs, Pt.X, Pt.X, P);
+      BigNumberDirectMulMod(Rhs, Rhs, Pt.X, P);
+      BigNumberDirectMulMod(Y, Pt.X, A, P);
+      BigNumberAddMod(Rhs, Rhs, Y, P);
+      BigNumberAddMod(Rhs, Rhs, B, P);
+      if Rhs.IsZero then
+      begin
+        Pt.Y.SetZero;
+        Pt.Inf := False;
+      end
+      else if BigNumberSquareRootModPrime(Y, Rhs, P) then
+      begin
+        BigNumberCopy(Pt.Y, Y);
+        Pt.Inf := False;
+      end
+      else
+        Continue;
+
+      Inc(Found);
+      AffineMul(R, N, Pt, A, P);
+      Write('    P = (' + Pt.X.ToDec + ', ' + Pt.Y.ToDec + '): [#E]P = ');
+      if R.Inf then
+        WriteLn('O  OK')
+      else
+      begin
+        Inc(Failed);
+        WriteLn('(' + R.X.ToDec + ', ' + R.Y.ToDec + ')  FAILED');
+      end;
+      Flush(Output);
+    end;
+
+    if Found = 0 then
+      WriteLn('    Could not find a point on the curve for verification')
+    else if Failed = 0 then
+      WriteLn(Format('    VERIFIED! [#E]P = O on %d points', [Found]))
+    else
+      WriteLn(Format('    FAILED! [#E]P <> O on %d of %d points', [Failed, Found]));
+    Result := (Found > 0) and (Failed = 0);
+  finally
+    Y.Free;
+    Rhs.Free;
+    AffineFree(R);
+    AffineFree(Pt);
+  end;
+end;
+
+// ------------------------------------------------------------------
 // Run SEA point counting on y^2 = x^3 + Ax + B over F_p.
 // Prints parameters, loads modular polynomials, runs CnSeaPointCount,
 // and independently verifies the result with [#E]P = O.
@@ -221,15 +428,10 @@ var
   T1, T2: TDateTime;
   SeaMs, LoadMs: Int64;
   ModPolys: TObjectList;
-  Ecc: TCnEcc;
-  Point: TCnEccPoint;
-  XVal: TCnBigNumber;
-  XInt: Int64;
-  Found: Boolean;
   MaxL: Integer;
 begin
   A := nil; B := nil; P := nil; SeaResult := nil; Tmp := nil;
-  ModPolys := nil; Ecc := nil; Point := nil; XVal := nil;
+  ModPolys := nil;
   try
     A := TCnBigNumber.Create;
     B := TCnBigNumber.Create;
@@ -298,39 +500,10 @@ begin
         WriteLn(Format('           (0x%s)', [SeaResult.ToHex]));
         Flush(Output);
 
-        // Independent verification: find a point P on E, check [#E]P = O
+        // Independent verification: pick points P on E, check [#E]P = O
         WriteLn('  Verification ([#E]P = O):');
         Flush(Output);
-        Ecc := TCnEcc.Create(A.ToHex, B.ToHex, P.ToHex, '0', '0',
-          SeaResult.ToHex, 1);
-        Point := TCnEccPoint.Create;
-        XVal := TCnBigNumber.Create;
-        Found := False;
-        XInt := 1;
-        while XInt <= 10000 do
-        begin
-          XVal.SetInt64(XInt);
-          if Ecc.PlainToPoint(XVal, Point) then
-          begin
-            Found := True;
-            Break;
-          end;
-          Inc(XInt);
-        end;
-
-        if Found then
-        begin
-          WriteLn(Format('    Found point P = (%s, %s)',
-            [Point.X.ToDec, Point.Y.ToDec]));
-          Ecc.MultiplePoint(SeaResult, Point);
-          if Point.IsZero then
-            WriteLn('    VERIFIED! [#E]P = O (point at infinity)')
-          else
-            WriteLn(Format('    FAILED! [#E]P = (%s, %s)',
-              [Point.X.ToDec, Point.Y.ToDec]));
-        end
-        else
-          WriteLn('    Could not find a point on the curve for verification');
+        VerifyCurveOrder(A, B, P, SeaResult, 3);
       end
       else
       begin
@@ -347,9 +520,6 @@ begin
       end;
     end;
   finally
-    XVal.Free;
-    Point.Free;
-    Ecc.Free;
     ModPolys.Free;
     Tmp.Free;
     SeaResult.Free;

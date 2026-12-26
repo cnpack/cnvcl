@@ -60,6 +60,12 @@
         </Win32>
       </Options>
     </Linking>
+    <Other>
+      <CustomOptions Value="-dSEA_TRACE"/>
+      <OtherDefines Count="1">
+        <Define0 Value="SEA_TRACE"/>
+      </OtherDefines>
+    </Other>
   </CompilerOptions>
   <Debugging>
     <Exceptions>

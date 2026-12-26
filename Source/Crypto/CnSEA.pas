@@ -36,7 +36,17 @@ unit CnSEA;
 * 开发平台：PWin10 + Delphi 10.3
 * 兼容测试：PWin9X/2000/XP/7/10/11 + Delphi/C++Builder 5 ~ 13/FPC
 * 本 地 化：该单元中的字符串均符合标准
-* 修改记录：2026.09.01 V1.7
+* 修改记录：2026.12.26 V1.8
+*               修正核多项式计算：对 psi_l 取模一律改用首一副本（PowerBarrett 不接受非
+*               首一的模多项式，此前 x^p mod psi_l 从未真正算出），仅在核多项式次数确为
+*               (l-1)/2 或特征值已明确时返回成功，去掉按次数猜因子的回退
+*               j = 0/1728 的曲线与 Elkies 失败时改用不依赖 Phi_l 分裂型的 Atkin 候选集
+*               点验证改用 3 个点、累加器与表项相同时改做倍点、阶为 2 的幂的点也能用，
+*               并且不再跳过；几个不同的迹都能通过验证时多收集素数重算，仍分不出则返回
+*               False；最终结果验证不通过时返回 False 而不是带着错误的阶返回 True
+*               p 不是素数、曲线奇异时返回 False，p 小于 64 时直接枚举点数
+*               64 位 CM 曲线由 1236 秒且结果错误变为 6 秒且正确
+*           2026.09.01 V1.7
 *               不断优化，能算完 256 位素数域上的椭圆曲线的阶（SM2）且验证通过
 *           2026.08.15 V1.6
 *               不断优化，能算完 224 位素数域上的椭圆曲线的阶且验证通过
@@ -87,6 +97,22 @@ function CnSeaAtkinPossibleTraces(Traces: TCnInt64List;
   L: Integer; A, B, P: TCnBigNumber;
   PhiL: TCnBigNumberBiPolynomial = nil; J: TCnBigNumber = nil): Boolean;
 {* 计算 Atkin 素数 L 的所有可能 t mod L 值集合。}
+
+function CnSeaAtkinGenericTraces(Traces: TCnInt64List; L: Integer;
+  P: TCnBigNumber; WithRamified: Boolean = False): Boolean;
+{* 不依赖模多项式，直接按 t^2 - 4p 为模 L 的非剩余生成 Atkin 候选迹 t mod L。
+   这是 L 为 Atkin 素数的充要条件，对 j = 0 或 1728 的曲线同样成立。
+   WithRamified 为 True 时还包含 t^2 = 4p (mod L) 的 t，用于 Elkies 迭代失败
+   （Frobenius 在 E[L] 上是标量）时的回退。
+
+   参数：
+     Traces: TCnInt64List                  - 返回候选迹，已存在的内容被清除
+     L: Integer                           - 素数
+     P: TCnBigNumber                      - 有限域素数 p
+     WithRamified: Boolean                - 是否包含 t^2 = 4p (mod L) 的候选
+
+   返回值：Boolean                        - 返回候选集是否非空
+}
 
 function CnSeaCombineElkiesAtkin(Res: TCnBigNumber;
   ElkiesTraces, ElkiesModuli: TCnInt64List;
@@ -179,15 +205,24 @@ function CnSeaCheckPrimeType(L: Integer; A, B, P: TCnBigNumber;
 function CnSeaElkiesKernelPolynomial(Res: TCnBigNumberPolynomial;
   L: Integer; A, B, P: TCnBigNumber; DPs: TObjectList = nil;
   ScalarLambda: PInteger = nil): Boolean;
-{* 对 Elkies 素数 L，计算核多项式 h(x)（次数为 (l-1)/2）。
-   通过对 L 阶除法多项式 ψ_l(x) 取平方-free 部分并因式分解来实现。
+{* 对 Elkies 素数 L，计算核多项式 h(x)（首一，次数为 (l-1)/2）。
+   在 F_p[x]/(psi_l) 中对 lambda = 1..(l-1)/2 计算
+   gcd(psi_l, (x^p - x) * psi_l^2 * [Y2] + [Y2] * psi_lambda-1 * psi_lambda+1)，
+   方括号中的 Y2 按 lambda 的奇偶只出现一次，次数为 (l-1)/2 的那个 gcd
+   就是核多项式。
+   E 没有有理的 L 阶子群时返回 False（此时 L 实际是 Atkin 素数）。
+   DPs 非 nil 时须已含 0 到 L+1 阶的除法多项式，为 nil 时在此生成。
 
    参数：
      Res: TCnBigNumberPolynomial          - 返回核多项式 h(x)
      L: Integer                           - Elkies 素数
      A, B: TCnBigNumber                   - Weierstrass 方程参数
      P: TCnBigNumber                      - 有限域素数 p
-	 ScalarLambda: PInteger               -
+     DPs: TObjectList                      - 已生成的除法多项式列表，可为 nil
+     ScalarLambda: PInteger                - 非 nil 时返回 Frobenius 在核上的特征值；
+                                            仅由 x 坐标即可确定时非零（此时 Res 是
+                                            完整的 psi_l，调用者只使用该特征值），
+                                            否则为 0，由调用者在 Res 上搜索
 
    返回值：Boolean                        - 返回计算是否成功
 }
@@ -209,8 +244,10 @@ function CnSeaElkiesTrace(Res: TCnBigNumber; L: Integer;
 
 function CnSeaSafetyBits(PrimeBits: Integer): Integer;
 {* 根据 p 的位数返回 SafetyBits（分段策略）。
-   <=112 位返回 0（标准 SEA 已足够）；128 位返回 40；192 位返回 72；256 位返回 104。
-   用于在素数收集阶段扩展阈值，使 Atkin 过滤足够强以启用 SkipVerify。}
+   <=112 位返回 0；113~128 位返回 40；129~192 位返回 48；>=193 位返回 72。
+   用于在素数收集阶段把阈值扩展为 4*sqrt(p)*2^SafetyBits，收集更多素数使 Atkin 过滤后的候选更少。
+   实际需要的最大素数随位数增长：112 位约 47，128 位约 83，160 位 103，192 位 109，
+   224 位 149，256 位 157（用 CnSeaMaxRequiredPrimeL 计算后准备 CnMP_.txt）。}
 
 function CnSeaMaxRequiredPrimeL(P: TCnBigNumber): Integer;
 {* 快速计算在素域 E/F_p 上运行 SEA 算法所需的最大模多项式次数 L_max。
@@ -227,8 +264,8 @@ function CnSeaMaxRequiredPrimeL(P: TCnBigNumber): Integer;
 function CnSeaPointCount(Res, A, B, P: TCnBigNumber;
   ModPolys: TObjectList = nil): Boolean;
 {* SEA 点不完整计数算法：计算椭圆曲线 E: y^2 = x^3 + Ax + B 在 F_p 上的点数 #E(F_p)。
-   对每个小素数 l，优先使用 Elkies 方法计算 t mod l，Atkin 素数回退到 Schoof 方法，
-   最后用中国剩余定理合并结果，#E = p + 1 - t。
+   对每个小素数 l，Elkies 素数用核多项式算出 t mod l，Atkin 素数只得到 t mod l 的
+   候选集，最后用中国剩余定理合并并逐个候选做 [p+1-t]P = O 的点验证，#E = p + 1 - t。
    ModPolys 应当是预先计算好的模多项式，次数依次为 3, 5, 7, 11……
 
    参数：
@@ -237,7 +274,10 @@ function CnSeaPointCount(Res, A, B, P: TCnBigNumber;
      P: TCnBigNumber                      - 有限域素数 p
      ModPolys: TObjectList                - 预计算的模多项式列表，为 nil 时内部自行计算
 
-   返回值：Boolean                        - 返回计算是否成功
+   返回值：Boolean                        - 返回计算是否成功。返回的阶都通过了若干个点的
+                                            [p+1-t]P = O 验证；找不到通过验证的迹
+                                            （或曲线上找不到可用的点）时返回 False，
+                                            此时 Res 为 0
 }
 
 implementation
@@ -304,10 +344,11 @@ const
 function CnSeaSafetyBits(PrimeBits: Integer): Integer;
 begin
   { 分段 SafetyBits 策略：
-    - <=112 位：SafetyBits=0，标准 SEA 的 L≈47 已使 Combine 足够快
-    - 113~128 位：SafetyBits=40，收集到 L≈83，使 SkipVerify=1
-    - 129~192 位：SafetyBits=72，收集到 L≈131
-    - >=193 位：SafetyBits=104，收集到 L≈157 }
+    - <=112 位：SafetyBits=0，收集到 L≈47
+    - 113~128 位：SafetyBits=40，收集到 L≈83，使通过 Atkin 过滤的候选很少
+    - 129~192 位：SafetyBits=48，收集到 L≈109
+    - >=193 位：SafetyBits=72，收集到 L≈157（256 位曲线所需素数乘积约 2^204，
+      阈值约 2^201，刚好够用；再大就会触及 CN_SEA_MAX_MODPOLY_L） }
   if PrimeBits <= 112 then
     Result := 0
   else if PrimeBits <= 128 then
@@ -1527,21 +1568,19 @@ function CnSeaElkiesKernelPolynomial(Res: TCnBigNumberPolynomial;
   ScalarLambda: PInteger): Boolean;
 var
   OwnDPs: Boolean;
-  PsiL, Y2, XPowP, XPmX: TCnBigNumberPolynomial;
+  PsiL, PsiM, Y2, XPowP, XPmX: TCnBigNumberPolynomial;
   T1, T2, G, H: TCnBigNumberPolynomial;
-  Lambda, TargetDeg: Integer;
-  Found: Boolean;
-  CzFactors: TCnBigNumberPolynomialList;
-  CzI: Integer;
-  CzOk: Boolean;
+  Lambda, TargetDeg, FullDeg: Integer;
   ScalarLam: Integer;
   BQ: TCnBigNumber;
+  PModL: Int64;
 begin
   Result := False;
   if (Res = nil) or (L < 3) then Exit;
   if (A = nil) or (B = nil) or (P = nil) then Exit;
 
   OwnDPs := False;
+  PsiM := nil;
   Y2 := nil;
   XPowP := nil;
   XPmX := nil;
@@ -1549,6 +1588,7 @@ begin
   T2 := nil;
   G := nil;
   H := nil;
+  BQ := nil;
 
   try
     // 生成 0 到 L+1 阶的除法多项式
@@ -1558,39 +1598,80 @@ begin
       CnGenerateGaloisDivisionPolynomials(A, B, P, L + 1, DPs);
       OwnDPs := True;
     end;
-    // 取 Psi_L(x) 作为模多项式，由 DPs 拥有
+    if DPs.Count <= L then Exit;
+    // 取 Psi_L(x) 作为模多项式，由 DPs 拥有。它的首项系数是 L 而不是 1，
+    // 次数应为 (L^2 - 1) / 2
     PsiL := TCnBigNumberPolynomial(DPs[L]);
+    TargetDeg := (L - 1) div 2;
+    FullDeg := (L * L - 1) div 2;
+    if PsiL.MaxDegree <> FullDeg then Exit;
+
+    // BigNumberPolynomialGaloisPowerBarrett 只接受首一的模多项式，对非首一的
+    // 模多项式直接返回 False 且不写结果。所以对 Psi_L 取模的运算一律改用
+    // 它的首一副本 PsiM 做模，gcd 的结果不受首项系数影响。
+    PsiM := FSeaPolynomialPool.Obtain;
+    BigNumberPolynomialCopy(PsiM, PsiL);
+    BigNumberPolynomialGaloisMonic(PsiM, P);
 
     // 设置 Y2 = x^3 + Ax + B
     Y2 := FSeaPolynomialPool.Obtain;
     Y2.SetCoefficients([B, A, 0, 1]);
 
-    // 计算 x^p mod Psi_L（大 Psi_L 时使用 Barrett 约简）
+    // 计算 x^p mod PsiM（大 PsiM 时使用 Barrett 约简）
     XPowP := FSeaPolynomialPool.Obtain;
     XPowP.SetCoefficients([0, 1]); // x
-    {$IFDEF SEA_TRACE} _SeaT('[ElkKern] L=%d x^p mod Psi start deg=%d', [L, PsiL.MaxDegree]); {$ENDIF}
-    BigNumberPolynomialGaloisPowerBarrett(XPowP, XPowP, P, P, PsiL);
+    {$IFDEF SEA_TRACE} _SeaT('[ElkKern] L=%d x^p mod Psi start deg=%d', [L, PsiM.MaxDegree]); {$ENDIF}
+    if not BigNumberPolynomialGaloisPowerBarrett(XPowP, XPowP, P, P, PsiM) then Exit;
     {$IFDEF SEA_TRACE} _SeaT('[ElkKern] L=%d x^p mod Psi done', [L]); {$ENDIF}
 
-    // XPmX = x^p - x mod Psi_L
+    // XPmX = x^p - x mod PsiM
     XPmX := FSeaPolynomialPool.Obtain;
     T1 := FSeaPolynomialPool.Obtain;
     T1.SetCoefficients([0, 1]); // x
-    BigNumberPolynomialGaloisSub(XPmX, XPowP, T1, P, PsiL);
+    BigNumberPolynomialGaloisSub(XPmX, XPowP, T1, P, PsiM);
 
     T2 := FSeaPolynomialPool.Obtain;
     G := FSeaPolynomialPool.Obtain;
     H := FSeaPolynomialPool.Obtain;
-
-    TargetDeg := (L - 1) div 2;
-    Found := False;
     ScalarLam := 0;
 
-    // 对于奇素数 L，特征值 λ 和 L-λ 共享同一个核多项式 h(x)。
-    // 搜索 λ = 1..(L-1)/2 覆盖全部特征值（2 倍加速）
+    // x^p = x (mod PsiL)：E[L] 的所有点的 x 坐标都在 F_p 中，Frobenius 在 E[L]
+    // 上为 +1 或 -1。y^p = y 时为 +1，y^p = -y 时为 -1，
+    // 即 Y2^((p-1)/2) mod PsiM 为 1 或 -1。
+    if XPmX.IsZero then
+    begin
+      BQ := FSeaBigNumberPool.Obtain;
+      BigNumberCopy(BQ, P);
+      BQ.SubWord(1);
+      BigNumberShiftRightOne(BQ, BQ); // (p-1)/2
+      BigNumberPolynomialGaloisPowerBarrett(T2, Y2, BQ, P, PsiM);
+      if T2.IsOne then
+        ScalarLam := 1
+      else
+      begin
+        BigNumberPolynomialGaloisAddWord(T2, 1, P);
+        if not T2.IsZero then Exit;
+        ScalarLam := L - 1;
+      end;
+      // 返回完整的 PsiM，调用者只使用 ScalarLambda
+      BigNumberPolynomialCopy(Res, PsiM);
+      if ScalarLambda <> nil then
+        ScalarLambda^ := ScalarLam;
+      Result := True;
+      Exit;
+    end;
+
+    // 对核为 ker(pi - lambda) 中的点 P 有 x^pi = x([lambda]P)，代入
+    // x([n]P) = x - psi_{n-1} * psi_{n+1} / psi_n^2 得
+    //   lambda 奇: G = (x^p - x) * psi_l^2 + Y2 * psi_{l-1} * psi_{l+1}
+    //   lambda 偶: G = (x^p - x) * psi_l^2 * Y2 + psi_{l-1} * psi_{l+1}
+    // 本库的偶数阶除法多项式不含因子 y，所以按奇偶分别补乘 Y2。
+    // 核多项式 h_lambda 整除 G_lambda。
+    // 对于奇素数 L，特征值 lambda 和 L-lambda 共享同一个核多项式 h(x)。
+    // 搜索 lambda = 1..(L-1)/2 覆盖全部特征值
     {$IFDEF SEA_TRACE} _SeaT('[ElkKern] L=%d deg=%d loop 1..%d', [L, TargetDeg, (L-1) div 2]); {$ENDIF}
 
-    for Lambda := 1 to (L - 1) div 2 do
+    for Lambda := 1 to TargetDeg do
     begin
       {$IFDEF SEA_TRACE}
       if (Lambda mod ((L - 1) div 10 + 1) = 1) or (Lambda = L - 1) then
@@ -1599,126 +1680,75 @@ begin
       if (Lambda and 1) <> 0 then
       begin
         // lambda 为奇数: G = (x^p - x) * F[lambda]^2 + F[lambda-1] * F[lambda+1] * Y2
-        BigNumberPolynomialGaloisMul(T1, TCnBigNumberPolynomial(DPs[Lambda]), TCnBigNumberPolynomial(DPs[Lambda]), P, PsiL);
-        BigNumberPolynomialGaloisMul(T1, T1, XPmX, P, PsiL);
+        BigNumberPolynomialGaloisMul(T1, TCnBigNumberPolynomial(DPs[Lambda]), TCnBigNumberPolynomial(DPs[Lambda]), P, PsiM);
+        BigNumberPolynomialGaloisMul(T1, T1, XPmX, P, PsiM);
 
-        BigNumberPolynomialGaloisMul(T2, TCnBigNumberPolynomial(DPs[Lambda - 1]), TCnBigNumberPolynomial(DPs[Lambda + 1]), P, PsiL);
-        BigNumberPolynomialGaloisMul(T2, T2, Y2, P, PsiL);
+        BigNumberPolynomialGaloisMul(T2, TCnBigNumberPolynomial(DPs[Lambda - 1]), TCnBigNumberPolynomial(DPs[Lambda + 1]), P, PsiM);
+        BigNumberPolynomialGaloisMul(T2, T2, Y2, P, PsiM);
 
-        BigNumberPolynomialGaloisAdd(G, T1, T2, P, PsiL);
+        BigNumberPolynomialGaloisAdd(G, T1, T2, P, PsiM);
       end
       else
       begin
         // lambda 为偶数: G = (x^p - x) * F[lambda]^2 * Y2 + F[lambda-1] * F[lambda+1]
-        BigNumberPolynomialGaloisMul(T1, TCnBigNumberPolynomial(DPs[Lambda]), TCnBigNumberPolynomial(DPs[Lambda]), P, PsiL);
-        BigNumberPolynomialGaloisMul(T1, T1, XPmX, P, PsiL);
-        BigNumberPolynomialGaloisMul(T1, T1, Y2, P, PsiL);
+        BigNumberPolynomialGaloisMul(T1, TCnBigNumberPolynomial(DPs[Lambda]), TCnBigNumberPolynomial(DPs[Lambda]), P, PsiM);
+        BigNumberPolynomialGaloisMul(T1, T1, XPmX, P, PsiM);
+        BigNumberPolynomialGaloisMul(T1, T1, Y2, P, PsiM);
 
-        BigNumberPolynomialGaloisMul(T2, TCnBigNumberPolynomial(DPs[Lambda - 1]), TCnBigNumberPolynomial(DPs[Lambda + 1]), P, PsiL);
+        BigNumberPolynomialGaloisMul(T2, TCnBigNumberPolynomial(DPs[Lambda - 1]), TCnBigNumberPolynomial(DPs[Lambda + 1]), P, PsiM);
 
-        BigNumberPolynomialGaloisAdd(G, T1, T2, P, PsiL);
+        BigNumberPolynomialGaloisAdd(G, T1, T2, P, PsiM);
       end;
 
-      // H = gcd(Psi_L, G)
-      // 当 G 是零多项式时（如 lambda=1 的标量 Frobenius）
-      // 且 x^p = x mod PsiL），此时 gcd(PsiL, 0) = PsiL。
+      // H = gcd(PsiM, G)，结果首一
       if G.IsZero then
-        BigNumberPolynomialCopy(H, PsiL)
-      else
-        BigNumberPolynomialGaloisGreatestCommonDivisor(H, PsiL, G, P);
-
-      if H.MaxDegree = TargetDeg then
       begin
+        // 对 E[L] 的每一点 P 都有 x(pi(P)) = x([lambda]P)，即 Frobenius 在 E[L]
+        // 上是标量 ±lambda。E[L] 分裂为 L+1 条有理子群，t = ±2*lambda 的符号
+        // 无法由 x 坐标确定，返回失败，由调用者按 t^2 = 4p (mod L) 的候选集处理。
+        Exit;
+      end;
+      BigNumberPolynomialGaloisGreatestCommonDivisor(H, PsiM, G, P);
+
+      if (not H.IsZero) and (H.MaxDegree = TargetDeg) then
+      begin
+        // E[L] 中恰有一条 Frobenius 稳定子群 ker(pi ± lambda)，H 就是它的核
+        // 多项式。特征值是 lambda 还是 L - lambda 仅凭 x 坐标无法区分，由
+        // 调用者在 F_p[x]/(H) 中借助 y 坐标搜索。
         BigNumberPolynomialCopy(Res, H);
-        Found := True;
-        Break;
-      end
-      else if (H.MaxDegree > TargetDeg) and (H.MaxDegree mod TargetDeg = 0) then
-      begin
-        // GCD 等于完整的 Psi_L：Frobenius 在 E[L] 上是标量，lambda 就是
-        // 特征值，t = lambda + p*lambda^{-1} mod L 由调用者直接计算。
-        // 提前结束，避免分解完整 Psi_L。
-        // CZ 分解在此情况下会极其缓慢。
-        if (H.MaxDegree = PsiL.MaxDegree) and (ScalarLam = 0) then
-        begin
-          // 记录 ScalarLam，但不要设置 Found := True。
-          // 实际特征值（1 或 L-1）
-          // 必须在下面的循环后回退路径中通过 Y2^((p-1)/2) 验证。
-          // 如果未经验证就提前退出，会跳过该检查，并在真实特征值为 L-1
-          // 时得到错误的迹。
-          ScalarLam := Lambda;
-        end;
-        // GCD 的次数是 TargetDeg 的倍数，两个特征值核都在 F_p 中
-        // （例如 t = 0 mod L 且 -p 是模 L 二次剩余时）。
-        // 分解 H，并提取次数为 TargetDeg 的因子。
-        CzFactors := TCnBigNumberPolynomialList.Create;
-        try
-          CzOk := BigNumberPolynomialGaloisFactorCantorZassenhaus(CzFactors, H, P);
-          if CzOk then
-          begin
-            for CzI := 0 to CzFactors.Count - 1 do
-            begin
-              if TCnBigNumberPolynomial(CzFactors[CzI]).MaxDegree = TargetDeg then
-              begin
-                BigNumberPolynomialCopy(Res, TCnBigNumberPolynomial(CzFactors[CzI]));
-                Found := True;
-                Break;
-              end;
-            end;
-          end;
-        finally
-          CzFactors.Free;
-        end;
-        if Found then Break;
-        // CZ 分解失败。如果 GCD 等于完整 Psi_L，则 Frobenius 是标量
-        // 具有特征值 Lambda。记录下来供直接迹计算。
-        if (H.MaxDegree = PsiL.MaxDegree) and (ScalarLam = 0) then
-          ScalarLam := Lambda;
-      end;
-    end;
-
-    if not Found then
-    begin
-      // 如果检测到标量 Frobenius（对某些 lambda 有 GCD = 完全 Psi_L），
-      // 通过检查 y 坐标作用来确定实际特征值。
-      // 当 x^p = x mod PsiL 时，Frobenius 在 E[L] 上为 ±1。
-      // Y2^((p-1)/2) = 1 表示 pi = +1（特征值 1）。
-      // Y2^((p-1)/2) = -1 表示 pi = -1（特征值 L-1）。
-      if ScalarLam > 0 then
-      begin
-        BQ := FSeaBigNumberPool.Obtain;
-        try
-          BigNumberCopy(BQ, P);
-          BQ.SubWord(1);
-          BigNumberShiftRightOne(BQ, BQ); // (p-1)/2
-          BigNumberPolynomialGaloisPowerBarrett(T2, Y2, BQ, P, PsiL);
-          if T2.IsOne then
-            ScalarLam := 1
-          else
-            ScalarLam := L - 1;
-        finally
-          FSeaBigNumberPool.Recycle(BQ);
-        end;
         if ScalarLambda <> nil then
-          ScalarLambda^ := ScalarLam;
-        // 返回 Psi_L 作为核多项式（完全度数）。
-        BigNumberPolynomialCopy(Res, PsiL);
+          ScalarLambda^ := 0;
         Result := True;
+        Exit;
+      end
+      else if (not H.IsZero) and (H.MaxDegree = 2 * TargetDeg) then
+      begin
+        // gcd 的次数是 2*(L-1)/2：E[L] 有两条 Frobenius 稳定子群，Frobenius 在
+        // 它们上分别为 +lambda 与 -lambda（t = 0 (mod L)，lambda^2 = -p (mod L)）。
+        // 两个特征值给出同一个迹 t = lambda + p/lambda = 0 (mod L)，
+        // 所以不需要区分它们，直接返回 lambda。
+        PModL := BigNumberModWord(P, L);
+        if (Lambda * Lambda) mod L = (L - PModL) mod L then
+        begin
+          BigNumberPolynomialCopy(Res, PsiM);
+          if ScalarLambda <> nil then
+            ScalarLambda^ := Lambda;
+          Result := True;
+        end;
+        Exit;
       end;
-      Exit;
     end;
+    // PsiM 没有次数为 (L-1)/2 的因子：E 没有有理的 L 阶子群，L 实际是 Atkin
+    // 素数（例如 j = 0 或 1728 时，Phi_L(j, Y) 在 F_p 中的根可能来自曲线的
+    // 扭曲而不是曲线本身）。
 
-    // 正常成功：仅当 Res = PsiL 时传递标量特征值
-    // （此时 Frobenius 确实是标量）。如果 Res 是 CZ 分解得到的真因子，
-    // ScalarLam 就是过期值，不能使用。
-    if (ScalarLambda <> nil) and (ScalarLam > 0) and
-       (Res.MaxDegree = PsiL.MaxDegree) then
-      ScalarLambda^ := ScalarLam
-    else if ScalarLambda <> nil then
+    // 只有在 Res 的次数确实为 (L-1)/2、或 Frobenius 的特征值已明确时才返回
+    // True，调用者不会再核对次数。
+    if ScalarLambda <> nil then
       ScalarLambda^ := 0;
-
-    Result := True;
+    Result := False;
   finally
+    FSeaBigNumberPool.Recycle(BQ);
     FSeaPolynomialPool.Recycle(H);
     FSeaPolynomialPool.Recycle(G);
     FSeaPolynomialPool.Recycle(T2);
@@ -1726,6 +1756,7 @@ begin
     FSeaPolynomialPool.Recycle(XPmX);
     FSeaPolynomialPool.Recycle(XPowP);
     FSeaPolynomialPool.Recycle(Y2);
+    FSeaPolynomialPool.Recycle(PsiM);
     if OwnDPs then
       DPs.Free;
   end;
@@ -1892,6 +1923,13 @@ begin
     {$IFDEF SEA_TRACE} _SeaT('[ElkiesTrace] L=%d KernelPoly start', [L]); {$ENDIF}
     if not CnSeaElkiesKernelPolynomial(H, L, A, B, P, DPs, @ScalarLam) then Exit;
     {$IFDEF SEA_TRACE} _SeaT('[ElkiesTrace] L=%d KernelPoly done deg=%d sLam=%d', [L, H.MaxDegree, ScalarLam]); {$ENDIF}
+
+    // 非标量情形：后面的特征值搜索要求 H 是次数 (L-1)/2 的首一核多项式
+    if ScalarLam = 0 then
+    begin
+      if H.MaxDegree <> (L - 1) div 2 then Exit;
+      BigNumberPolynomialGaloisMonic(H, P);
+    end;
 
     // 标量 Frobenius：特征值已知，直接计算迹
     // t = lambda + p * lambda^{-1} mod L
@@ -2158,19 +2196,36 @@ begin
   end;
 end;
 
-// 通过检查 E/F_p 上一点 P 满足 [p+1-t]P = O 来验证候选迹 t
+// 通过检查 E/F_p 上若干个点 P 都满足 [p+1-t]P = O 来验证候选迹 t
+const
+  // 参与验证的仿射点个数。只用一个点时，若它的阶恰好整除错误的 |p+1-t|，
+  // 错误的迹也会被放过；多取几个点可以把这种误报的概率压到可以忽略
+  CN_SEA_VERIFY_POINTS = 3;
+
 var
   SeaVTCacheValid: Boolean;
   SeaVTCacheKeyA, SeaVTCacheKeyB, SeaVTCacheKeyP: TCnBigNumber;
-  SeaVTPtTabX: TCnBigNumberList;
-  SeaVTPtTabY: TCnBigNumberList;
+  SeaVTPtCount: Integer;
+  // SeaVTPtTabX/Y[I] 是第 I 个点的表，第 k 项为 [2^k]P_I 的仿射坐标。
+  // SeaVTPtTwoPow[I] 非零时 P_I 的阶是 2 的 SeaVTPtTwoPow[I] 次幂，反复倍点会到达
+  // 无穷远点，建不了表，此时 SeaVTPtTabX/Y[I] 为 nil
+  SeaVTPtTabX: array[0..CN_SEA_VERIFY_POINTS - 1] of TCnBigNumberList;
+  SeaVTPtTabY: array[0..CN_SEA_VERIFY_POINTS - 1] of TCnBigNumberList;
+  SeaVTPtTwoPow: array[0..CN_SEA_VERIFY_POINTS - 1] of Integer;
 
 procedure SeaVTFreeCache;
+var
+  I: Integer;
 begin
-  SeaVTPtTabX.Free;
-  SeaVTPtTabY.Free;
-  SeaVTPtTabX := nil;
-  SeaVTPtTabY := nil;
+  for I := 0 to CN_SEA_VERIFY_POINTS - 1 do
+  begin
+    SeaVTPtTabX[I].Free;
+    SeaVTPtTabY[I].Free;
+    SeaVTPtTabX[I] := nil;
+    SeaVTPtTabY[I] := nil;
+    SeaVTPtTwoPow[I] := 0;
+  end;
+  SeaVTPtCount := 0;
   SeaVTCacheKeyA.Free;
   SeaVTCacheKeyB.Free;
   SeaVTCacheKeyP.Free;
@@ -2221,15 +2276,70 @@ begin
   end;
 end;
 
+// 雅可比坐标倍点：(RX, RY, RZ) := [2](RX, RY, RZ)，Z = 0 表示无穷远点
+procedure SeaVTJacobianDouble(RX, RY, RZ, A, P: TCnBigNumber);
+var
+  D1, D2, D3, D4, D5, D6, D7, D8, D9: TCnBigNumber;
+begin
+  D1 := nil; D2 := nil; D3 := nil; D4 := nil;
+  D5 := nil; D6 := nil; D7 := nil; D8 := nil; D9 := nil;
+  try
+    D1 := FSeaBigNumberPool.Obtain;
+    D2 := FSeaBigNumberPool.Obtain;
+    D3 := FSeaBigNumberPool.Obtain;
+    D4 := FSeaBigNumberPool.Obtain;
+    D5 := FSeaBigNumberPool.Obtain;
+    D6 := FSeaBigNumberPool.Obtain;
+    D7 := FSeaBigNumberPool.Obtain;
+    D8 := FSeaBigNumberPool.Obtain;
+    D9 := FSeaBigNumberPool.Obtain;
+    BigNumberDirectMulMod(D1, RX, RX, P);           // XX
+    BigNumberDirectMulMod(D2, RY, RY, P);           // YY
+    BigNumberDirectMulMod(D3, D2, D2, P);           // YYYY
+    BigNumberDirectMulMod(D4, RZ, RZ, P);           // ZZ
+    BigNumberAddMod(D5, RX, D2, P);                 // X + YY
+    BigNumberDirectMulMod(D5, D5, D5, P);           // (X+YY)^2
+    BigNumberSubMod(D5, D5, D1, P);                 // - XX
+    BigNumberSubMod(D5, D5, D3, P);                 // - YYYY
+    BigNumberAddMod(D5, D5, D5, P);                 // S
+    BigNumberDirectMulMod(D6, D4, D4, P);           // Z^4
+    BigNumberDirectMulMod(D6, D6, A, P);            // a*Z^4
+    BigNumberMulWordNonNegativeMod(D1, D1, 3, P);   // 3*XX
+    BigNumberAddMod(D6, D6, D1, P);                 // M
+    BigNumberAddMod(D7, RY, RZ, P);                 // Y + Z
+    BigNumberDirectMulMod(D7, D7, D7, P);           // (Y+Z)^2
+    BigNumberSubMod(D7, D7, D2, P);                 // - YY
+    BigNumberSubMod(D7, D7, D4, P);                 // Z3
+    BigNumberDirectMulMod(D8, D6, D6, P);           // M^2
+    BigNumberSubMod(D8, D8, D5, P);                 // M^2 - S
+    BigNumberSubMod(D8, D8, D5, P);                 // X3
+    BigNumberSubMod(D9, D5, D8, P);                 // S - X3
+    BigNumberDirectMulMod(D9, D9, D6, P);           // M*(S-X3)
+    BigNumberMulWordNonNegativeMod(D3, D3, 8, P);   // 8*YYYY
+    BigNumberSubMod(D9, D9, D3, P);                 // Y3
+    BigNumberCopy(RX, D8);
+    BigNumberCopy(RY, D9);
+    BigNumberCopy(RZ, D7);
+  finally
+    FSeaBigNumberPool.Recycle(D9);
+    FSeaBigNumberPool.Recycle(D8);
+    FSeaBigNumberPool.Recycle(D7);
+    FSeaBigNumberPool.Recycle(D6);
+    FSeaBigNumberPool.Recycle(D5);
+    FSeaBigNumberPool.Recycle(D4);
+    FSeaBigNumberPool.Recycle(D3);
+    FSeaBigNumberPool.Recycle(D2);
+    FSeaBigNumberPool.Recycle(D1);
+  end;
+end;
+
 function SeaVTBuildTable(A, B, P: TCnBigNumber): Boolean;
 var
   X, Y: TCnBigNumber;
   RX, RY, RZ: TCnBigNumber;
   ZInv, TX, TY: TCnBigNumber;
-  D1, D2, D3, D4, D5, D6, D7, D8, D9: TCnBigNumber;
-  I, Bits: Integer;
+  I, Bits, Pt: Integer;
   StartX: Int64;
-  GoodPoint: Boolean;
 begin
   Result := False;
   SeaVTFreeCache;
@@ -2241,68 +2351,33 @@ begin
   ZInv := FSeaBigNumberPool.Obtain;
   TX := FSeaBigNumberPool.Obtain;
   TY := FSeaBigNumberPool.Obtain;
-  D1 := FSeaBigNumberPool.Obtain;
-  D2 := FSeaBigNumberPool.Obtain;
-  D3 := FSeaBigNumberPool.Obtain;
-  D4 := FSeaBigNumberPool.Obtain;
-  D5 := FSeaBigNumberPool.Obtain;
-  D6 := FSeaBigNumberPool.Obtain;
-  D7 := FSeaBigNumberPool.Obtain;
-  D8 := FSeaBigNumberPool.Obtain;
-  D9 := FSeaBigNumberPool.Obtain;
   try
     Bits := BigNumberGetBitsCount(P);
     StartX := 0;
-    GoodPoint := False;
-    while not GoodPoint do
+    Pt := 0;
+    while Pt < CN_SEA_VERIFY_POINTS do
     begin
-      SeaVTPtTabX.Free;
-      SeaVTPtTabY.Free;
-      SeaVTPtTabX := nil;
-      SeaVTPtTabY := nil;
       if not SeaVTFindPoint(X, Y, A, B, P, StartX) then
-        Exit;
-      SeaVTPtTabX := TCnBigNumberList.Create;
-      SeaVTPtTabY := TCnBigNumberList.Create;
-      BigNumberCopy(SeaVTPtTabX.Add, X);
-      BigNumberCopy(SeaVTPtTabY.Add, Y);
-      // 雅可比坐标：R = [2^0]P = (X, Y, 1)
+        Break;
+      SeaVTPtTabX[Pt] := TCnBigNumberList.Create;
+      SeaVTPtTabY[Pt] := TCnBigNumberList.Create;
+      BigNumberCopy(SeaVTPtTabX[Pt].Add, X);
+      BigNumberCopy(SeaVTPtTabY[Pt].Add, Y);
+      SeaVTPtTwoPow[Pt] := 0;
+      // 雅可比坐标：R = [2^0]P = (X, Y, 1)，表第 i 项为 [2^i]P 的仿射坐标，
+      // i = 0..Bits（|p+1-t| 可能比 p 多一位）
       BigNumberCopy(RX, X);
       BigNumberCopy(RY, Y);
       RZ.SetWord(1);
-      GoodPoint := True;
       for I := 0 to Bits - 1 do
       begin
-        BigNumberDirectMulMod(D1, RX, RX, P);           // D1 = XX
-        BigNumberDirectMulMod(D2, RY, RY, P);           // D2 = YY
-        BigNumberDirectMulMod(D3, D2, D2, P);           // D3 = YYYY
-        BigNumberDirectMulMod(D4, RZ, RZ, P);           // D4 = ZZ
-        BigNumberAddMod(D5, RX, D2, P);                 // X + YY
-        BigNumberDirectMulMod(D5, D5, D5, P);           // (X+YY)^2
-        BigNumberSubMod(D5, D5, D1, P);                 // - XX
-        BigNumberSubMod(D5, D5, D3, P);                 // - YYYY
-        BigNumberAddMod(D5, D5, D5, P);                 // D5 = S
-        BigNumberDirectMulMod(D6, D4, D4, P);           // Z^4
-        BigNumberDirectMulMod(D6, D6, A, P);            // a*Z^4
-        BigNumberMulWordNonNegativeMod(D1, D1, 3, P);   // 3*XX
-        BigNumberAddMod(D6, D6, D1, P);                 // D6 = M
-        BigNumberAddMod(D7, RY, RZ, P);                 // Y + Z
-        BigNumberDirectMulMod(D7, D7, D7, P);           // (Y+Z)^2
-        BigNumberSubMod(D7, D7, D2, P);                 // - YY
-        BigNumberSubMod(D7, D7, D4, P);                 // D7 = Z3
-        BigNumberDirectMulMod(D8, D6, D6, P);           // M^2
-        BigNumberSubMod(D8, D8, D5, P);                 // M^2 - S
-        BigNumberSubMod(D8, D8, D5, P);                 // D8 = X3
-        BigNumberSubMod(D9, D5, D8, P);                 // S - X3
-        BigNumberDirectMulMod(D9, D9, D6, P);           // M*(S-X3)
-        BigNumberMulWordNonNegativeMod(D3, D3, 8, P);   // 8*YYYY
-        BigNumberSubMod(D9, D9, D3, P);                 // D9 = Y3
-        BigNumberCopy(RX, D8);
-        BigNumberCopy(RY, D9);
-        BigNumberCopy(RZ, D7);
+        SeaVTJacobianDouble(RX, RY, RZ, A, P);
         if RZ.IsZero then
         begin
-          GoodPoint := False;
+          // [2^(I+1)]P = O：P 的阶是 2 的幂 2^(I+1)（阶的奇因子不会在反复倍点中
+          // 消失）。再往上的坐标没有定义，这个点建不了完整的表，但它的验证条件
+          // 很简单：[N]P = O 当且仅当 2^(I+1) 整除 N。
+          SeaVTPtTwoPow[Pt] := I + 1;
           Break;
         end;
 
@@ -2312,10 +2387,12 @@ begin
         BigNumberDirectMulMod(TY, RY, ZInv, P);
         BigNumberDirectMulMod(TY, TY, ZInv, P);
         BigNumberDirectMulMod(TY, TY, ZInv, P);
-        BigNumberCopy(SeaVTPtTabX.Add, TX);
-        BigNumberCopy(SeaVTPtTabY.Add, TY);
+        BigNumberCopy(SeaVTPtTabX[Pt].Add, TX);
+        BigNumberCopy(SeaVTPtTabY[Pt].Add, TY);
       end;
+      Inc(Pt);
     end;
+    SeaVTPtCount := Pt;
     SeaVTCacheKeyA := TCnBigNumber.Create;
     SeaVTCacheKeyB := TCnBigNumber.Create;
     SeaVTCacheKeyP := TCnBigNumber.Create;
@@ -2323,17 +2400,8 @@ begin
     BigNumberCopy(SeaVTCacheKeyB, B);
     BigNumberCopy(SeaVTCacheKeyP, P);
     SeaVTCacheValid := True;
-    Result := True;
+    Result := SeaVTPtCount > 0;
   finally
-    FSeaBigNumberPool.Recycle(D9);
-    FSeaBigNumberPool.Recycle(D8);
-    FSeaBigNumberPool.Recycle(D7);
-    FSeaBigNumberPool.Recycle(D6);
-    FSeaBigNumberPool.Recycle(D5);
-    FSeaBigNumberPool.Recycle(D4);
-    FSeaBigNumberPool.Recycle(D3);
-    FSeaBigNumberPool.Recycle(D2);
-    FSeaBigNumberPool.Recycle(D1);
     FSeaBigNumberPool.Recycle(TY);
     FSeaBigNumberPool.Recycle(TX);
     FSeaBigNumberPool.Recycle(ZInv);
@@ -2350,8 +2418,7 @@ var
   N, X, Y2, Y: TCnBigNumber;
   RX, RY, RZ, SX, SY, SZ: TCnBigNumber;
   D1, D2, D3, D4, D5, D6, D7, D8, D9: TCnBigNumber;
-  I, Bits: Integer;
-  PointCount: Integer;
+  I, Bits, Pt: Integer;
 begin
   Result := False;
   N := nil; X := nil; Y2 := nil; Y := nil;
@@ -2386,20 +2453,44 @@ begin
     if N.IsNegative then
       N.Negate;
 
-    // 尝试多个点，避免小阶点引起的误报。
-    // 对 48 位素数，尝试 3 个点时误报概率
-    // 小于 1/2^48，已经足够。
-    {$IFDEF SEA_TRACE2} _SeaT(Format('[DbgVT] T=%s N=%s', [T.ToDec, N.ToDec])); {$ENDIF}
+    // 用 CN_SEA_VERIFY_POINTS 个点逐个检查 [N]P = O，避免小阶点引起的误报。
+    // 对 48 位素数，尝试 3 个点时误报概率小于 1/2^48，已经足够。
+    {$IFDEF SEA_TRACE2} _SeaT('[DbgVT] T=%s N=%s', [T.ToDec, N.ToDec]); {$ENDIF}
     if not (SeaVTCacheValid and (SeaVTCacheKeyA <> nil) and
             (BigNumberCompare(SeaVTCacheKeyA, A) = 0) and
             (BigNumberCompare(SeaVTCacheKeyB, B) = 0) and
             (BigNumberCompare(SeaVTCacheKeyP, P) = 0)) then
       SeaVTBuildTable(A, B, P);
 
-    if SeaVTCacheValid then
+    // N = 0 即 t = p + 1，超出 Hasse 界，不是合法的迹；建表失败也无法验证
+    if N.IsZero or (not SeaVTCacheValid) then
+      Exit;
+    if SeaVTPtCount = 0 then
     begin
-      BigNumberCopy(SX, SeaVTPtTabX[0]);
-      BigNumberCopy(SY, SeaVTPtTabY[0]);
+      // 曲线上找不到仿射点，只可能是 #E = 1，此时 |p + 1 - t| 必须等于 1
+      Result := N.IsOne;
+      Exit;
+    end;
+
+    // 逐个点计算 [N]P，任何一个点不是无穷远点就否定候选 t
+    Result := True;
+    for Pt := 0 to SeaVTPtCount - 1 do
+    begin
+      if SeaVTPtTwoPow[Pt] > 0 then
+      begin
+        // 阶为 2^k 的点：[N]P = O 当且仅当 N 的低 k 位全为 0
+        for I := 0 to SeaVTPtTwoPow[Pt] - 1 do
+          if BigNumberIsBitSet(N, I) then
+          begin
+            Result := False;
+            Break;
+          end;
+        if not Result then
+          Break;
+        Continue;
+      end;
+      BigNumberCopy(SX, SeaVTPtTabX[Pt][0]);
+      BigNumberCopy(SY, SeaVTPtTabY[Pt][0]);
       SZ.SetWord(1);
 
       RZ.SetZero;
@@ -2410,54 +2501,61 @@ begin
           Continue;
         if RZ.IsZero then
         begin
-          BigNumberCopy(RX, SeaVTPtTabX[I]);
-          BigNumberCopy(RY, SeaVTPtTabY[I]);
+          BigNumberCopy(RX, SeaVTPtTabX[Pt][I]);
+          BigNumberCopy(RY, SeaVTPtTabY[Pt][I]);
           BigNumberCopy(RZ, SZ);
         end
         else
         begin
-          BigNumberCopy(SX, SeaVTPtTabX[I]);
-          BigNumberCopy(SY, SeaVTPtTabY[I]);
+          BigNumberCopy(SX, SeaVTPtTabX[Pt][I]);
+          BigNumberCopy(SY, SeaVTPtTabY[Pt][I]);
           SZ.SetWord(1);
           BigNumberDirectMulMod(D1, RZ, RZ, P);
           BigNumberDirectMulMod(D2, SX, D1, P);
-          BigNumberSubMod(D3, D2, RX, P);
+          BigNumberSubMod(D3, D2, RX, P);            // H = U2 - X1
           BigNumberDirectMulMod(D4, RZ, D1, P);
           BigNumberDirectMulMod(D4, D4, SY, P);
           BigNumberSubMod(D5, D4, RY, P);
-          BigNumberAddMod(D5, D5, D5, P);
-          BigNumberAddMod(D6, D3, D3, P);
-          BigNumberDirectMulMod(D6, D6, D6, P);
-          BigNumberDirectMulMod(D7, D6, D3, P);
-          BigNumberDirectMulMod(D8, RX, D6, P);
-          BigNumberDirectMulMod(D9, D5, D5, P);
-          BigNumberSubMod(D9, D9, D7, P);
-          BigNumberSubMod(D9, D9, D8, P);
-          BigNumberSubMod(D9, D9, D8, P);
-          BigNumberSubMod(D6, D8, D9, P);
-          BigNumberDirectMulMod(D6, D6, D5, P);
-          BigNumberDirectMulMod(D7, D7, RY, P);
-          BigNumberAddMod(D7, D7, D7, P);
-          BigNumberSubMod(D6, D6, D7, P);
-          BigNumberAddMod(D4, RZ, SZ, P);
-          BigNumberDirectMulMod(D4, D4, D4, P);
-          BigNumberSubMod(D4, D4, D1, P);
-          BigNumberSubMod(D4, D4, SZ, P);
-          BigNumberDirectMulMod(D4, D4, D3, P);
-          BigNumberCopy(RX, D9);
-          BigNumberCopy(RY, D6);
-          BigNumberCopy(RZ, D4);
+          BigNumberAddMod(D5, D5, D5, P);            // r = 2(S2 - Y1)
+          if D3.IsZero and D5.IsZero then
+          begin
+            // 累加器与表项是同一个点（H = 0 且 r = 0），通用加法公式在这种情形
+            // 下退化成无穷远点，必须改做倍点。小域上 R 与表项相差 P 的阶的倍数
+            // 时就会出现，不处理的话错误的迹也会被判定为通过
+            SeaVTJacobianDouble(RX, RY, RZ, A, P);
+          end
+          else
+          begin
+            BigNumberAddMod(D6, D3, D3, P);
+            BigNumberDirectMulMod(D6, D6, D6, P);
+            BigNumberDirectMulMod(D7, D6, D3, P);
+            BigNumberDirectMulMod(D8, RX, D6, P);
+            BigNumberDirectMulMod(D9, D5, D5, P);
+            BigNumberSubMod(D9, D9, D7, P);
+            BigNumberSubMod(D9, D9, D8, P);
+            BigNumberSubMod(D9, D9, D8, P);
+            BigNumberSubMod(D6, D8, D9, P);
+            BigNumberDirectMulMod(D6, D6, D5, P);
+            BigNumberDirectMulMod(D7, D7, RY, P);
+            BigNumberAddMod(D7, D7, D7, P);
+            BigNumberSubMod(D6, D6, D7, P);
+            BigNumberAddMod(D4, RZ, SZ, P);
+            BigNumberDirectMulMod(D4, D4, D4, P);
+            BigNumberSubMod(D4, D4, D1, P);
+            BigNumberSubMod(D4, D4, SZ, P);
+            BigNumberDirectMulMod(D4, D4, D3, P);
+            BigNumberCopy(RX, D9);
+            BigNumberCopy(RY, D6);
+            BigNumberCopy(RZ, D4);
+          end;
         end;
       end;
       if not RZ.IsZero then
-        PointCount := 0
-      else
-        PointCount := 1;
-    end
-    else
-      PointCount := 0;
-
-    Result := PointCount > 0;
+      begin
+        Result := False;
+        Break;
+      end;
+    end;
   finally
     FSeaBigNumberPool.Recycle(D9);
     FSeaBigNumberPool.Recycle(D8);
@@ -2481,8 +2579,10 @@ begin
   end;
 end;
 
-function CnSeaPointCount(Res, A, B, P: TCnBigNumber;
-  ModPolys: TObjectList = nil): Boolean;
+// CnSeaPointCount 的一次完整计算。Ambiguous 返回是否出现了几个不同的迹都能通过
+// 点验证的情形（此时返回 False），调用者可以多收集一些素数后重新调用。
+function SeaPointCountOnce(Res, A, B, P: TCnBigNumber; ModPolys: TObjectList;
+  ExtraSafety: Integer; var Ambiguous: Boolean): Boolean;
 var
   Pa, Ta: TCnInt64List;
   QMax, QMul, BQ, M_E, Tmp, T, QTmp: TCnBigNumber;
@@ -2490,7 +2590,7 @@ var
   I, J, ModPolyIdx, RequiredModPolyCount, SafetyBits, N: Integer;
   L: Int64;
   LVal, TMod: Int64;
-  Found, NeedHasseAdjust, UseElkiesModulus: Boolean;
+  Found, NeedHasseAdjust, UseElkiesModulus, SpecialJ, VerifyFound: Boolean;
   DPs: TObjectList;
   Y2, P1, P2, G: TCnBigNumberPolynomial;
   TraceRes: TCnBigNumber;
@@ -2502,6 +2602,7 @@ var
   Info: TCnSeaAtkinInfo;
 begin
   Result := False;
+  Ambiguous := False;
   if (Res = nil) or (A = nil) or (B = nil) or (P = nil) then Exit;
   if P.IsZero or P.IsNegative then Exit;
 
@@ -2550,12 +2651,50 @@ begin
     ElkiesModuli := TCnInt64List.Create;
     AtkinTraces := TCnInt64List.Create;
 
+    // 输入检查：p 必须是素数，曲线必须非奇异（4A^3 + 27B^2 ≠ 0）。
+    // 否则后面的计算没有意义，以前会给出错误的结果或抛出底层的异常。
+    if not BigNumberIsProbablyPrime(P) then Exit;
+    BigNumberDirectMulMod(Tmp, A, A, P);
+    BigNumberDirectMulMod(Tmp, Tmp, A, P);
+    BigNumberMulWordNonNegativeMod(Tmp, Tmp, 4, P);
+    BigNumberDirectMulMod(T, B, B, P);
+    BigNumberMulWordNonNegativeMod(T, T, 27, P);
+    BigNumberAddMod(Tmp, Tmp, T, P);
+    if Tmp.IsZero then Exit;
+
+    // p 小于 64 时直接枚举 F_p 上的点。这样的域上 Hasse 区间内可能另有一个 t'
+    // 使 p + 1 - t' 恰好是 #E 的倍数，[p + 1 - t']P = O 对每个点都成立，
+    // 点验证区分不出 t 与 t'，而收集到的素数也不足以用中国剩余定理定出 t。
+    // （p ≥ 41 时 2*#E > p + 1 + 2*sqrt(p)，这种情形不会再出现。）
+    if BigNumberGetBitsCount(P) < 7 then
+    begin
+      BigNumberSetWord(QMax, 1);                        // 无穷远点
+      N := BigNumberGetLow32(P);
+      for I := 0 to N - 1 do
+      begin
+        // x^3 + A*x + B 是剩余时对应两个点，为零时对应一个点
+        BigNumberSetWord(T, I);
+        BigNumberDirectMulMod(BQ, T, T, P);
+        BigNumberDirectMulMod(BQ, BQ, T, P);
+        BigNumberDirectMulMod(QMul, A, T, P);
+        BigNumberAddMod(BQ, BQ, QMul, P);
+        BigNumberAddMod(BQ, BQ, B, P);
+        case BigNumberJacobiSymbol(BQ, P) of
+          1: BigNumberAddWord(QMax, 2);
+          0: BigNumberAddWord(QMax, 1);
+        end;
+      end;
+      BigNumberCopy(Res, QMax);
+      Result := True;
+      Exit;
+    end;
+
     // 计算所需素数列表：乘积 > 4 * sqrt(p) * 2^SafetyBits
     // SafetyBits 随 p 的位数动态增长，确保 Atkin 过滤足够强
     if not BigNumberSqrt(QMax, P) then Exit;
     BigNumberAddWord(QMax, 1);
     BigNumberMulWord(QMax, 4);
-    SafetyBits := CnSeaSafetyBits(BigNumberGetBitsCount(P));
+    SafetyBits := CnSeaSafetyBits(BigNumberGetBitsCount(P)) + ExtraSafety;
     for J := 1 to SafetyBits do
       BigNumberShiftLeftOne(QMax, QMax);
     QMul.SetOne;
@@ -2578,8 +2717,7 @@ begin
     end;
 
     // 注意：如果在达到阈值前触发 L > CN_SEA_MAX_MODPOLY_L 的保护，
-    // 则已使用可用的模多项式。CnSeaCombineElkiesAtkin 中的 SkipVerify 逻辑将处理
-    // 过滤较弱的情况。
+    // 则已使用可用的模多项式。
     if Pa.Count = 0 then
       raise ECnEccException.Create('No Primes Available for SEA.');
 
@@ -2609,6 +2747,22 @@ begin
     begin
       FSeaBigNumberPool.Recycle(JVal);
       JVal := nil;
+    end;
+
+    // j = 0 或 1728 的曲线带有 ±1 之外的自同构，其扭曲不止一条（四条或六条）。
+    // Phi_L(j, Y) 在 F_p 中的根以及它的分裂型可能对应 E 的某条扭曲而不是 E
+    // 本身，这时不能单凭 Phi_L 判断 L 对 E 是 Elkies 还是 Atkin 素数，候选集
+    // 也不能按 Phi_L 的分裂型来算。
+    SpecialJ := False;
+    if JVal <> nil then
+    begin
+      SpecialJ := JVal.IsZero;
+      if not SpecialJ then
+      begin
+        Tmp.SetWord(1728);
+        BigNumberNonNegativeMod(Tmp, Tmp, P);
+        SpecialJ := BigNumberCompare(JVal, Tmp) = 0;
+      end;
     end;
 
     if Pa.Count > 0 then
@@ -2673,15 +2827,14 @@ begin
         end
         else
         begin
-          // Elkies 失败（例如 CM 曲线的 Phi_L 在 F_p 中有根，但
-          // Frobenius 在 E[L] 中无特征向量），回退到 Atkin。
+          // Elkies 失败：E 没有有理的 L 阶子群（例如 CM 曲线的 Phi_L 在 F_p 中
+          // 有根，但根来自曲线的扭曲而不是 E 本身），此时 L 实际是 Atkin 素数；
+          // 或者 Frobenius 在 E[L] 上是标量 ±c (c ≠ ±1)，此时 t = ±2c。
+          // 这两种情况下按 Phi_L 的分裂型得到的候选集都不一定包含真实的迹，
+          // 改为直接按 t^2 - 4p 为非剩余、或 t^2 = 4p (mod L) 生成候选集。
           {$IFDEF SEA_TRACE} _SeaT('[SEA] L=%d Elkies FAIL -> Atkin', [L]); {$ENDIF}
           AtkinTraces.Clear;
-          if (ModPolys <> nil) and (ModPolyIdx - 1 < ModPolys.Count) then
-            ElkiesOk := CnSeaAtkinPossibleTraces(AtkinTraces, L, A, B, P,
-              TCnBigNumberBiPolynomial(ModPolys[ModPolyIdx - 1]), JVal)
-          else
-            ElkiesOk := CnSeaAtkinPossibleTraces(AtkinTraces, L, A, B, P, nil, JVal);
+          ElkiesOk := CnSeaAtkinGenericTraces(AtkinTraces, L, P, True);
           if ElkiesOk then
           begin
             Info := TCnSeaAtkinInfo.Create;
@@ -2702,7 +2855,11 @@ begin
       begin
         {$IFDEF SEA_TRACE} _SeaT('[SEA] L=%d AtkinPossibleTraces start', [L]); {$ENDIF}
         AtkinTraces.Clear;
-        if (ModPolys <> nil) and (ModPolyIdx - 1 < ModPolys.Count) then
+        if SpecialJ then
+          // j = 0 或 1728：Phi_L(j, Y) 的分裂型对应的是 E 的某条扭曲，
+          // 按分裂型得到的候选集不一定包含 E 本身的迹，改用通用的候选集
+          ElkiesOk := CnSeaAtkinGenericTraces(AtkinTraces, L, P, False)
+        else if (ModPolys <> nil) and (ModPolyIdx - 1 < ModPolys.Count) then
           ElkiesOk := CnSeaAtkinPossibleTraces(AtkinTraces, L, A, B, P,
             TCnBigNumberBiPolynomial(ModPolys[ModPolyIdx - 1]), JVal)
         else
@@ -2758,7 +2915,8 @@ begin
         N := Integer(BigNumberGetInt64(QMul));
         if N > 100000000 then N := 100000000; // 1 亿次安全上限
         {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Brute-force N=%d', [N]); {$ENDIF}
-        Found := False;
+        VerifyFound := False;
+        Ambiguous := False;
         for J := -N to N do
         begin
           BigNumberSetInt64(Tmp, J);
@@ -2784,16 +2942,34 @@ begin
           end;
           if Found then
           begin
+            // 不在第一个通过的候选处停下：曲线上所有点的阶都很小时，错误的迹
+            // 也可能通过点验证，必须把通过验证的候选全部找出来
             if SeaVerifyTrace(A, B, P, T) then
             begin
-              BigNumberCopy(Res, T);
-              {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Brute-force found t at k=%d', [J]); {$ENDIF}
-              Break;
+              if not VerifyFound then
+              begin
+                BigNumberCopy(Res, T);
+                VerifyFound := True;
+                {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Brute-force found t at k=%d', [J]); {$ENDIF}
+              end
+              else if BigNumberCompare(Res, T) <> 0 then
+              begin
+                Ambiguous := True;
+                Break;
+              end;
             end;
             Found := False;
           end;
         end;
-        if not Found then
+        if Ambiguous then
+        begin
+          {$IFDEF SEA_TRACE}
+          _SeaT('[SEA] -> ambiguous: both %s and %s pass verification', [Res.ToDec, T.ToDec]);
+          {$ENDIF}
+          Res.SetZero;
+          Exit;
+        end;
+        if not VerifyFound then
         begin
           {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Brute-force also failed, using Elkies-only CRT', []); {$ENDIF}
           {$IFDEF SEA_TRACE}
@@ -2849,33 +3025,40 @@ begin
       begin
         // 仅 Elkies 的 CRT：M_E 可能小于 4*sqrt(p)，尝试两个候选值
         // CRT 结果 Res 位于 [0, M_E) 内，可能的 t 为 Res 或 Res - M_E
-        Found := False;
+        VerifyFound := False;
+        Ambiguous := False;
         // 候选 1：t = Res（如果位于 Hasse 界内）
         if BigNumberCompare(Res, QMax) <= 0 then
         begin
           if SeaVerifyTrace(A, B, P, Res) then
-            Found := True;
+            VerifyFound := True;
         end;
-        if not Found then
+        // 候选 2：t = Res - QMul。两个候选都要检查，都通过时无法区分。
+        BigNumberSub(Tmp, Res, QMul);
+        BigNumberCopy(QTmp, Tmp);
+        if QTmp.IsNegative then QTmp.Negate;
+        if (BigNumberCompare(QTmp, QMax) <= 0) and SeaVerifyTrace(A, B, P, Tmp) then
         begin
-          // 候选 2：t = Res - QMul
-          BigNumberSub(Tmp, Res, QMul);
-          BigNumberCopy(QTmp, Tmp);
-          if QTmp.IsNegative then QTmp.Negate;
-          if BigNumberCompare(QTmp, QMax) <= 0 then
+          if VerifyFound then
+            Ambiguous := True
+          else
           begin
-            if SeaVerifyTrace(A, B, P, Tmp) then
-            begin
-              BigNumberCopy(Res, Tmp);
-              Found := True;
-            end;
+            BigNumberCopy(Res, Tmp);
+            VerifyFound := True;
           end;
         end;
-        if not Found then
+        if Ambiguous then
         begin
+          {$IFDEF SEA_TRACE}
+          _SeaT('[SEA] -> ambiguous: both %s and %s pass verification', [Res.ToDec, Tmp.ToDec]);
+          {$ENDIF}
+          Res.SetZero;
+          Exit;
+        end;
+        if not VerifyFound then
+        begin
+          // 后面的最终验证会拒绝这个结果并返回 False
           {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Elkies-only CRT verification FAILED', []); {$ENDIF}
-          if BigNumberCompare(Res, QMax) > 0 then
-            BigNumberSub(Res, Res, QMul);
         end;
       end
       else
@@ -2890,6 +3073,17 @@ begin
         end;
       end;
     end;
+    // 最终把关：不论前面走的是哪条路径（完整 CRT、Atkin 合并、暴力回退还是
+    // 仅 Elkies 的 CRT），返回之前都要求迹 t 通过 [p + 1 - t]P = O 的点验证。
+    // 验证不过就返回 False，不把未经验证的阶当成结果交给调用者。
+    BigNumberCopy(TraceRes, Res);
+    if not SeaVerifyTrace(A, B, P, TraceRes) then
+    begin
+      {$IFDEF SEA_TRACE} _SeaT('[SEA] Final verification FAILED for t=%s, giving up', [TraceRes.ToDec]); {$ENDIF}
+      Res.SetZero;
+      Exit;
+    end;
+
     // #E = p + 1 - t
     Res.Negate;
     BigNumberAdd(Res, Res, P);
@@ -2919,6 +3113,37 @@ begin
     Ta.Free;
     Pa.Free;
   end;
+end;
+
+function CnSeaPointCount(Res, A, B, P: TCnBigNumber;
+  ModPolys: TObjectList = nil): Boolean;
+var
+  Extra, I: Integer;
+  Amb: Boolean;
+begin
+  Result := False;
+  if (Res = nil) or (A = nil) or (B = nil) or (P = nil) then Exit;
+
+  // 曲线上点的阶都很小时，几个不同的迹都能通过点验证，单靠验证分不出真假。
+  // 这时多收集一些素数再算：Elkies 素数的乘积一旦超过 Hasse 区间的长度，
+  // 迹就被唯一确定了。模多项式不够用时（ModPolys 已用完，或实时生成太慢）
+  // 保持返回 False，不把无法判定的结果交给调用者。
+  Extra := 0;
+  for I := 0 to 2 do
+  begin
+    Amb := False;
+    try
+      Result := SeaPointCountOnce(Res, A, B, P, ModPolys, Extra, Amb);
+    except
+      on ECnEccException do
+        Result := False;   // 需要的模多项式比 ModPolys 提供的多
+    end;
+    if Result or (not Amb) then
+      Break;
+    Extra := Extra + 32;
+  end;
+  if not Result then
+    Res.SetZero;
 end;
 
 // ==================== 最大所需 L 计算 ====================
@@ -3276,6 +3501,37 @@ begin
   end;
 end;
 
+function CnSeaAtkinGenericTraces(Traces: TCnInt64List; L: Integer;
+  P: TCnBigNumber; WithRamified: Boolean): Boolean;
+var
+  T, Disc, PModL: Int64;
+  I: Integer;
+begin
+  Result := False;
+  if (Traces = nil) or (L < 3) then Exit;
+  Traces.Clear;
+  // L 对 E 是 Atkin 素数，当且仅当 x^2 - t x + p 在 F_L 上不可约，
+  // 即 t^2 - 4p 是模 L 的非剩余。这个判据不依赖 Phi_L(j, Y) 的分裂型。
+  PModL := BigNumberModWord(P, L);
+  for I := 0 to L - 1 do
+  begin
+    T := I;
+    Disc := (T * T - 4 * PModL) mod L;
+    if Disc < 0 then
+      Disc := Disc + L;
+    if Disc = 0 then
+    begin
+      // t^2 = 4p (mod L)：x^2 - t x + p 有二重根，Frobenius 在 E[L] 上
+      // 是重数 2 的特征值或幂零的倍数
+      if WithRamified then
+        Traces.Add(T);
+    end
+    else if SeaInt64PowMod(Disc, (L - 1) div 2, L) <> 1 then
+      Traces.Add(T);
+  end;
+  Result := Traces.Count > 0;
+end;
+
 // TCnSeaAtkinInfo
 
 constructor TCnSeaAtkinInfo.Create;
@@ -3434,9 +3690,11 @@ var
   M_E, T_E: TCnBigNumber;
   QMax, QTmp, Tmp, T: TCnBigNumber;
   N: Integer;
-  Found, Verified, UseBSGS, SkipVerify: Boolean;
+  Found, Verified, VerifyFound, UseBSGS: Boolean;
   TMod: Int64;
+  {$IFDEF SEA_TRACE}
   AtkinFilterRatio, E_fp_Log2: Double;
+  {$ENDIF}
   LVal, L1Val, InvME64: Int64;
   BestIdx, Dir: Integer;
   // 多素数 CRT 选取
@@ -3477,6 +3735,7 @@ var
   GiantSize, GiantMax {$IFDEF SEA_TRACE}, SurvCnt {$ENDIF}: Int64;
 begin
   Result := False;
+  VerifyFound := False;
   M_E := nil;
   T_E := nil;
   QMax := nil;
@@ -3522,16 +3781,35 @@ begin
     QMax.AddWord(1);
     BigNumberMulWord(QMax, 2);
 
+    if ElkiesTraces.Count > 0 then
+    begin
+      // Elkies 模数的乘积已经超过 Hasse 区间的长度 2*QMax 时，区间内只有一个数
+      // 与 t_E 模 M_E 同余，真实的迹必然是它，不必再枚举 Atkin 候选。
+      // （最终的点验证由调用者统一做。）
+      BigNumberAdd(Tmp, QMax, QMax);
+      if BigNumberCompare(M_E, Tmp) > 0 then
+      begin
+        BigNumberCopy(Res, T_E);                 // T_E 在 [0, M_E) 内
+        BigNumberCopy(QTmp, Res);
+        if QTmp.IsNegative then
+          QTmp.Negate;
+        if BigNumberCompare(QTmp, QMax) > 0 then
+          BigNumberSub(Res, Res, M_E);
+        Result := True;
+        Exit;
+      end;
+    end;
+
     // 搜索范围：t = t_E + k*M_E 必须落在 [-QMax, QMax] 内。
     // 由于 t_E ∈ [0, M_E)，k 最多覆盖 ceil(2*QMax/M_E)+1 个值。
     // 候选总数 = floor(2*QMax / M_E) + 1
     BigNumberAdd(Tmp, QMax, QMax);         // Tmp = 2*QMax
     BigNumberDiv(Tmp, nil, Tmp, M_E);      // Tmp = floor(2*QMax / M_E)
 
-    // ---- 计算预期误报以判断是否需要验证 ----
-    // E_fp = (2*QMax / M_E) * 所有Atkin素数 (|S_i|/L_i) 之积
-    // 若 E_fp < 1，则 Atkin 过滤足够强，最多只有一个候选迹
-    // 能够存活，点验证不再必要。
+    // 原先在预期误报 E_fp < 0.25 时跳过点验证，直接采信第一个通过 Atkin 过滤的
+    // 候选。但 E_fp 只是统计估计，一旦某个素数的候选集本身有误，跳过验证就会
+    // 返回错误的阶，所以现在每个通过过滤的候选都做点验证，估计值只用于跟踪输出。
+    {$IFDEF SEA_TRACE}
     AtkinFilterRatio := 1.0;
     for I := 0 to AtkinInfos.Count - 1 do
       AtkinFilterRatio := AtkinFilterRatio *
@@ -3540,10 +3818,7 @@ begin
     // log2(E_fp) ≈ bits(2*QMax) - bits(M_E) + log2(AtkinFilterRatio)
     E_fp_Log2 := (BigNumberGetBitsCount(QMax) + 1) - BigNumberGetBitsCount(M_E) +
                  Ln(AtkinFilterRatio) / Ln(2.0);
-    SkipVerify := (E_fp_Log2 < -2.0);  // E_fp < 0.25，非常安全
-    {$IFDEF SEA_TRACE}
-    _SeaT('[Combine] E_fp_log2=%.1f SkipVerify=%d AtkinRatio=%.6e',
-      [E_fp_Log2, Ord(SkipVerify), AtkinFilterRatio]);
+    _SeaT('[Combine] E_fp_log2=%.1f AtkinRatio=%.6e', [E_fp_Log2, AtkinFilterRatio]);
     {$ENDIF}
 
     // 用 BigNumber 比较决定暴力 vs BSGS。
@@ -3564,7 +3839,7 @@ begin
       _SeaT('[Combine] BruteForce mode, N=%d', [N]);
     {$ENDIF}
 
-    {$IFDEF SEA_TRACE2} _SeaT(Format('[Dbg] T_E=%s M_E=%s QMax=%s N=%d UseBSGS=%d SkipVerify=%d', [T_E.ToDec, M_E.ToDec, QMax.ToDec, N, Ord(UseBSGS), Ord(SkipVerify)])); {$ENDIF}
+    {$IFDEF SEA_TRACE2} _SeaT('[Dbg] T_E=%s M_E=%s QMax=%s N=%d UseBSGS=%d', [T_E.ToDec, M_E.ToDec, QMax.ToDec, N, Ord(UseBSGS)]); {$ENDIF}
     if not UseBSGS then
     begin
       // ---- 暴力搜索：t = t_E + k*M_E，其中 k = -N..N ----
@@ -3597,24 +3872,30 @@ begin
 
         if Found then
         begin
-          {$IFDEF SEA_TRACE2} _SeaT(Format('[Dbg] Candidate K=%d T=%s', [K, T.ToDec])); {$ENDIF}
-          if SkipVerify then
-          begin
-            // Atkin 过滤足够强：这是唯一答案
-            BigNumberCopy(Res, T);
-            Result := True;
-            Exit;
-          end;
+          {$IFDEF SEA_TRACE2} _SeaT('[Dbg] Candidate K=%d T=%s', [K, T.ToDec]); {$ENDIF}
           Verified := SeaVerifyTrace(A, B, P, T);
-          {$IFDEF SEA_TRACE2} _SeaT(Format('[Dbg]   Verify=%d', [Ord(Verified)])); {$ENDIF}
+          {$IFDEF SEA_TRACE2} _SeaT('[Dbg] Verify=%d', [Ord(Verified)]); {$ENDIF}
           if Verified then
           begin
-            BigNumberCopy(Res, T);
-            Result := True;
-            Exit;
+            if not VerifyFound then
+            begin
+              BigNumberCopy(Res, T);
+              VerifyFound := True;
+            end
+            else if BigNumberCompare(Res, T) <> 0 then
+            begin
+              // 另一个不同的迹也通过了点验证（曲线上所有点的阶都同时整除
+              // p+1-t 与 p+1-t' 时会这样），无法判定哪一个是真的迹
+              {$IFDEF SEA_TRACE}
+              _SeaT('[Combine] ambiguous: both %s and %s pass verification', [Res.ToDec, T.ToDec]);
+              {$ENDIF}
+              Result := False;
+              Exit;
+            end;
           end;
         end;
       end;
+      Result := VerifyFound;
     end
     else
     begin
@@ -3912,24 +4193,28 @@ begin
 
             if BigNumberCompare(QTmp, QMax) <= 0 then
             begin
-              if SkipVerify then
-              begin
-                // Atkin 过滤足够强：这是唯一答案
-                BigNumberCopy(Res, T);
-                Result := True;
-                Exit;
-              end;
               {$IFDEF SEA_TRACE}
               // _SeaT('[Combine] step %d verifying candidate...', [GiantSize]);
               {$ENDIF}
               if SeaVerifyTrace(A, B, P, T) then
               begin
-                BigNumberCopy(Res, T);
-              {$IFDEF SEA_TRACE}
-              _SeaT('[Combine] step %d candidate OK.', [GiantSize]);
-              {$ENDIF}
-                Result := True;
-                Exit;
+                if not VerifyFound then
+                begin
+                  BigNumberCopy(Res, T);
+                  {$IFDEF SEA_TRACE}
+                  _SeaT('[Combine] step %d candidate OK.', [GiantSize]);
+                  {$ENDIF}
+                  VerifyFound := True;
+                end
+                else if BigNumberCompare(Res, T) <> 0 then
+                begin
+                  // 另一个不同的迹也通过了点验证，无法判定哪一个是真的迹
+                  {$IFDEF SEA_TRACE}
+                  _SeaT('[Combine] ambiguous: both %s and %s pass verification', [Res.ToDec, T.ToDec]);
+                  {$ENDIF}
+                  Result := False;
+                  Exit;
+                end;
               end;
 
             end;
@@ -3947,6 +4232,7 @@ begin
           Break;
         Inc(GiantSize);
       end;
+      Result := VerifyFound;
     end;
   finally
     BabyRs.Free;
