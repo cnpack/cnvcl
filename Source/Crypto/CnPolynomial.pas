@@ -10576,6 +10576,100 @@ begin
   end;
 end;
 
+// Raw polynomial squaring using Karatsuba algorithm (no modular reduction).
+// Res must not alias P. Coefficients are accumulated without mod;
+// the caller is responsible for reducing mod Prime afterwards.
+procedure BigNumberPolynomialMulKaratsubaSquare(Res: TCnBigNumberPolynomial;
+  P: TCnBigNumberPolynomial);
+var
+  N, H, I, J: Integer;
+  PLow, PHigh, Z0, Z1, Z2, Sum: TCnBigNumberPolynomial;
+  T: TCnBigNumber;
+begin
+  N := P.MaxDegree;
+
+  if N < CN_POLYMUL_KARATSUBA_BASE_THRESHOLD then
+  begin
+    Res.Clear;
+    Res.MaxDegree := 2 * N;
+    if BigNumberListSquareConvolution(Res, P, N) then
+    begin
+      Res.CorrectTop;
+      Exit;
+    end;
+    Res.Clear;
+    Res.MaxDegree := 2 * N;
+    T := FLocalBigNumberPool.Obtain;
+    try
+      for I := 0 to N do
+      begin
+        if P[I].IsZero then
+          Continue;
+        for J := 0 to N do
+        begin
+          if P[J].IsZero then
+            Continue;
+          BigNumberMul(T, P[I], P[J]);
+          BigNumberAdd(Res[I + J], Res[I + J], T);
+        end;
+      end;
+      Res.CorrectTop;
+    finally
+      FLocalBigNumberPool.Recycle(T);
+    end;
+    Exit;
+  end;
+
+  H := (N + 1) div 2;
+
+  PLow := FLocalBigNumberPolynomialPool.Obtain;
+  PHigh := FLocalBigNumberPolynomialPool.Obtain;
+  Z0 := FLocalBigNumberPolynomialPool.Obtain;
+  Z1 := FLocalBigNumberPolynomialPool.Obtain;
+  Z2 := FLocalBigNumberPolynomialPool.Obtain;
+  Sum := FLocalBigNumberPolynomialPool.Obtain;
+
+  try
+    PLow.MaxDegree := H - 1;
+    for I := 0 to H - 1 do
+      BigNumberCopy(PLow[I], P[I]);
+    PLow.CorrectTop;
+
+    PHigh.MaxDegree := N - H;
+    for I := 0 to N - H do
+      BigNumberCopy(PHigh[I], P[I + H]);
+    PHigh.CorrectTop;
+
+    BigNumberPolynomialMulKaratsubaSquare(Z0, PLow);
+    if PHigh.IsZero then
+      Z2.SetZero
+    else
+      BigNumberPolynomialMulKaratsubaSquare(Z2, PHigh);
+
+    BigNumberPolynomialAdd(Sum, PLow, PHigh);
+    BigNumberPolynomialMulKaratsubaSquare(Z1, Sum);
+    BigNumberPolynomialSub(Z1, Z1, Z0);
+    BigNumberPolynomialSub(Z1, Z1, Z2);
+
+    Res.Clear;
+    Res.MaxDegree := 2 * N;
+    for I := 0 to Z0.MaxDegree do
+      BigNumberCopy(Res[I], Z0[I]);
+    for I := 0 to Z1.MaxDegree do
+      BigNumberAdd(Res[I + H], Res[I + H], Z1[I]);
+    for I := 0 to Z2.MaxDegree do
+      BigNumberAdd(Res[I + 2 * H], Res[I + 2 * H], Z2[I]);
+    Res.CorrectTop;
+  finally
+    FLocalBigNumberPolynomialPool.Recycle(Sum);
+    FLocalBigNumberPolynomialPool.Recycle(Z2);
+    FLocalBigNumberPolynomialPool.Recycle(Z1);
+    FLocalBigNumberPolynomialPool.Recycle(Z0);
+    FLocalBigNumberPolynomialPool.Recycle(PHigh);
+    FLocalBigNumberPolynomialPool.Recycle(PLow);
+  end;
+end;
+
 // Raw polynomial multiplication using Karatsuba algorithm (no modular reduction).
 // Res must not alias P1 or P2. Coefficients are accumulated without mod;
 // the caller is responsible for reducing mod Prime afterwards.
@@ -10587,16 +10681,29 @@ var
   Z0, Z1, Z2, Sum1, Sum2: TCnBigNumberPolynomial;
   T: TCnBigNumber;
 begin
+  if P1 = P2 then
+  begin
+    BigNumberPolynomialMulKaratsubaSquare(Res, P1);
+    Exit;
+  end;
+
   N1 := P1.MaxDegree;
   N2 := P2.MaxDegree;
 
   // 小次数恢复到传统乘法
   if (N1 < CN_POLYMUL_KARATSUBA_BASE_THRESHOLD) or (N2 < CN_POLYMUL_KARATSUBA_BASE_THRESHOLD) then
   begin
+    Res.Clear;
+    Res.MaxDegree := N1 + N2;
+    if BigNumberListConvolution(Res, P1, P2, N1, N2) then
+    begin
+      Res.CorrectTop;
+      Exit;
+    end;
+    Res.Clear;
+    Res.MaxDegree := N1 + N2;
     T := FLocalBigNumberPool.Obtain;
     try
-      Res.Clear;
-      Res.MaxDegree := N1 + N2;
       for I := 0 to N1 do
       begin
         if P1[I].IsZero then
@@ -11107,16 +11214,17 @@ begin
 
   // TempMul = Q1 * Mu (Karatsuba)
   BigNumberPolynomialMulKaratsuba(TempMul, Q1, Mu);
-  for J := 0 to TempMul.MaxDegree do
-    BigNumberNonNegativeMod(TempMul[J], TempMul[J], Prime);
-  TempMul.CorrectTop;
 
   // Q2 = TempMul div x^(N+1)  (keep coefficients from degree N+1 upward)
+  // 低次项会被丢弃，无需对其取模；仅对需要保留的高次系数取模。
   if TempMul.MaxDegree >= N + 1 then
   begin
     Q2.MaxDegree := TempMul.MaxDegree - (N + 1);
     for J := 0 to Q2.MaxDegree do
+    begin
       BigNumberCopy(Q2[J], TempMul[J + N + 1]);
+      BigNumberNonNegativeMod(Q2[J], Q2[J], Prime);
+    end;
     Q2.CorrectTop;
   end
   else

@@ -2065,6 +2065,34 @@ function BigNumberAdd(Res: TCnBigNumber; Num1: TCnBigNumber; Num2: TCnBigNumber)
    返回值：Boolean                        - 返回是否相加成功
 }
 
+function BigNumberListConvolution(Res: TCnBigNumberList; P1: TCnBigNumberList;
+  P2: TCnBigNumberList; Degree1, Degree2: Integer): Boolean;
+{* 将两个非负大数系数列表按多项式乘法做卷积，结果写入 Res 对应下标的系数中。
+   Res 应至少包含 Degree1 + Degree2 + 1 个系数元素。
+
+   参数：
+     Res: TCnBigNumberList                - 用来容纳卷积结果的大数列表
+     P1: TCnBigNumberList                 - 多项式系数列表一
+     P2: TCnBigNumberList                 - 多项式系数列表二
+     Degree1: Integer                     - 列表一的最高次数
+     Degree2: Integer                     - 列表二的最高次数
+
+   返回值：Boolean                        - 返回是否卷积成功；存在负数系数时返回 False
+}
+
+function BigNumberListSquareConvolution(Res: TCnBigNumberList; P: TCnBigNumberList;
+  Degree: Integer): Boolean;
+{* 将一个非负大数系数列表按多项式平方做卷积，结果写入 Res 对应下标的系数中。
+   Res 应至少包含 2 * Degree + 1 个系数元素。
+
+   参数：
+     Res: TCnBigNumberList                - 用来容纳卷积结果的大数列表
+     P: TCnBigNumberList                  - 多项式系数列表
+     Degree: Integer                      - 列表的最高次数
+
+   返回值：Boolean                        - 返回是否卷积成功；存在负数系数时返回 False
+}
+
 function BigNumberSub(Res: TCnBigNumber; Num1: TCnBigNumber; Num2: TCnBigNumber): Boolean;
 {* 两个大数对象带符号相减，结果放至 Res 中，返回相减是否成功，Num1 可以是 Num2，Res 可以是 Num1 或 Num2。
 
@@ -5364,7 +5392,7 @@ end;
 {$ENDIF}
 
 function BigNumberMulAddWords(RP: PCnBigNumberElementArray; AP: PCnBigNumberElementArray;
-  N: Integer; W: TCnBigNumberElement): TCnBigNumberElement;
+  N: Integer; W: TCnBigNumberElement): TCnBigNumberElement; {$IFDEF SUPPORT_INLINE} inline; {$ENDIF}
 begin
 {$IFDEF BN_DATA_USE_64}
 {$IFDEF CALL_SYSV_AMD64}
@@ -7456,6 +7484,319 @@ begin
         FLocalBigNumberPool.Recycle(N);
     end;
   end;
+end;
+
+function BigNumberListConvolution(Res: TCnBigNumberList; P1: TCnBigNumberList;
+  P2: TCnBigNumberList; Degree1, Degree2: Integer): Boolean;
+var
+  I, J, K, L, AL, BL, MaxA, MaxB, Terms, Bits, OutWords, Pos: Integer;
+  A, B, R: TCnBigNumber;
+  AP, BP, DP: PCnBigNumberElementArray;
+  Dest: PCnBigNumberElementArray;
+  OutPtrs: array of PCnBigNumberElementArray;
+  P1Datas: array of PCnBigNumberElementArray;
+  P2Datas: array of PCnBigNumberElementArray;
+  P1Lens, P2Lens: array of Integer;
+  W, Carry, Old, Sum: TCnBigNumberElement;
+  Tmp: Integer;
+begin
+  Result := False;
+  if (Res = nil) or (P1 = nil) or (P2 = nil) then
+    Exit;
+  if (Degree1 < 0) or (Degree2 < 0) then
+    Exit;
+  if (P1.Count <= Degree1) or (P2.Count <= Degree2) or
+     (Res.Count <= Degree1 + Degree2) then
+    Exit;
+
+  MaxA := 0;
+  MaxB := 0;
+  SetLength(P1Datas, Degree1 + 1);
+  SetLength(P1Lens, Degree1 + 1);
+
+  for I := 0 to Degree1 do
+  begin
+    A := TCnBigNumber(P1[I]);
+    if A.FNeg <> 0 then
+      Exit;
+    P1Lens[I] := A.FTop;
+    P1Datas[I] := PCnBigNumberElementArray(A.FD);
+    if A.FTop > MaxA then
+      MaxA := A.FTop;
+  end;
+
+  SetLength(P2Datas, Degree2 + 1);
+  SetLength(P2Lens, Degree2 + 1);
+
+  for J := 0 to Degree2 do
+  begin
+    B := TCnBigNumber(P2[J]);
+    if B.FNeg <> 0 then
+      Exit;
+
+    P2Lens[J] := B.FTop;
+    P2Datas[J] := PCnBigNumberElementArray(B.FD);
+    if B.FTop > MaxB then
+      MaxB := B.FTop;
+  end;
+
+  SetLength(OutPtrs, Degree1 + Degree2 + 1);
+  if (MaxA = 0) or (MaxB = 0) then
+  begin
+    for K := 0 to Degree1 + Degree2 do
+      TCnBigNumber(Res[K]).SetZero;
+    Result := True;
+    Exit;
+  end;
+
+  Terms := Degree1 + 1;
+  if Degree2 + 1 < Terms then
+    Terms := Degree2 + 1;
+  Bits := 0;
+  Tmp := Terms - 1;
+  while Tmp > 0 do
+  begin
+    Inc(Bits);
+    Tmp := Tmp shr 1;
+  end;
+  OutWords := MaxA + MaxB + (Bits + BN_BITS2 - 1) div BN_BITS2;
+
+  for K := 0 to Degree1 + Degree2 do
+  begin
+    R := TCnBigNumber(Res[K]);
+    if BigNumberWordExpand(R, OutWords) = nil then
+      Exit;
+
+    R.FTop := OutWords;
+    R.FNeg := 0;
+    FillChar(R.FD^, OutWords * SizeOf(TCnBigNumberElement), 0);
+    OutPtrs[K] := PCnBigNumberElementArray(R.FD);
+  end;
+
+  for I := 0 to Degree1 do
+  begin
+    AL := P1Lens[I];
+    if AL = 0 then
+      Continue;
+
+    AP := P1Datas[I];
+    for J := 0 to Degree2 do
+    begin
+      BL := P2Lens[J];
+      if BL = 0 then
+        Continue;
+
+      BP := P2Datas[J];
+      Dest := OutPtrs[I + J];
+
+      for L := 0 to BL - 1 do
+      begin
+        W := BP^[L];
+        if W = 0 then
+          Continue;
+
+        DP := PCnBigNumberElementArray(TCnIntAddress(Dest) + L * SizeOf(TCnBigNumberElement));
+        Carry := BigNumberMulAddWords(DP, AP, AL, W);
+        Pos := L + AL;
+        if Carry <> 0 then
+        begin
+          Old := Dest^[Pos];
+          Sum := TCnBigNumberElement(Old + Carry);
+          Dest^[Pos] := Sum;
+          if Sum < Old then
+          begin
+            Inc(Pos);
+            while True do
+            begin
+              Old := Dest^[Pos];
+              Sum := TCnBigNumberElement(Old + 1);
+              Dest^[Pos] := Sum;
+              if Sum <> 0 then
+                Break;
+              Inc(Pos);
+            end;
+          end;
+        end;
+      end;
+    end;
+  end;
+
+  for K := 0 to Degree1 + Degree2 do
+  begin
+    R := TCnBigNumber(Res[K]);
+    BigNumberCorrectTop(R);
+  end;
+  Result := True;
+end;
+
+function BigNumberListSquareConvolution(Res: TCnBigNumberList;
+  P: TCnBigNumberList; Degree: Integer): Boolean;
+var
+  I, J, K, L, AL, BL, MaxA, Terms, Bits, OutWords, Pos: Integer;
+  A, R: TCnBigNumber;
+  AP, BP, DP: PCnBigNumberElementArray;
+  Dest: PCnBigNumberElementArray;
+  OutPtrs: array of PCnBigNumberElementArray;
+  PDatas: array of PCnBigNumberElementArray;
+  PLens: array of Integer;
+  W, Carry, Old, Sum, T1, T2: TCnBigNumberElement;
+  Tmp: Integer;
+begin
+  Result := False;
+  if (Res = nil) or (P = nil) then
+    Exit;
+  if Degree < 0 then
+    Exit;
+  if (P.Count <= Degree) or (Res.Count <= 2 * Degree) then
+    Exit;
+
+  MaxA := 0;
+  SetLength(PDatas, Degree + 1);
+  SetLength(PLens, Degree + 1);
+  for I := 0 to Degree do
+  begin
+    A := TCnBigNumber(P[I]);
+    if A.FNeg <> 0 then
+      Exit;
+    PLens[I] := A.FTop;
+    PDatas[I] := PCnBigNumberElementArray(A.FD);
+    if A.FTop > MaxA then
+      MaxA := A.FTop;
+  end;
+
+  SetLength(OutPtrs, 2 * Degree + 1);
+  if MaxA = 0 then
+  begin
+    for K := 0 to 2 * Degree do
+      TCnBigNumber(Res[K]).SetZero;
+    Result := True;
+    Exit;
+  end;
+
+  Terms := Degree + 1;
+  Bits := 0;
+  Tmp := Terms - 1;
+  while Tmp > 0 do
+  begin
+    Inc(Bits);
+    Tmp := Tmp shr 1;
+  end;
+  OutWords := 2 * MaxA + (Bits + BN_BITS2 - 1) div BN_BITS2;
+
+  for K := 0 to 2 * Degree do
+  begin
+    R := TCnBigNumber(Res[K]);
+    if BigNumberWordExpand(R, OutWords) = nil then
+      Exit;
+    R.FTop := OutWords;
+    R.FNeg := 0;
+    FillChar(R.FD^, OutWords * SizeOf(TCnBigNumberElement), 0);
+    OutPtrs[K] := PCnBigNumberElementArray(R.FD);
+  end;
+
+  // 先累加交叉项 sum_{i<j} a_i * a_j，之后整体乘 2，可避免对每个乘积做倍增
+  for I := 0 to Degree - 1 do
+  begin
+    AL := PLens[I];
+    if AL = 0 then
+      Continue;
+    AP := PDatas[I];
+    for J := I + 1 to Degree do
+    begin
+      BL := PLens[J];
+      if BL = 0 then
+        Continue;
+      BP := PDatas[J];
+      Dest := OutPtrs[I + J];
+      for L := 0 to BL - 1 do
+      begin
+        W := BP^[L];
+        if W = 0 then
+          Continue;
+        DP := PCnBigNumberElementArray(TCnIntAddress(Dest) + L * SizeOf(TCnBigNumberElement));
+        Carry := BigNumberMulAddWords(DP, AP, AL, W);
+        Pos := L + AL;
+        if Carry <> 0 then
+        begin
+          Old := Dest^[Pos];
+          Sum := TCnBigNumberElement(Old + Carry);
+          Dest^[Pos] := Sum;
+          if Sum < Old then
+          begin
+            Inc(Pos);
+            while True do
+            begin
+              Old := Dest^[Pos];
+              Sum := TCnBigNumberElement(Old + 1);
+              Dest^[Pos] := Sum;
+              if Sum <> 0 then
+                Break;
+              Inc(Pos);
+            end;
+          end;
+        end;
+      end;
+    end;
+  end;
+
+  // 交叉项整体左移一位
+  for K := 0 to 2 * Degree do
+  begin
+    Dest := OutPtrs[K];
+    Carry := 0;
+    for L := 0 to OutWords - 1 do
+    begin
+      T1 := Dest^[L];
+      T2 := TCnBigNumberElement((T1 shl 1) or Carry);
+      Carry := T1 shr (BN_BITS2 - 1);
+      Dest^[L] := T2;
+    end;
+  end;
+
+  // 加上平方项 a_i * a_i
+  for I := 0 to Degree do
+  begin
+    AL := PLens[I];
+    if AL = 0 then
+      Continue;
+    AP := PDatas[I];
+    Dest := OutPtrs[2 * I];
+    for L := 0 to AL - 1 do
+    begin
+      W := AP^[L];
+      if W = 0 then
+        Continue;
+      DP := PCnBigNumberElementArray(TCnIntAddress(Dest) + L * SizeOf(TCnBigNumberElement));
+      Carry := BigNumberMulAddWords(DP, AP, AL, W);
+      Pos := L + AL;
+      if Carry <> 0 then
+      begin
+        Old := Dest^[Pos];
+        Sum := TCnBigNumberElement(Old + Carry);
+        Dest^[Pos] := Sum;
+        if Sum < Old then
+        begin
+          Inc(Pos);
+          while True do
+          begin
+            Old := Dest^[Pos];
+            Sum := TCnBigNumberElement(Old + 1);
+            Dest^[Pos] := Sum;
+            if Sum <> 0 then
+              Break;
+            Inc(Pos);
+          end;
+        end;
+      end;
+    end;
+  end;
+
+  for K := 0 to 2 * Degree do
+  begin
+    R := TCnBigNumber(Res[K]);
+    BigNumberCorrectTop(R);
+  end;
+  Result := True;
 end;
 
 procedure BigNumberMulNormal(R: PCnBigNumberElement; A: PCnBigNumberElement; NA: Integer; B: PCnBigNumberElement;

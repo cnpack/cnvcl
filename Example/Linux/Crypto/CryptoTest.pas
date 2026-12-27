@@ -541,6 +541,7 @@ function TestBigNumberPolynomialGaloisSquareFreeDerivZero: Boolean;
 function TestBigNumberPolynomialGaloisSquareFreeNonMonic: Boolean;
 function TestBigNumberPolynomialGaloisFindLinearFactors: Boolean;
 function TestBigNumberPolynomialGaloisFactorCantorZassenhaus: Boolean;
+function TestBigNumberPolynomialGaloisKaratsubaSquare: Boolean;
 function TestBigNumberPolynomialGaloisPowerBarrett: Boolean;
 function TestBigNumberPolynomialGaloisPowerWindowed: Boolean;
 function TestBigNumberPolynomialGaloisDivWord: Boolean;
@@ -2579,6 +2580,7 @@ begin
   MyAssert(TestBigNumberPolynomialGaloisSquareFreeNonMonic, 'TestBigNumberPolynomialGaloisSquareFreeNonMonic');
   MyAssert(TestBigNumberPolynomialGaloisFindLinearFactors, 'TestBigNumberPolynomialGaloisFindLinearFactors');
   MyAssert(TestBigNumberPolynomialGaloisFactorCantorZassenhaus, 'TestBigNumberPolynomialGaloisFactorCantorZassenhaus');
+  MyAssert(TestBigNumberPolynomialGaloisKaratsubaSquare, 'TestBigNumberPolynomialGaloisKaratsubaSquare');
   MyAssert(TestBigNumberPolynomialGaloisPowerBarrett, 'TestBigNumberPolynomialGaloisPowerBarrett');
   MyAssert(TestBigNumberPolynomialGaloisPowerWindowed, 'TestBigNumberPolynomialGaloisPowerWindowed');
   MyAssert(TestBigNumberPolynomialGaloisDivWord, 'TestBigNumberPolynomialGaloisDivWord');
@@ -24036,6 +24038,74 @@ begin
     P.CorrectTop;
   finally
     V.Free;
+  end;
+end;
+
+function TestBigNumberPolynomialGaloisKaratsubaSquare: Boolean;
+var
+  Prime: TCnBigNumber;
+  P, PCopy, Res, Alias, Raw, Ref, Modulus, Mu: TCnBigNumberPolynomial;
+  I: Integer;
+  Degrees: array[0..2] of Integer;
+begin
+  Result := False;
+  Prime := TCnBigNumber.Create;
+  P := TCnBigNumberPolynomial.Create;
+  PCopy := TCnBigNumberPolynomial.Create;
+  Res := TCnBigNumberPolynomial.Create;
+  Alias := TCnBigNumberPolynomial.Create;
+  Raw := TCnBigNumberPolynomial.Create;
+  Ref := TCnBigNumberPolynomial.Create;
+  Modulus := TCnBigNumberPolynomial.Create;
+  Mu := TCnBigNumberPolynomial.Create;
+  try
+    Prime.SetWord(1000003);
+    Degrees[0] := 128;  // 刚达到 Karatsuba 触发阈值，递归拆分到基础卷积
+    Degrees[1] := 129;  // 奇数次，覆盖非对称拆分
+    Degrees[2] := 257;  // 多层 Karatsuba 平方递归
+
+    for I := 0 to High(Degrees) do
+    begin
+      FillRandomTestPolynomial(P, Degrees[I], Prime, Cardinal(1000 + Degrees[I]));
+
+      // 独立参考结果：普通 O(n^2) 卷积后逐项 mod Prime
+      if not BigNumberPolynomialMul(Raw, P, P) then Exit;
+      BigNumberPolynomialNonNegativeModBigNumber(Raw, Prime);
+      Raw.CorrectTop;
+
+      // P1 与 P2 为同一对象，覆盖 BigNumberPolynomialMulKaratsuba 的平方分派
+      if not BigNumberPolynomialGaloisMul(Res, P, P, Prime) then Exit;
+      if not BigNumberPolynomialEqual(Res, Raw) then Exit;
+
+      // P1/P2 值相同但不是同一对象，走普通 Karatsuba 乘法，结果应一致
+      BigNumberPolynomialCopy(PCopy, P);
+      if not BigNumberPolynomialGaloisMul(Alias, P, PCopy, Prime) then Exit;
+      if not BigNumberPolynomialEqual(Alias, Res) then Exit;
+
+      // 结果与两个输入为同一对象，同时覆盖结果别名保护
+      BigNumberPolynomialCopy(Alias, P);
+      if not BigNumberPolynomialGaloisMul(Alias, Alias, Alias, Prime) then Exit;
+      if not BigNumberPolynomialEqual(Alias, Res) then Exit;
+
+      // Barrett 自乘路径：内部 GaloisMul 同样会触发平方分派
+      FillRandomTestPolynomial(Modulus, Degrees[I] - 1, Prime, Cardinal(2000 + Degrees[I]));
+      if not BigNumberPolynomialGaloisBarrettMu(Mu, Modulus, Prime) then Exit;
+      if not BigNumberPolynomialGaloisMulBarrett(Res, P, P, Prime, Modulus, Mu) then Exit;
+      if not BigNumberPolynomialGaloisMod(Ref, Raw, Modulus, Prime) then Exit;
+      if not BigNumberPolynomialEqual(Res, Ref) then Exit;
+    end;
+
+    Result := True;
+  finally
+    Mu.Free;
+    Modulus.Free;
+    Ref.Free;
+    Raw.Free;
+    Alias.Free;
+    Res.Free;
+    PCopy.Free;
+    P.Free;
+    Prime.Free;
   end;
 end;
 
