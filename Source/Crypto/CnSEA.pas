@@ -25,9 +25,9 @@ unit CnSEA;
 * 软件名称：CnPack 组件包
 * 单元名称：Schoof-Elkies-Atkin 算法与模多项式相关计算
 * 单元作者：CnPack 开发组 (master@cnpack.org)
-* 备    注：目前在模多项式系数预存为文件的情况下，能在十分钟内正确算出 secp128r1，
-*           一个小时不到正确算出 secp160r1，两个小时不到正确算出 secp192r1，
-*           四个多小时正确算出 secp224r1，十七个多小时正确算出 SM2。
+* 备    注：目前在模多项式系数预存为文件的情况下，能在六分钟内正确算出 secp128r1，
+*           半个小时不到正确算出 secp160r1，一个小时不到正确算出 secp192r1，
+*           二个多小时正确算出 secp224r1，三个多小时正确算出 SM2。
 *
 *           在MACOS 的 x64 的 fpc 编译时宜加上 -O4 -CpCOREAVX2 开关优化，可提速
 *           如定义 SEA_TRACE，可打印中间步骤的数据与耗时。
@@ -320,6 +320,12 @@ const
   CN_SEA_BSGS_THRESHOLD = 100000;
   {* 当 Elkies-Atkin 组合搜索空间 N = floor(2*QMax/M_E) 超过此阈值时，
      从暴力搜索切换到 BSGS（小步-大步）算法。}
+
+  CN_SEA_EARLY_COMBINE_LOG2 = 8.0;
+  {* 路径 B：提前 Combine 的候选数阈值（以 2 为底的对数）。
+     当根据当前已收集的 Elkies/Atkin 信息估算 Hasse 区间内剩余候选数
+     不超过 2^8 = 256 时，提前调用 CnSeaCombineElkiesAtkin。
+     返回 True（内部已完成点验证）才停止素数循环；返回 False 则继续收集。}
 
   CN_SEA_MAX_BABY_STEPS = 5000;
   {* CRT 小步表的最大条目数。超过则停止添加 Atkin 素数。}
@@ -2600,11 +2606,14 @@ function SeaPointCountOnce(Res, A, B, P: TCnBigNumber; ModPolys: TObjectList;
 var
   Pa, Ta: TCnInt64List;
   QMax, QMul, BQ, M_E, Tmp, T, QTmp: TCnBigNumber;
+  ElkStopBound, ElkModProd: TCnBigNumber;
   JVal: TCnBigNumber;
   I, J, ModPolyIdx, RequiredModPolyCount, SafetyBits, N: Integer;
   L: Int64;
   LVal, TMod: Int64;
-  Found, NeedHasseAdjust, UseElkiesModulus, SpecialJ, VerifyFound: Boolean;
+  Found, NeedHasseAdjust, UseElkiesModulus, SpecialJ, VerifyFound, EarlyStopped: Boolean;
+  EarlyCombined, InfoUpdated: Boolean;
+  AtkinRatioEst, EarlyEstLog2: Double;
   DPs: TObjectList;
   Y2, P1, P2, G: TCnBigNumberPolynomial;
   TraceRes: TCnBigNumber;
@@ -2633,6 +2642,8 @@ begin
   Tmp := nil;
   T := nil;
   QTmp := nil;
+  ElkStopBound := nil;
+  ElkModProd := nil;
   Y2 := nil;
   P1 := nil;
   P2 := nil;
@@ -2642,6 +2653,8 @@ begin
 
   NeedHasseAdjust := False;
   UseElkiesModulus := False;
+  EarlyStopped := False;
+  EarlyCombined := False;
 
   AtkinInfos := nil;
   ElkiesTraces := nil;
@@ -2656,6 +2669,8 @@ begin
     QMul := FSeaBigNumberPool.Obtain;
     BQ := FSeaBigNumberPool.Obtain;
     M_E := FSeaBigNumberPool.Obtain;
+    ElkStopBound := FSeaBigNumberPool.Obtain;
+    ElkModProd := FSeaBigNumberPool.Obtain;
     Tmp := FSeaBigNumberPool.Obtain;
     T := FSeaBigNumberPool.Obtain;
     QTmp := FSeaBigNumberPool.Obtain;
@@ -2708,6 +2723,9 @@ begin
     if not BigNumberSqrt(QMax, P) then Exit;
     BigNumberAddWord(QMax, 1);
     BigNumberMulWord(QMax, 4);
+    // 早停阈值：4*(sqrt(p)+1) = 2*QMax，与 CnSeaCombineElkiesAtkin 中
+    // M_E > 2*QMax 时迹唯一确定的判定保持一致。
+    BigNumberCopy(ElkStopBound, QMax);
     SafetyBits := CnSeaSafetyBits(BigNumberGetBitsCount(P)) + ExtraSafety;
     for J := 1 to SafetyBits do
       BigNumberShiftLeftOne(QMax, QMax);
@@ -2809,6 +2827,14 @@ begin
       {$IFDEF SEA_TRACE} _SeaT('[SEA] GenerateDivisionPolynomials done (%d polys)', [DPs.Count]); {$ENDIF}
     end;
 
+    // 初始化已收集的 Elkies 模数乘积（包含 L=2 时已加入的模数）
+    ElkModProd.SetOne;
+    for J := 0 to ElkiesModuli.Count - 1 do
+    begin
+      BigNumberSetInt64(Tmp, ElkiesModuli[J]);
+      BigNumberMul(ElkModProd, ElkModProd, Tmp);
+    end;
+
     // 对每个素数 L >= 3 计算迹
     ModPolyIdx := 0;
     for I := 0 to Pa.Count - 1 do
@@ -2816,6 +2842,7 @@ begin
       L := Pa[I];
       if L = 2 then Continue; // 已处理
 
+      InfoUpdated := False;
       {$IFDEF SEA_TRACE} _SeaT('[SEA] L=%d start', [L]); {$ENDIF}
 
       // 检查是 Elkies 还是 Atkin
@@ -2837,7 +2864,18 @@ begin
           Ta[I] := TraceRes.GetInt64;
           ElkiesTraces.Add(Ta[I]);
           ElkiesModuli.Add(L);
+          InfoUpdated := True;
           {$IFDEF SEA_TRACE} _SeaT('[SEA] L=%d Elkies OK t=%d', [L, Ta[I]]); {$ENDIF}
+          // 实时累计 Elkies 模数乘积；一旦超过 Hasse 区间长度 2*QMax，
+          // 迹已被唯一确定，无需再处理后续素数。
+          BigNumberSetInt64(Tmp, L);
+          BigNumberMul(ElkModProd, ElkModProd, Tmp);
+          if BigNumberCompare(ElkModProd, ElkStopBound) > 0 then
+          begin
+            EarlyStopped := True;
+            {$IFDEF SEA_TRACE} _SeaT('[SEA] Early stop after L=%d: Elkies product > 2*QMax', [L]); {$ENDIF}
+            Break;
+          end;
         end
         else
         begin
@@ -2869,6 +2907,7 @@ begin
           Info.PossibleTraces.AddList(AtkinTraces);
           AtkinInfos.Add(Info);
           Ta[I] := -1;
+          InfoUpdated := True;
           {$IFDEF SEA_TRACE} _SeaT('[SEA] L=%d Atkin OK %d cand', [L, AtkinTraces.Count]); {$ENDIF}
         end
         else
@@ -2881,195 +2920,243 @@ begin
       begin
         Ta[I] := -1;
       end;
-    end;
 
-    // 中国剩余定理合并结果
-    {$IFDEF SEA_TRACE} _SeaT('[SEA] Combine: %d Elk %d Atk', [ElkiesTraces.Count, AtkinInfos.Count]); {$ENDIF}
-    if AtkinInfos.Count > 0 then
-    begin
-      {$IFDEF SEA_TRACE} _SeaT('[SEA] -> CnSeaCombineElkiesAtkin start', []); {$ENDIF}
-      if not CnSeaCombineElkiesAtkin(Res, ElkiesTraces, ElkiesModuli, AtkinInfos, A, B, P) then
+      // 路径 B：按当前信息量估算剩余候选数，达到 2^8 以内时提前 Combine。
+      // 仅在本次素数处理成功收集了新信息后才尝试，避免重复无效调用。
+      if InfoUpdated and (ElkiesTraces.Count > 0) and (AtkinInfos.Count > 0) then
       begin
-        {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Combine FAIL, trying brute-force fallback', []); {$ENDIF}
-        // 暴力回退：在 Hasse 范围内搜索 t = T_E + k*M_E，
-        // 同时进行 Atkin 过滤和点验证
-        BigNumberChineseRemainderTheorem(TraceRes, ElkiesTraces, ElkiesModuli);
-        M_E.SetOne;
-        for J := 0 to ElkiesModuli.Count - 1 do
+        AtkinRatioEst := 1.0;
+        for J := 0 to AtkinInfos.Count - 1 do
+          AtkinRatioEst := AtkinRatioEst *
+            (TCnSeaAtkinInfo(AtkinInfos[J]).PossibleTraces.Count /
+             TCnSeaAtkinInfo(AtkinInfos[J]).L);
+        if AtkinRatioEst > 0 then
         begin
-          BQ.SetInt64(ElkiesModuli[J]);
-          BigNumberMul(M_E, M_E, BQ);
-        end;
-        BigNumberSqrt(QMax, P);
-        QMax.AddWord(1);
-        BigNumberMulWord(QMax, 2); // 2*sqrt(p) + 2
-        // N = floor(2*QMax / M_E) + 1
-        BigNumberAdd(QMul, QMax, QMax);
-        BigNumberDiv(QMul, nil, QMul, M_E);
-        // N = floor(2*QMax / M_E)：实际所需的搜索范围
-        // （修正阈值后的 BSGS 应能处理大多数情况；
-        //   暴力搜索是覆盖完整 Hasse 范围的最后回退手段）
-        N := Integer(BigNumberGetInt64(QMul));
-        if N > 100000000 then N := 100000000; // 1 亿次安全上限
-        {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Brute-force N=%d', [N]); {$ENDIF}
-        VerifyFound := False;
-        Ambiguous := False;
-        for J := -N to N do
-        begin
-          BigNumberSetInt64(Tmp, J);
-          BigNumberMul(Tmp, Tmp, M_E);
-          BigNumberAdd(T, TraceRes, Tmp);
-          // 检查 Hasse 界
-          BigNumberCopy(QTmp, T);
-          if QTmp.IsNegative then QTmp.Negate;
-          if BigNumberCompare(QTmp, QMax) > 0 then Continue;
-          // 检查 Atkin 约束
-          Found := True;
-          for I := 0 to AtkinInfos.Count - 1 do
+          // 估算 Hasse 区间内候选数 ≈ (2*QMax / M_E) * Atkin 过滤比例；
+          // 用位长近似 log2(2*QMax / M_E)，避免大数与浮点互转。
+          EarlyEstLog2 :=
+            (BigNumberGetBitsCount(ElkStopBound) - BigNumberGetBitsCount(ElkModProd)) +
+            Ln(AtkinRatioEst) / Ln(2.0);
+          if EarlyEstLog2 <= CN_SEA_EARLY_COMBINE_LOG2 then
           begin
-            LVal := TCnSeaAtkinInfo(AtkinInfos[I]).L;
-            TMod := BigNumberModWord(T, LVal);
-            if T.IsNegative then
-              TMod := (LVal - TMod) mod LVal;
-            if TCnSeaAtkinInfo(AtkinInfos[I]).PossibleTraces.IndexOf(TMod) < 0 then
+            {$IFDEF SEA_TRACE} _SeaT('[SEA] Early combine try after L=%d: %d Elk %d Atk, est log2=%.1f', [L, ElkiesTraces.Count, AtkinInfos.Count, EarlyEstLog2]); {$ENDIF}
+            if CnSeaCombineElkiesAtkin(Res, ElkiesTraces, ElkiesModuli, AtkinInfos, A, B, P) then
             begin
-              Found := False;
+              EarlyCombined := True;
+              {$IFDEF SEA_TRACE} _SeaT('[SEA] Early combine OK after L=%d -> stop prime loop', [L]); {$ENDIF}
               Break;
+            end
+            else
+            begin
+              {$IFDEF SEA_TRACE} _SeaT('[SEA] Early combine FAIL after L=%d -> continue', [L]); {$ENDIF}
             end;
           end;
-          if Found then
+        end;
+      end;
+    end;
+
+    if not EarlyCombined then
+    begin
+      // 中国剩余定理合并结果
+      {$IFDEF SEA_TRACE} _SeaT('[SEA] Combine: %d Elk %d Atk', [ElkiesTraces.Count, AtkinInfos.Count]); {$ENDIF}
+      if AtkinInfos.Count > 0 then
+      begin
+        {$IFDEF SEA_TRACE} _SeaT('[SEA] -> CnSeaCombineElkiesAtkin start', []); {$ENDIF}
+        if not CnSeaCombineElkiesAtkin(Res, ElkiesTraces, ElkiesModuli, AtkinInfos, A, B, P) then
+        begin
+          {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Combine FAIL, trying brute-force fallback', []); {$ENDIF}
+          // 暴力回退：在 Hasse 范围内搜索 t = T_E + k*M_E，
+          // 同时进行 Atkin 过滤和点验证
+          BigNumberChineseRemainderTheorem(TraceRes, ElkiesTraces, ElkiesModuli);
+          M_E.SetOne;
+          for J := 0 to ElkiesModuli.Count - 1 do
           begin
-            // 不在第一个通过的候选处停下：曲线上所有点的阶都很小时，错误的迹
-            // 也可能通过点验证，必须把通过验证的候选全部找出来
-            if SeaVerifyTrace(A, B, P, T) then
+            BQ.SetInt64(ElkiesModuli[J]);
+            BigNumberMul(M_E, M_E, BQ);
+          end;
+          BigNumberSqrt(QMax, P);
+          QMax.AddWord(1);
+          BigNumberMulWord(QMax, 2); // 2*sqrt(p) + 2
+          // N = floor(2*QMax / M_E) + 1
+          BigNumberAdd(QMul, QMax, QMax);
+          BigNumberDiv(QMul, nil, QMul, M_E);
+          // N = floor(2*QMax / M_E)：实际所需的搜索范围
+          // （修正阈值后的 BSGS 应能处理大多数情况；
+          //   暴力搜索是覆盖完整 Hasse 范围的最后回退手段）
+          N := Integer(BigNumberGetInt64(QMul));
+          if N > 100000000 then N := 100000000; // 1 亿次安全上限
+          {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Brute-force N=%d', [N]); {$ENDIF}
+          VerifyFound := False;
+          Ambiguous := False;
+          for J := -N to N do
+          begin
+            BigNumberSetInt64(Tmp, J);
+            BigNumberMul(Tmp, Tmp, M_E);
+            BigNumberAdd(T, TraceRes, Tmp);
+            // 检查 Hasse 界
+            BigNumberCopy(QTmp, T);
+            if QTmp.IsNegative then QTmp.Negate;
+            if BigNumberCompare(QTmp, QMax) > 0 then Continue;
+            // 检查 Atkin 约束
+            Found := True;
+            for I := 0 to AtkinInfos.Count - 1 do
             begin
-              if not VerifyFound then
+              LVal := TCnSeaAtkinInfo(AtkinInfos[I]).L;
+              TMod := BigNumberModWord(T, LVal);
+              if T.IsNegative then
+                TMod := (LVal - TMod) mod LVal;
+              if TCnSeaAtkinInfo(AtkinInfos[I]).PossibleTraces.IndexOf(TMod) < 0 then
               begin
-                BigNumberCopy(Res, T);
-                VerifyFound := True;
-                {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Brute-force found t at k=%d', [J]); {$ENDIF}
-              end
-              else if BigNumberCompare(Res, T) <> 0 then
-              begin
-                Ambiguous := True;
+                Found := False;
                 Break;
               end;
             end;
-            Found := False;
+            if Found then
+            begin
+              // 不在第一个通过的候选处停下：曲线上所有点的阶都很小时，错误的迹
+              // 也可能通过点验证，必须把通过验证的候选全部找出来
+              if SeaVerifyTrace(A, B, P, T) then
+              begin
+                if not VerifyFound then
+                begin
+                  BigNumberCopy(Res, T);
+                  VerifyFound := True;
+                  {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Brute-force found t at k=%d', [J]); {$ENDIF}
+                end
+                else if BigNumberCompare(Res, T) <> 0 then
+                begin
+                  Ambiguous := True;
+                  Break;
+                end;
+              end;
+              Found := False;
+            end;
           end;
-        end;
-        if Ambiguous then
-        begin
-          {$IFDEF SEA_TRACE}
-          _SeaT('[SEA] -> ambiguous: both %s and %s pass verification', [Res.ToDec, T.ToDec]);
-          {$ENDIF}
-          Res.SetZero;
-          Exit;
-        end;
-        if not VerifyFound then
-        begin
-          {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Brute-force also failed, using Elkies-only CRT', []); {$ENDIF}
-          {$IFDEF SEA_TRACE}
-          for I := 0 to ElkiesTraces.Count - 1 do
-            _SeaT('[SEA] Elkies L=%d t=%d', [ElkiesModuli[I], ElkiesTraces[I]]);
-          for I := 0 to AtkinInfos.Count - 1 do
+          if Ambiguous then
           begin
-            Info := TCnSeaAtkinInfo(AtkinInfos[I]);
-            _SeaT('[SEA] Atkin L=%d R=%d cand=%d', [Info.L, Info.R, Info.PossibleTraces.Count]);
+            {$IFDEF SEA_TRACE}
+            _SeaT('[SEA] -> ambiguous: both %s and %s pass verification', [Res.ToDec, T.ToDec]);
+            {$ENDIF}
+            Res.SetZero;
+            Exit;
           end;
-          {$ENDIF}
+          if not VerifyFound then
+          begin
+            {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Brute-force also failed, using Elkies-only CRT', []); {$ENDIF}
+            {$IFDEF SEA_TRACE}
+            for I := 0 to ElkiesTraces.Count - 1 do
+              _SeaT('[SEA] Elkies L=%d t=%d', [ElkiesModuli[I], ElkiesTraces[I]]);
+            for I := 0 to AtkinInfos.Count - 1 do
+            begin
+              Info := TCnSeaAtkinInfo(AtkinInfos[I]);
+              _SeaT('[SEA] Atkin L=%d R=%d cand=%d', [Info.L, Info.R, Info.PossibleTraces.Count]);
+            end;
+            {$ENDIF}
+            BigNumberChineseRemainderTheorem(Res, ElkiesTraces, ElkiesModuli);
+            NeedHasseAdjust := True;
+            UseElkiesModulus := True;
+          end;
+        end;
+      end
+      else
+      begin
+        if EarlyStopped then
+        begin
+          // 没有 Atkin 信息时，早停后未处理的 Pa/Ta 条目不能参与 CRT；
+          // 改用已收集的 Elkies 模数，其结果已满足 M_E > 2*QMax。
           BigNumberChineseRemainderTheorem(Res, ElkiesTraces, ElkiesModuli);
           NeedHasseAdjust := True;
           UseElkiesModulus := True;
-        end;
-      end;
-    end
-    else
-    begin
-      BigNumberChineseRemainderTheorem(Res, Ta, Pa);
-      NeedHasseAdjust := True;
-      UseElkiesModulus := False;
-    end;
-
-    if NeedHasseAdjust then
-    begin
-      BigNumberSqrt(QMax, P);
-      QMax.AddWord(1);
-      QMax.ShiftLeftOne; // 2*sqrt(p) + 1（上界）
-
-      // 计算 CRT 使用的模数乘积
-      QMul.SetOne;
-      if UseElkiesModulus then
-      begin
-        // 仅 Elkies 的 CRT 回退：只使用 Elkies 模数乘积
-        for J := 0 to ElkiesModuli.Count - 1 do
+        end
+        else
         begin
-          BQ.SetInt64(ElkiesModuli[J]);
-          BigNumberMul(QMul, QMul, BQ);
-        end;
-      end
-      else
-      begin
-        // 完整 CRT：使用所有素数的乘积
-        for J := 0 to Pa.Count - 1 do
-        begin
-          BQ.SetInt64(Pa[J]);
-          BigNumberMul(QMul, QMul, BQ);
+          BigNumberChineseRemainderTheorem(Res, Ta, Pa);
+          NeedHasseAdjust := True;
+          UseElkiesModulus := False;
         end;
       end;
 
-      if UseElkiesModulus then
+      if NeedHasseAdjust then
       begin
-        // 仅 Elkies 的 CRT：M_E 可能小于 4*sqrt(p)，尝试两个候选值
-        // CRT 结果 Res 位于 [0, M_E) 内，可能的 t 为 Res 或 Res - M_E
-        VerifyFound := False;
-        Ambiguous := False;
-        // 候选 1：t = Res（如果位于 Hasse 界内）
-        if BigNumberCompare(Res, QMax) <= 0 then
+        BigNumberSqrt(QMax, P);
+        QMax.AddWord(1);
+        QMax.ShiftLeftOne; // 2*sqrt(p) + 1（上界）
+
+        // 计算 CRT 使用的模数乘积
+        QMul.SetOne;
+        if UseElkiesModulus then
         begin
-          if SeaVerifyTrace(A, B, P, Res) then
-            VerifyFound := True;
-        end;
-        // 候选 2：t = Res - QMul。两个候选都要检查，都通过时无法区分。
-        BigNumberSub(Tmp, Res, QMul);
-        BigNumberCopy(QTmp, Tmp);
-        if QTmp.IsNegative then QTmp.Negate;
-        if (BigNumberCompare(QTmp, QMax) <= 0) and SeaVerifyTrace(A, B, P, Tmp) then
-        begin
-          if VerifyFound then
-            Ambiguous := True
-          else
+          // 仅 Elkies 的 CRT 回退：只使用 Elkies 模数乘积
+          for J := 0 to ElkiesModuli.Count - 1 do
           begin
-            BigNumberCopy(Res, Tmp);
-            VerifyFound := True;
+            BQ.SetInt64(ElkiesModuli[J]);
+            BigNumberMul(QMul, QMul, BQ);
+          end;
+        end
+        else
+        begin
+          // 完整 CRT：使用所有素数的乘积
+          for J := 0 to Pa.Count - 1 do
+          begin
+            BQ.SetInt64(Pa[J]);
+            BigNumberMul(QMul, QMul, BQ);
           end;
         end;
-        if Ambiguous then
+
+        if UseElkiesModulus then
         begin
-          {$IFDEF SEA_TRACE}
-          _SeaT('[SEA] -> ambiguous: both %s and %s pass verification', [Res.ToDec, Tmp.ToDec]);
-          {$ENDIF}
-          Res.SetZero;
-          Exit;
-        end;
-        if not VerifyFound then
+          // 仅 Elkies 的 CRT：M_E 可能小于 4*sqrt(p)，尝试两个候选值
+          // CRT 结果 Res 位于 [0, M_E) 内，可能的 t 为 Res 或 Res - M_E
+          VerifyFound := False;
+          Ambiguous := False;
+          // 候选 1：t = Res（如果位于 Hasse 界内）
+          if BigNumberCompare(Res, QMax) <= 0 then
+          begin
+            if SeaVerifyTrace(A, B, P, Res) then
+              VerifyFound := True;
+          end;
+          // 候选 2：t = Res - QMul。两个候选都要检查，都通过时无法区分。
+          BigNumberSub(Tmp, Res, QMul);
+          BigNumberCopy(QTmp, Tmp);
+          if QTmp.IsNegative then QTmp.Negate;
+          if (BigNumberCompare(QTmp, QMax) <= 0) and SeaVerifyTrace(A, B, P, Tmp) then
+          begin
+            if VerifyFound then
+              Ambiguous := True
+            else
+            begin
+              BigNumberCopy(Res, Tmp);
+              VerifyFound := True;
+            end;
+          end;
+          if Ambiguous then
+          begin
+            {$IFDEF SEA_TRACE}
+            _SeaT('[SEA] -> ambiguous: both %s and %s pass verification', [Res.ToDec, Tmp.ToDec]);
+            {$ENDIF}
+            Res.SetZero;
+            Exit;
+          end;
+          if not VerifyFound then
+          begin
+            // 后面的最终验证会拒绝这个结果并返回 False
+            {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Elkies-only CRT verification FAILED', []); {$ENDIF}
+          end;
+        end
+        else
         begin
-          // 后面的最终验证会拒绝这个结果并返回 False
-          {$IFDEF SEA_TRACE} _SeaT('[SEA] -> Elkies-only CRT verification FAILED', []); {$ENDIF}
-        end;
-      end
-      else
-      begin
-        // 完整 CRT：QMul > 4*sqrt(p)，一次调整即可
-        if BigNumberUnsignedCompare(Res, QMax) >= 0 then
-        begin
-          if Res.IsNegative then
-            BigNumberAdd(Res, Res, QMul)
-          else
-            BigNumberSub(Res, Res, QMul);
+          // 完整 CRT：QMul > 4*sqrt(p)，一次调整即可
+          if BigNumberUnsignedCompare(Res, QMax) >= 0 then
+          begin
+            if Res.IsNegative then
+              BigNumberAdd(Res, Res, QMul)
+            else
+              BigNumberSub(Res, Res, QMul);
+          end;
         end;
       end;
-    end;
+    end; // if not EarlyCombined
+
     // 最终把关：不论前面走的是哪条路径（完整 CRT、Atkin 合并、暴力回退还是
     // 仅 Elkies 的 CRT），返回之前都要求迹 t 通过 [p + 1 - t]P = O 的点验证。
     // 验证不过就返回 False，不把未经验证的阶当成结果交给调用者。
@@ -3096,6 +3183,8 @@ begin
     FSeaBigNumberPool.Recycle(QTmp);
     FSeaBigNumberPool.Recycle(T);
     FSeaBigNumberPool.Recycle(Tmp);
+    FSeaBigNumberPool.Recycle(ElkModProd);
+    FSeaBigNumberPool.Recycle(ElkStopBound);
     FSeaBigNumberPool.Recycle(M_E);
     FSeaBigNumberPool.Recycle(BQ);
     FSeaBigNumberPool.Recycle(QMul);
