@@ -596,7 +596,7 @@ begin
     // a = FFFFFFFDFFFFFFFFFFFFFFFFFFFFFFFC
     // b = E87579C11079F43DD824993C2CEE5ED3
     WriteLn('Running secp128r1 test...');
-    WriteLn('NOTE: This may take a long time. Use -dSEA_DEBUG compilation');
+    WriteLn('NOTE: This may take a long time. Use -dSEA_TRACE compilation');
     WriteLn('      flag to see per-L timing output.');
     RunSEA('FFFFFFFDFFFFFFFFFFFFFFFFFFFFFFFC',
            'E87579C11079F43DD824993C2CEE5ED3',
@@ -610,7 +610,7 @@ begin
     // a = FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF7FFFFFFC
     // b = 1C97BEFC54BD7A8B65ACF89F81D4D4ADC565FA45
     WriteLn('Running secp160r1 test...');
-    WriteLn('NOTE: This may take a long time. Use -dSEA_DEBUG compilation');
+    WriteLn('NOTE: This may take a long time. Use -dSEA_TRACE compilation');
     WriteLn('      flag to see per-L timing output.');
     RunSEA('FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF7FFFFFFC',
            '1C97BEFC54BD7A8B65ACF89F81D4D4ADC565FA45',
@@ -624,7 +624,7 @@ begin
     // a = FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFFFFFFFFFC
     // b = 64210519E59C80E70FA7E9AB72243049FEB8DEECC146B9B1
     WriteLn('Running secp192r1 test...');
-    WriteLn('NOTE: This may take a long time. Use -dSEA_DEBUG compilation');
+    WriteLn('NOTE: This may take a long time. Use -dSEA_TRACE compilation');
     WriteLn('      flag to see per-L timing output.');
     RunSEA('FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFFFFFFFFFC',
            '64210519E59C80E70FA7E9AB72243049FEB8DEECC146B9B1',
@@ -638,7 +638,7 @@ begin
     // a = FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFE
     // b = B4050A850C04B3ABF54132565044B0B7D7BFD8BA270B39432355FFB4
     WriteLn('Running secp224r1 test...');
-    WriteLn('NOTE: This may take a long time. Use -dSEA_DEBUG compilation');
+    WriteLn('NOTE: This may take a long time. Use -dSEA_TRACE compilation');
     WriteLn('      flag to see per-L timing output.');
     RunSEA('FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFE',
            'B4050A850C04B3ABF54132565044B0B7D7BFD8BA270B39432355FFB4',
@@ -653,7 +653,7 @@ begin
     // b = 28E9FA9E9D9F5E344D5A9E4BCF6509A7F39789F515AB8F92DDBCBD414D940E93
     // n = FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFF7203DF6B21C6052B53BBF40939D54123
     WriteLn('Running SM2 (256-bit) test...');
-    WriteLn('NOTE: This may take a long time. Use -dSEA_DEBUG compilation');
+    WriteLn('NOTE: This may take a long time. Use -dSEA_TRACE compilation');
     WriteLn('      flag to see per-L timing output.');
     RunSEA('FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFC',
            '28E9FA9E9D9F5E344D5A9E4BCF6509A7F39789F515AB8F92DDBCBD414D940E93',
@@ -666,7 +666,7 @@ begin
     // p = FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFE56D
     // a = 0, b = 5
     WriteLn('Running secp224k1 test...');
-    WriteLn('NOTE: This may take a very long time. Use -dSEA_DEBUG compilation');
+    WriteLn('NOTE: This may take a very long time. Use -dSEA_TRACE compilation');
     WriteLn('      flag to see per-L timing output.');
     RunSEA('0',
            '5',
@@ -679,7 +679,7 @@ begin
     // p = FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
     // a = 0, b = 7
     WriteLn('Running secp256k1 test...');
-    WriteLn('NOTE: This may take a very long time. Use -dSEA_DEBUG compilation');
+    WriteLn('NOTE: This may take a very long time. Use -dSEA_TRACE compilation');
     WriteLn('      flag to see per-L timing output.');
     RunSEA('0',
            '7',
@@ -693,7 +693,7 @@ begin
     // a = FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC
     // b = 5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
     WriteLn('Running secp256r1 (NIST P-256) test...');
-    WriteLn('NOTE: This may take a very long time. Use -dSEA_DEBUG compilation');
+    WriteLn('NOTE: This may take a very long time. Use -dSEA_TRACE compilation');
     WriteLn('      flag to see per-L timing output.');
     RunSEA('FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC',
            '5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B',
@@ -707,7 +707,7 @@ begin
     // a = 68A5E62CA9CE6C1C299803A6C1530B514E182AD8B0042A59CAD29F43
     // b = 2580F63CCFE44138870713B1A92369E33E2135D266DBB372386C400B
     WriteLn('Running brainpoolP224r1 test...');
-    WriteLn('NOTE: This may take a very long time. Use -dSEA_DEBUG compilation');
+    WriteLn('NOTE: This may take a very long time. Use -dSEA_TRACE compilation');
     WriteLn('      flag to see per-L timing output.');
     RunSEA('68A5E62CA9CE6C1C299803A6C1530B514E182AD8B0042A59CAD29F43',
            '2580F63CCFE44138870713B1A92369E33E2135D266DBB372386C400B',
@@ -721,7 +721,7 @@ begin
     // a = 7D5A0975FC2C3057EEF67530417AFFE7FB8055C126DC5C6CE94A4B44F330B5D9
     // b = 26DC5C6CE94A4B44F330B5D9BBD77CBF958416295CF7E1CE6BCCDC18FF8C07B6
     WriteLn('Running brainpoolP256r1 test...');
-    WriteLn('NOTE: This may take a very long time. Use -dSEA_DEBUG compilation');
+    WriteLn('NOTE: This may take a very long time. Use -dSEA_TRACE compilation');
     WriteLn('      flag to see per-L timing output.');
     RunSEA('7D5A0975FC2C3057EEF67530417AFFE7FB8055C126DC5C6CE94A4B44F330B5D9',
            '26DC5C6CE94A4B44F330B5D9BBD77CBF958416295CF7E1CE6BCCDC18FF8C07B6',
