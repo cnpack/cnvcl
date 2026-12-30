@@ -3151,6 +3151,7 @@ const
 
 {$IFDEF BN_DATA_USE_64}
   BN_BYTES              = 8;      // D 数组中的一个元素所包含的字节数
+  BN_BYTES_BITS         = 3;      // BN_BYTES 以 2 为底的对数
   BN_BITS2              = 64;     // D 数组中的一个元素所包含的位数
   BN_BITS4              = 32;
   BN_MASK2              = $FFFFFFFFFFFFFFFF;
@@ -3159,6 +3160,7 @@ const
   BN_MASK2h             = $FFFFFFFF00000000;
 {$ELSE}
   BN_BYTES              = 4;      // D 数组中的一个元素所包含的字节数
+  BN_BYTES_BITS         = 2;      // BN_BYTES 以 2 为底的对数
   BN_BITS2              = 32;     // D 数组中的一个元素所包含的位数
   BN_BITS4              = 16;
   BN_MASK2              = $FFFFFFFF;
@@ -3928,8 +3930,9 @@ begin
   while I > 0 do
   begin
     Dec(I);
-    L := PCnBigNumberElementArray(Num.FD)^[I div BN_BYTES];
-    Buf^ := AnsiChar(Chr(L shr (8 * (I mod BN_BYTES)) and $FF));
+    // 下标除以、取模 BN_BYTES 写成移位与按位与：I 是变量时编译器会把 div、mod 编成除法指令
+    L := PCnBigNumberElementArray(Num.FD)^[I shr BN_BYTES_BITS];
+    Buf^ := AnsiChar(Chr(L shr (8 * (I and (BN_BYTES - 1))) and $FF));
 
     Buf := PAnsiChar(TCnIntAddress(Buf) + 1);
   end;
