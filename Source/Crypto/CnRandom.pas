@@ -306,9 +306,9 @@ begin
 
   // ½µ¼¶
   HProv := 0;
-  B := CryptAcquireContext(@HProv, nil, nil, PROV_RSA_FULL, 0);
+  B := CryptAcquireContext(@HProv, nil, nil, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT);
   if not B then
-    B := CryptAcquireContext(@HProv, nil, nil, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT);
+    B := CryptAcquireContext(@HProv, nil, nil, PROV_RSA_FULL, 0);
 
   if not B then
   begin
@@ -585,9 +585,9 @@ var
 begin
   InitializeCriticalSection(FBCryptCS);
   FHProv := 0;
-  B := CryptAcquireContext(@FHProv, nil, nil, PROV_RSA_FULL, 0);
+  B := CryptAcquireContext(@FHProv, nil, nil, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT);
   if not B then
-    B := CryptAcquireContext(@FHProv, nil, nil, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT);
+    B := CryptAcquireContext(@FHProv, nil, nil, PROV_RSA_FULL, 0);
 
   if not B then
   begin
