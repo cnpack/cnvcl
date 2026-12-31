@@ -1669,7 +1669,11 @@ asm
   MOV RAX, R8
 end;
 
-{$ELSE}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+
+{$IFNDEF CALL_SYSV_AMD64}
 
 function SeaWordMulAdd(Dst, Src: PSeaWord; C: Integer; W, Carry: UInt64): UInt64;
 var
@@ -1691,8 +1695,6 @@ begin
   Result := Carry;
 end;
 
-{$ENDIF}
-{$ENDIF}
 {$ENDIF}
 
 // Acc[0] += C，进位一路向上传。调用方保证整个数不会溢出缓冲区
@@ -2056,7 +2058,11 @@ begin
     SeaWordMulAddBlockN(Acc, Src, Mul, Nw);
 end;
 
-{$ELSE}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+
+{$IFNDEF CALL_SYSV_AMD64}
 
 procedure SeaWordMulAddBlock(Acc, Src, Mul: PSeaWord; Nw: Integer);
 var
@@ -2066,8 +2072,6 @@ begin
     SeaWordAddCarry(SeaAt(Acc, L + Nw), SeaWordMulAdd(SeaAt(Acc, L), Src, Nw, Mul^[L], 0));
 end;
 
-{$ENDIF}
-{$ENDIF}
 {$ENDIF}
 
 // Acc[0..Nw-1] += Src[0..Nw-1]·W，进位加到 Acc[Nw] 上并继续向上传（与 SeaWordMulAddBlock 同样的约定）
@@ -2238,7 +2242,11 @@ asm
   POP RBX
 end;
 
-{$ELSE}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+
+{$IFNDEF CALL_SYSV_AMD64}
 
 procedure SeaReduceAdd(T, PP: PSeaWord; PInv: UInt64; Nw: Integer);
 var
@@ -2254,8 +2262,6 @@ begin
   end;
 end;
 
-{$ENDIF}
-{$ENDIF}
 {$ENDIF}
 
 // T[0..2·Nw+1] := T·2^(-64·Nw) mod p，结果在 T[0..Nw-1]。
@@ -8801,16 +8807,16 @@ end;
 
 // 把一批雅可比坐标的点的 Z 坐标换成各自的逆：Zs[0..Cnt-1] 依次是这些 Z，换成 Z^(-1) mod P。
 // 用前缀积做：整批只做一次模逆，其余都是模乘。Z 是 0（无穷远点）时保持是 0
-procedure SeaBatchInvert(Zs: array of TCnBigNumber; P: TCnBigNumber);
+procedure SeaBatchInvert(Zs: array of TCnBigNumber; StartIndex, Count: Integer; P: TCnBigNumber);
 var
   Acc: array of TCnBigNumber;
   T, Inv: TCnBigNumber;
   I: Integer;
 begin
-  if Length(Zs) = 0 then Exit;
+  if Count <= 0 then Exit;
   T := nil;
   Inv := nil;
-  SetLength(Acc, Length(Zs) + 1);
+  SetLength(Acc, Count + 1);
   for I := 0 to High(Acc) do
     Acc[I] := nil;
   try
@@ -8821,19 +8827,19 @@ begin
 
     // Acc[I] 是前 I 个 Z 的乘积
     Acc[0].SetOne;
-    for I := 0 to High(Zs) do
+    for I := 0 to Count - 1 do
     begin
       BigNumberCopy(Acc[I + 1], Acc[I]);
-      if not Zs[I].IsZero then
-        BigNumberDirectMulMod(Acc[I + 1], Acc[I + 1], Zs[I], P);
+      if not Zs[StartIndex + I].IsZero then
+        BigNumberDirectMulMod(Acc[I + 1], Acc[I + 1], Zs[StartIndex + I], P);
     end;
-    if not BigNumberModularInverse(Inv, Acc[High(Acc)], P) then
+    if not BigNumberModularInverse(Inv, Acc[Count], P) then
       Exit;
-    for I := High(Zs) downto 0 do
-      if not Zs[I].IsZero then
+    for I := Count - 1 downto 0 do
+      if not Zs[StartIndex + I].IsZero then
       begin
-        BigNumberCopy(T, Zs[I]);
-        BigNumberDirectMulMod(Zs[I], Acc[I], Inv, P);     // (前 I 个的乘积)·(全部的乘积)^(-1)
+        BigNumberCopy(T, Zs[StartIndex + I]);
+        BigNumberDirectMulMod(Zs[StartIndex + I], Acc[I], Inv, P);     // (前 I 个的乘积)·(全部的乘积)^(-1)
         BigNumberDirectMulMod(Inv, Inv, T, P);            // 换成前 I 个的乘积的逆
       end;
   finally
@@ -9214,7 +9220,7 @@ begin
             else
               SeaJacAddAffine(RZ2X, RZ2Y, RZ2, GX, GY, A, P, D1, D2, D3, D4, D5, D6, D7, D8, D9);
           end;
-          SeaBatchInvert(Chunk[2 * CS .. 2 * CS + Cnt - 1], P);
+          SeaBatchInvert(Chunk, 2 * CS, Cnt, P);
           for M := 0 to Cnt - 1 do
           begin
             Hit := (KI * SegN + J0 + M) * 2;
@@ -9289,7 +9295,7 @@ begin
                 A, P, D1, D2, D3, D4, D5, D6, D7, D8, D9);
           end;
       end;
-      SeaBatchInvert(Chunk[2 * CS .. 2 * CS + Cnt - 1], P);
+      SeaBatchInvert(Chunk, 2 * CS, Cnt, P);
       for M := 0 to Cnt - 1 do
       begin
         if Chunk[2 * CS + M].IsZero then
@@ -9362,7 +9368,7 @@ begin
           else
             SeaJacAddAffine(GX, GY, GZ, SGX, SGY, A, P, D1, D2, D3, D4, D5, D6, D7, D8, D9);
         end;
-        SeaBatchInvert(Chunk[2 * CS .. 2 * CS + Cnt - 1], P);
+        SeaBatchInvert(Chunk, 2 * CS, Cnt, P);
         for M := 0 to Cnt - 1 do
         begin
           if Done then
