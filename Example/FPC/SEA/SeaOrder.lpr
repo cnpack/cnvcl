@@ -12,9 +12,20 @@ program SeaOrder;
 //
 // Usage:
 //   ./SeaOrder A B P       -- compute order for given curve
-//   ./SeaOrder             -- run built-in tests from 48-bit through 256-bit
-//   Standard names: secp224k1, secp256k1, secp256r1,
-//     brainpoolP224r1, brainpoolP256r1
+//   ./SeaOrder <name>      -- run a named curve (see no-argument usage list)
+//   ./SeaOrder             -- run built-in tests from 48-bit through 224-bit
+//   ./SeaOrder -h|--help   -- show usage and exit
+//   Legacy names: secp224k1, brainpoolP224r1, 48bit ... 224bit, 256bit
+//   21 named validation curves (256-bit unless noted):
+//     secp256r1, secp256k1, brainpoolP256r1, brainpoolP256t1, FRP256v1,
+//     SM2 (alias 256bit), SM9, GOST R 34.10-2001 CryptoPro-A/B/C,
+//     GOST R 34.10-2012 256-paramSetA, GOST R 34.10-2001 gost256,
+//     Curve25519, numsp256d1, BADA55-R-256, BADA55-VR-256, Fp256BN,
+//     Tom-256, Vesta, ssc-256, bn254
+//   Names ignore case, spaces, underscores, hyphens and dots, e.g.
+//     ./SeaOrder FRP256v1
+//     ./SeaOrder "GOST R 34.10-2001 CryptoPro-A"
+//     ./SeaOrder gostpro-c
 //
 //   A, B, P are string parameters. Decimal if all digits,
 //   hex if prefixed with 0x or contains non-digit characters.
@@ -30,7 +41,8 @@ program SeaOrder;
 //     -XR/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX12.1.sdk \
 //     -FE. SeaOrder.lpr
 //   (use -O2 without -CpCOREAVX2 on non-AVX2 CPUs; check SDK path with
-//    `xcodebuild -showsdks` -- see AGENTS.md section 8.2)
+//    `xcodebuild -showsdks` -- see AGENTS.md section 8.2; add -dSEA_TRACE
+//    to see per-L timing output)
 // ==================================================================
 
 uses
@@ -39,6 +51,172 @@ uses
 
 const
   MSecsPerDay = 86400000;
+
+// Built-in named curves for manual validation. OrderHex is the expected
+// #E(F_p) = n * h (public subgroup order times cofactor).
+type
+  TSeaOrderNamedCurve = record
+    Name: string;
+    Aliases: string;
+    AHex: string;
+    BHex: string;
+    PHex: string;
+    OrderHex: string;
+    Title: string;
+  end;
+
+const
+  SeaOrderNamedCurves: array[0..20] of TSeaOrderNamedCurve = (
+    // 13 authoritative curves
+    (Name: 'secp256r1';
+     Aliases: 'NIST P-256|prime256v1|ansip256r1|nistp256|p256';
+     AHex: 'FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC';
+     BHex: '5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B';
+     PHex: 'FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF';
+     OrderHex: 'FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551';
+     Title: '256-bit secp256r1 (NIST P-256, SECG)'),
+    (Name: 'secp256k1';
+     Aliases: '';
+     AHex: '0';
+     BHex: '7';
+     PHex: 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F';
+     OrderHex: 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141';
+     Title: '256-bit secp256k1 (SECG)'),
+    (Name: 'brainpoolP256r1';
+     Aliases: 'bp256r1';
+     AHex: '7D5A0975FC2C3057EEF67530417AFFE7FB8055C126DC5C6CE94A4B44F330B5D9';
+     BHex: '26DC5C6CE94A4B44F330B5D9BBD77CBF958416295CF7E1CE6BCCDC18FF8C07B6';
+     PHex: 'A9FB57DBA1EEA9BC3E660A909D838D726E3BF623D52620282013481D1F6E5377';
+     OrderHex: 'A9FB57DBA1EEA9BC3E660A909D838D718C397AA3B561A6F7901E0E82974856A7';
+     Title: '256-bit brainpoolP256r1 (RFC 5639 / 6932)'),
+    (Name: 'brainpoolP256t1';
+     Aliases: 'bp256t1';
+     AHex: 'A9FB57DBA1EEA9BC3E660A909D838D726E3BF623D52620282013481D1F6E5374';
+     BHex: '662C61C430D84EA4FE66A7733D0B76B7BF93EBC4AF2F49256AE58101FEE92B04';
+     PHex: 'A9FB57DBA1EEA9BC3E660A909D838D726E3BF623D52620282013481D1F6E5377';
+     OrderHex: 'A9FB57DBA1EEA9BC3E660A909D838D718C397AA3B561A6F7901E0E82974856A7';
+     Title: '256-bit brainpoolP256t1 (RFC 5639)'),
+    (Name: 'FRP256v1';
+     Aliases: '';
+     AHex: 'F1FD178C0B3AD58F10126DE8CE42435B3961ADBCABC8CA6DE8FCF353D86E9C00';
+     BHex: 'EE353FCA5428A9300D4ABA754A44C00FDFEC0C9AE4B1A1803075ED967B7BB73F';
+     PHex: 'F1FD178C0B3AD58F10126DE8CE42435B3961ADBCABC8CA6DE8FCF353D86E9C03';
+     OrderHex: 'F1FD178C0B3AD58F10126DE8CE42435B53DC67E140D2BF941FFDD459C6D655E1';
+     Title: '256-bit FRP256v1 (ANSSI)'),
+    (Name: 'SM2';
+     Aliases: '256bit|GM/T 0003|GB/T 32918';
+     AHex: 'FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFC';
+     BHex: '28E9FA9E9D9F5E344D5A9E4BCF6509A7F39789F515AB8F92DDBCBD414D940E93';
+     PHex: 'FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFF';
+     OrderHex: 'FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFF7203DF6B21C6052B53BBF40939D54123';
+     Title: '256-bit SM2 (GM/T 0003)'),
+    (Name: 'SM9';
+     Aliases: 'GB/T 38635';
+     AHex: '0';
+     BHex: '5';
+     PHex: 'B640000002A3A6F1D603AB4FF58EC74521F2934B1A7AEEDBE56F9B27E351457D';
+     OrderHex: 'B640000002A3A6F1D603AB4FF58EC74449F2934B18EA8BEEE56EE19CD69ECF25';
+     Title: '256-bit SM9 (GB/T 38635)'),
+    (Name: 'GOST R 34.10-2001 CryptoPro-A';
+     Aliases: 'gostpro-a|cryptopro-a|GOST_R_34.10-2001_CryptoPro-A|id-GostR3410-2001-CryptoPro-A';
+     AHex: 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFD94';
+     BHex: 'A6';
+     PHex: 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFD97';
+     OrderHex: 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF6C611070995AD10045841B09B761B893';
+     Title: '256-bit GOST R 34.10-2001 CryptoPro-A (RFC 4357)'),
+    (Name: 'GOST R 34.10-2001 CryptoPro-B';
+     Aliases: 'gostpro-b|cryptopro-b|GOST_R_34.10-2001_CryptoPro-B|id-GostR3410-2001-CryptoPro-B';
+     AHex: '8000000000000000000000000000000000000000000000000000000000000C96';
+     BHex: '3E1AF419A269A5F866A7D3C25C3DF80AE979259373FF2B182F49D4CE7E1BBC8B';
+     PHex: '8000000000000000000000000000000000000000000000000000000000000C99';
+     OrderHex: '800000000000000000000000000000015F700CFFF1A624E5E497161BCC8A198F';
+     Title: '256-bit GOST R 34.10-2001 CryptoPro-B (RFC 4357)'),
+    (Name: 'GOST R 34.10-2001 CryptoPro-C';
+     Aliases: 'gostpro-c|cryptopro-c|GOST_R_34.10-2001_CryptoPro-C|id-GostR3410-2001-CryptoPro-C';
+     AHex: '9B9F605F5A858107AB1EC85E6B41C8AACF846E86789051D37998F7B9022D7598';
+     BHex: '805A';
+     PHex: '9B9F605F5A858107AB1EC85E6B41C8AACF846E86789051D37998F7B9022D759B';
+     OrderHex: '9B9F605F5A858107AB1EC85E6B41C8AA582CA3511EDDFB74F02F3A6598980BB9';
+     Title: '256-bit GOST R 34.10-2001 CryptoPro-C (RFC 4357)'),
+    (Name: 'GOST R 34.10-2012 256-paramSetA';
+     Aliases: 'gost2012-paramseta|paramseta|gostpro-2012-a|GOST_R_34.10-2012_256-paramSetA|id-tc26-gost-3410-12-256-paramSetA';
+     AHex: 'C2173F1513981673AF4892C23035A27CE25E2013BF95AA33B22C656F277E7335';
+     BHex: '295F9BAE7428ED9CCC20E7C359A9D41A22FCCD9108E17BF7BA9337A6F8AE9513';
+     PHex: 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFD97';
+     OrderHex: '1000000000000000000000000000000003F63377F21ED98D70456BD55B0D8319C';
+     Title: '256-bit GOST R 34.10-2012 256-paramSetA (RFC 7836, h=4)'),
+    (Name: 'GOST R 34.10-2001 gost256';
+     Aliases: 'gost256|TestParamSet|gost256(TestParamSet)|GOST_R_34.10-2001_gost256';
+     AHex: '7';
+     BHex: '5FBFF498AA938CE739B8E022FBAFEF40563F6E6A3472FC2A514C0CE9DAE23B7E';
+     PHex: '8000000000000000000000000000000000000000000000000000000000000431';
+     OrderHex: '8000000000000000000000000000000150FE8A1892976154C59CFC193ACCF5B3';
+     Title: '256-bit GOST R 34.10-2001 gost256 (RFC 5832)'),
+    (Name: 'Curve25519';
+     Aliases: 'X25519|RFC 7748';
+     AHex: '2AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA984914A144';
+     BHex: '7B425ED097B425ED097B425ED097B425ED097B425ED097B4260B5E9C7710C864';
+     PHex: '7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFED';
+     OrderHex: '80000000000000000000000000000000A6F7CEF517BCE6B2C09318D2E7AE9F68';
+     Title: '255-bit Curve25519 (RFC 7748, h=8)'),
+    // 8 community supplementary curves
+    (Name: 'numsp256d1';
+     Aliases: 'NUMS';
+     AHex: 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF40';
+     BHex: '25581';
+     PHex: 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF43';
+     OrderHex: 'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE43C8275EA265C6020AB20294751A825';
+     Title: '256-bit numsp256d1 (NUMS)'),
+    (Name: 'BADA55-R-256';
+     Aliases: '';
+     AHex: 'F1FD178C0B3AD58F10126DE8CE42435B3961ADBCABC8CA6DE8FCF353D86E9C00';
+     BHex: 'BADA55BADA55BADA55BADA55BADA55BADA55BADA55BADA55BADA55BADA55BD48';
+     PHex: 'F1FD178C0B3AD58F10126DE8CE42435B3961ADBCABC8CA6DE8FCF353D86E9C03';
+     OrderHex: 'F1FD178C0B3AD58F10126DE8CE42435A1A8E3837861AA0EFA0E52AEC7379C967';
+     Title: '256-bit BADA55-R-256'),
+    (Name: 'BADA55-VR-256';
+     Aliases: '';
+     AHex: 'FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC';
+     BHex: 'BADA55ECD8BBEAD3ADD6C534F92197DEB47FCEB9BE7E0E702A8D1DD56B5D0B0C';
+     PHex: 'FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF';
+     OrderHex: 'FFFFFFFF00000000FFFFFFFFFFFFFFFEBEDC2797003336661A49D76A903BDB91';
+     Title: '256-bit BADA55-VR-256'),
+    (Name: 'Fp256BN';
+     Aliases: '';
+     AHex: '0';
+     BHex: '3';
+     PHex: 'FFFFFFFFFFFCF0CD46E5F25EEE71A49F0CDC65FB12980A82D3292DDBAED33013';
+     OrderHex: 'FFFFFFFFFFFCF0CD46E5F25EEE71A49E0CDC65FB1299921AF62D536CD10B500D';
+     Title: '256-bit Fp256BN'),
+    (Name: 'Tom-256';
+     Aliases: 'tom256|ZKAttest';
+     AHex: 'FFFFFFFF0000000100000000000000017E72B42B30E7317793135661B1C4B114';
+     BHex: 'B441071B12F4A0366FB552F8E21ED4AC36B06ACEEB354224863E60F20219FC56';
+     PHex: 'FFFFFFFF0000000100000000000000017E72B42B30E7317793135661B1C4B117';
+     OrderHex: 'FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF';
+     Title: '256-bit Tom-256 (ZKAttest)'),
+    (Name: 'Vesta';
+     Aliases: 'Pasta';
+     AHex: '0';
+     BHex: '5';
+     PHex: '40000000000000000000000000000000224698FC0994A8DD8C46EB2100000001';
+     OrderHex: '40000000000000000000000000000000224698FC094CF91B992D30ED00000001';
+     Title: '255-bit Vesta (Pasta)'),
+    (Name: 'ssc-256';
+     Aliases: 'MIRACL';
+     AHex: 'C90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139C08';
+     BHex: 'ADF85458A2BB4A9AAFDC5620273D3CF1D8B9C583CE2D3695A9E13641146434E1';
+     PHex: 'C90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139C0B';
+     OrderHex: 'C90FDAA22168C234C4C6628B80DC1CD0FBEC42E940B37A88D9CAECA198A64437';
+     Title: '256-bit ssc-256 (MIRACL)'),
+    (Name: 'bn254';
+     Aliases: 'BN254';
+     AHex: '0';
+     BHex: '2';
+     PHex: '2523648240000001BA344D80000000086121000000000013A700000000000013';
+     OrderHex: '2523648240000001BA344D8000000007FF9F800000000010A10000000000000D';
+     Title: '254-bit bn254')
+  );
 
 // ------------------------------------------------------------------
 // Parse a string into a TCnBigNumber.
@@ -427,15 +605,15 @@ end;
 // and independently verifies the result with [#E]P = O.
 // ------------------------------------------------------------------
 procedure RunSEA(const AStr, BStr, PStr: string; const TestName: string;
-  IsHex: Boolean);
+  IsHex: Boolean; const ExpectedOrderStr: string = '');
 var
-  A, B, P, SeaResult, Tmp: TCnBigNumber;
+  A, B, P, SeaResult, Tmp, Expected: TCnBigNumber;
   T1, T2: TDateTime;
   SeaMs, LoadMs: Int64;
   ModPolys: TObjectList;
   MaxL: Integer;
 begin
-  A := nil; B := nil; P := nil; SeaResult := nil; Tmp := nil;
+  A := nil; B := nil; P := nil; SeaResult := nil; Tmp := nil; Expected := nil;
   ModPolys := nil;
   try
     A := TCnBigNumber.Create;
@@ -456,6 +634,12 @@ begin
       ParseBigNumber(A, AStr);
       ParseBigNumber(B, BStr);
       ParseBigNumber(P, PStr);
+    end;
+
+    if ExpectedOrderStr <> '' then
+    begin
+      Expected := TCnBigNumber.Create;
+      Expected.SetHex(ExpectedOrderStr);
     end;
 
     // Validate
@@ -503,6 +687,14 @@ begin
         SeaMs := Round((T2 - T1) * MSecsPerDay);
         WriteLn(Format('  SEA result:   #E = %s  (%d ms)', [SeaResult.ToDec, SeaMs]));
         WriteLn(Format('           (0x%s)', [SeaResult.ToHex]));
+        if Expected <> nil then
+        begin
+          if BigNumberCompare(SeaResult, Expected) = 0 then
+            WriteLn('  Public order check: MATCH')
+          else
+            WriteLn(Format('  Public order check: MISMATCH! expected #E = %s (0x%s)',
+              [Expected.ToDec, Expected.ToHex]));
+        end;
         Flush(Output);
 
         // Independent verification: pick points P on E, check [#E]P = O
@@ -526,6 +718,7 @@ begin
     end;
   finally
     ModPolys.Free;
+    Expected.Free;
     Tmp.Free;
     SeaResult.Free;
     P.Free;
@@ -533,6 +726,102 @@ begin
     A.Free;
   end;
   Flush(Output);
+end;
+
+// ------------------------------------------------------------------
+// Match a user-supplied curve name. Case, spaces, underscores,
+// hyphens, dots and slashes are ignored so names like
+// "GOST R 34.10-2001 CryptoPro-A", GOST_R_34.10-2001_CryptoPro-A
+// and gostpro-a all resolve to the same curve.
+// ------------------------------------------------------------------
+function NormalizeCurveName(const S: string): string;
+var
+  I: Integer;
+  T: string;
+begin
+  T := LowerCase(S);
+  Result := '';
+  for I := 1 to Length(T) do
+    if T[I] in ['0'..'9', 'a'..'z'] then
+      Result := Result + T[I];
+end;
+
+function CurveNameMatches(const InputName, Pattern: string): Boolean;
+begin
+  Result := NormalizeCurveName(InputName) = NormalizeCurveName(Pattern);
+end;
+
+function CurveAliasMatches(const InputName, Aliases: string): Boolean;
+var
+  P: Integer;
+  S: string;
+begin
+  Result := False;
+  S := Aliases;
+  while S <> '' do
+  begin
+    P := Pos('|', S);
+    if P = 0 then
+    begin
+      Result := CurveNameMatches(InputName, S);
+      Exit;
+    end;
+    if CurveNameMatches(InputName, Copy(S, 1, P - 1)) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    S := Copy(S, P + 1, MaxInt);
+  end;
+end;
+
+function TryRunOrderCurve(const InputName: string): Boolean;
+var
+  I: Integer;
+  C: TSeaOrderNamedCurve;
+begin
+  Result := False;
+  for I := Low(SeaOrderNamedCurves) to High(SeaOrderNamedCurves) do
+  begin
+    C := SeaOrderNamedCurves[I];
+    if CurveNameMatches(InputName, C.Name) or
+       CurveAliasMatches(InputName, C.Aliases) then
+    begin
+      WriteLn('Running ' + C.Name + ' test...');
+      RunSEA(C.AHex, C.BHex, C.PHex, C.Title, True, C.OrderHex);
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+// ------------------------------------------------------------------
+// Print command-line usage (also used by -h / --help).
+// ------------------------------------------------------------------
+procedure PrintUsage;
+begin
+  WriteLn('Usage: SeaOrder <A> <B> <P>');
+  WriteLn('       SeaOrder <curve-name>');
+  WriteLn('       SeaOrder -h | --help');
+  WriteLn('  A, B: Weierstrass coefficients (decimal or hex string)');
+  WriteLn('  P:    field prime (decimal or hex string)');
+  WriteLn('  -h, --help: show this help and exit');
+  WriteLn('  Special: SeaOrder 48bit / 64bit / 72bit / 96bit / 112bit / 128bit / 160bit / 192bit / 224bit / 256bit');
+  WriteLn('           secp224k1 / brainpoolP224r1');
+  WriteLn('  Named validation curves (256-bit unless noted; case/punctuation ignored):');
+  WriteLn('    secp256r1 / secp256k1 / brainpoolP256r1 / brainpoolP256t1 / FRP256v1');
+  WriteLn('    SM2 (alias 256bit) / SM9 / Curve25519 / numsp256d1 / Vesta');
+  WriteLn('    gostpro-a / gostpro-b / gostpro-c / gost2012-paramseta / gost256');
+  WriteLn('    BADA55-R-256 / BADA55-VR-256 / Fp256BN / Tom-256 / ssc-256 / bn254');
+end;
+
+function IsHelpSwitch(const S: string): Boolean;
+var
+  T: string;
+begin
+  T := LowerCase(S);
+  Result := (T = '-h') or (T = '--help') or (T = 'help') or
+            (T = '/?') or (T = '-?');
 end;
 
 // ------------------------------------------------------------------
@@ -545,6 +834,13 @@ begin
   WriteLn('======================================');
   Flush(Output);
 
+  if (ParamCount = 1) and IsHelpSwitch(ParamStr(1)) then
+  begin
+    PrintUsage;
+    Flush(Output);
+    Exit;
+  end;
+
   if ParamCount >= 3 then
   begin
     AStr := ParamStr(1);
@@ -553,6 +849,10 @@ begin
     WriteLn(Format('Parameters: A=%s  B=%s  P=%s', [AStr, BStr, PStr]));
     WriteLn('(decimal if all digits, hex if 0x-prefixed or non-digit chars)');
     RunSEA(AStr, BStr, PStr, 'Custom Curve', False);
+  end
+  else if (ParamCount = 1) and TryRunOrderCurve(ParamStr(1)) then
+  begin
+    // Named built-in curve already handled.
   end
   else if (ParamCount = 1) and (LowerCase(ParamStr(1)) = '48bit') then
   begin
@@ -650,21 +950,6 @@ begin
            'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF000000000000000000000001',
            '224-bit secp224r1', True);
   end
-  else if (ParamCount = 1) and (LowerCase(ParamStr(1)) = '256bit') then
-  begin
-    // SM2 curve parameters (GM/T 0003.5-2012)
-    // p = FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFF
-    // a = FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFC
-    // b = 28E9FA9E9D9F5E344D5A9E4BCF6509A7F39789F515AB8F92DDBCBD414D940E93
-    // n = FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFF7203DF6B21C6052B53BBF40939D54123
-    WriteLn('Running SM2 (256-bit) test...');
-    WriteLn('NOTE: This may take a while. Use -dSEA_TRACE compilation');
-    WriteLn('      flag to see per-L timing output.');
-    RunSEA('FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFC',
-           '28E9FA9E9D9F5E344D5A9E4BCF6509A7F39789F515AB8F92DDBCBD414D940E93',
-           'FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFF',
-           '256-bit SM2 curve', True);
-  end
   else if (ParamCount = 1) and (LowerCase(ParamStr(1)) = 'secp224k1') then
   begin
     // SEC 2 secp224k1 parameters
@@ -675,31 +960,6 @@ begin
            '5',
            'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFE56D',
            '224-bit secp224k1', True);
-  end
-  else if (ParamCount = 1) and (LowerCase(ParamStr(1)) = 'secp256k1') then
-  begin
-    // SEC 2 secp256k1 parameters
-    // p = FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
-    // a = 0, b = 7
-    WriteLn('Running secp256k1 test...');
-    RunSEA('0',
-           '7',
-           'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F',
-           '256-bit secp256k1', True);
-  end
-  else if (ParamCount = 1) and (LowerCase(ParamStr(1)) = 'secp256r1') then
-  begin
-    // SEC 2 secp256r1 parameters
-    // p = FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
-    // a = FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC
-    // b = 5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
-    WriteLn('Running secp256r1 (NIST P-256) test...');
-    WriteLn('NOTE: This may take a while. Use -dSEA_TRACE compilation');
-    WriteLn('      flag to see per-L timing output.');
-    RunSEA('FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC',
-           '5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B',
-           'FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF',
-           '256-bit secp256r1 (NIST P-256)', True);
   end
   else if (ParamCount = 1) and (LowerCase(ParamStr(1)) = 'brainpoolp224r1') then
   begin
@@ -715,28 +975,10 @@ begin
            'D7C134AA264366862A18302575D1D787B09F075797DA89F57EC8C0FF',
            '224-bit brainpoolP224r1', True);
   end
-  else if (ParamCount = 1) and (LowerCase(ParamStr(1)) = 'brainpoolp256r1') then
-  begin
-    // RFC 5639 brainpoolP256r1 parameters
-    // p = A9FB57DBA1EEA9BC3E660A909D838D726E3BF623D52620282013481D1F6E5377
-    // a = 7D5A0975FC2C3057EEF67530417AFFE7FB8055C126DC5C6CE94A4B44F330B5D9
-    // b = 26DC5C6CE94A4B44F330B5D9BBD77CBF958416295CF7E1CE6BCCDC18FF8C07B6
-    WriteLn('Running brainpoolP256r1 test...');
-    WriteLn('NOTE: This may take a while. Use -dSEA_TRACE compilation');
-    WriteLn('      flag to see per-L timing output.');
-    RunSEA('7D5A0975FC2C3057EEF67530417AFFE7FB8055C126DC5C6CE94A4B44F330B5D9',
-           '26DC5C6CE94A4B44F330B5D9BBD77CBF958416295CF7E1CE6BCCDC18FF8C07B6',
-           'A9FB57DBA1EEA9BC3E660A909D838D726E3BF623D52620282013481D1F6E5377',
-           '256-bit brainpoolP256r1', True);
-  end
   else
   begin
     WriteLn('No parameters. Running built-in test cases from 48-bit to 224-bit.');
-    WriteLn('Usage: SeaOrder <A> <B> <P>');
-    WriteLn('  A, B: Weierstrass coefficients (decimal or hex string)');
-    WriteLn('  P:    field prime (decimal or hex string)');
-    WriteLn('  Special: SeaOrder 48bit / 64bit / 72bit / 96bit / 112bit / 128bit / 160bit / 192bit / 224bit / 256bit');
-    WriteLn('           secp224k1 / secp256k1 / secp256r1 / brainpoolP224r1 / brainpoolP256r1');
+    PrintUsage;
     WriteLn;
 
     // 48-bit CM curve: p = 16777213^2 + 38^2, a=1, b=0
