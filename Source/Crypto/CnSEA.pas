@@ -4283,9 +4283,11 @@ var
   PModL: Int64;
   Ring: TCnSeaFastRing;
   UseRing: Boolean;
+{$IFDEF CPU64BITS}
   WK: TSeaWords;
-  XPmXW, Y2W, WF, WF2, WS, WT, WG, WH, WPsi: PSeaWord;
   IW, PW: Integer;
+{$ENDIF}
+  XPmXW, Y2W, WF, WF2, WS, WT, WG, WH, WPsi: PSeaWord;
 begin
   Result := False;
   if (Res = nil) or (L < 3) then Exit;

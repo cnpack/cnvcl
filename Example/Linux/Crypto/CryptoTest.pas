@@ -89,6 +89,17 @@ function TestUInt64Mod: Boolean;
 function TestUInt128DivUInt64Mod: Boolean;
 function TestMemoryShiftMinInteger: Boolean;
 function TestMemoryGetBits: Boolean;
+function TestIsUInt32MulOverflow: Boolean;
+function TestInt128DivInt64Mod: Boolean;
+function TestInt64NonNegativeMulMod: Boolean;
+function TestInt64NonNegativeAddMod: Boolean;
+function TestMemoryToBinStrSep: Boolean;
+function TestMemoryShiftZero: Boolean;
+function TestStreamToHex: Boolean;
+function TestUIntHighBits: Boolean;
+function TestHexToAnsiStr: Boolean;
+function TestMemoryQuickSortKiller: Boolean;
+function TestHexToStream: Boolean;
 
 // =========================== Constant Time ===================================
 
@@ -2128,6 +2139,17 @@ begin
   MyAssert(TestUInt128DivUInt64Mod, 'TestUInt128DivUInt64Mod');
   MyAssert(TestMemoryShiftMinInteger, 'TestMemoryShiftMinInteger');
   MyAssert(TestMemoryGetBits, 'TestMemoryGetBits');
+  MyAssert(TestIsUInt32MulOverflow, 'TestIsUInt32MulOverflow');
+  MyAssert(TestInt128DivInt64Mod, 'TestInt128DivInt64Mod');
+  MyAssert(TestInt64NonNegativeMulMod, 'TestInt64NonNegativeMulMod');
+  MyAssert(TestInt64NonNegativeAddMod, 'TestInt64NonNegativeAddMod');
+  MyAssert(TestMemoryToBinStrSep, 'TestMemoryToBinStrSep');
+  MyAssert(TestMemoryShiftZero, 'TestMemoryShiftZero');
+  MyAssert(TestStreamToHex, 'TestStreamToHex');
+  MyAssert(TestUIntHighBits, 'TestUIntHighBits');
+  MyAssert(TestHexToAnsiStr, 'TestHexToAnsiStr');
+  MyAssert(TestMemoryQuickSortKiller, 'TestMemoryQuickSortKiller');
+  MyAssert(TestHexToStream, 'TestHexToStream');
 
 // =========================== Constant Time ===================================
 
@@ -3316,6 +3338,544 @@ begin
   Result := True;
 end;
 
+function TestIsUInt32MulOverflow: Boolean;
+begin
+  Result := False;
+
+  // 回归：返回值曾与"是否溢出"相反
+  if not IsUInt32MulOverflow(65536, 65536) then Exit;
+  if not IsUInt32MulOverflow($FFFFFFFF, 2) then Exit;
+  if not IsUInt32MulOverflow($80000000, 2) then Exit;
+  if IsUInt32MulOverflow(65535, 65535) then Exit;
+  if IsUInt32MulOverflow($FFFFFFFF, 1) then Exit;
+  if IsUInt32MulOverflow($80000000, 1) then Exit;
+  if IsUInt32MulOverflow(0, $FFFFFFFF) then Exit;
+
+  Result := True;
+end;
+
+function TestInt128DivInt64Mod: Boolean;
+var
+  Q, R: Int64;
+  EClass: string;
+
+  // 返回 Int128DivInt64Mod 抛出的异常类名，未抛出时返回空串
+  function DivRaise(ALo, AHi, B: Int64): string;
+  var
+    D, M: Int64;
+  begin
+    Result := '';
+    try
+      Int128DivInt64Mod(ALo, AHi, B, D, M);
+    except
+      on E: Exception do Result := E.ClassName;
+    end;
+  end;
+
+begin
+  Result := False;
+
+  // 回归：高 64 位为 0 或全 1 不代表值放得进 Int64，还得看低 64 位的符号
+  Int128DivInt64Mod(0, -1, 2, Q, R);                 // -2^64 / 2
+  if (Q <> Low(Int64)) or (R <> 0) then Exit;
+
+  Int128DivInt64Mod(5, -1, 7, Q, R);                 // (-2^64 + 5) / 7
+  if (Q <> -2635249153387078801) or (R <> -4) then Exit;
+
+  Int128DivInt64Mod(-7, 0, 3, Q, R);                 // (2^64 - 7) / 3
+  if (Q <> 6148914691236517203) or (R <> 0) then Exit;
+
+  // 回归：除数为负且有余数时，商与余数的符号
+  Int128DivInt64Mod(2, -323080978240164518, -8559795220924802745, Q, R);
+  if (Q <> 696254053614630954) or (R <> -1057143625431592356) then Exit;
+
+  Int128DivInt64Mod(-7, 0, -3, Q, R);                // (2^64 - 7) / -3
+  if (Q <> -6148914691236517203) or (R <> 0) then Exit;
+
+  Int128DivInt64Mod(7, 0, -3, Q, R);
+  if (Q <> -2) or (R <> 1) then Exit;
+
+  // 回归：除数为 MinInt64 时 -B 回绕，曾导致无限递归
+  Int128DivInt64Mod(0, 1, Low(Int64), Q, R);         // 2^64 / -2^63
+  if (Q <> -2) or (R <> 0) then Exit;
+
+  Int128DivInt64Mod(0, -1, Low(Int64), Q, R);        // -2^64 / -2^63
+  if (Q <> 2) or (R <> 0) then Exit;
+
+  Int128DivInt64Mod(1, 1, Low(Int64), Q, R);         // (2^64 + 1) / -2^63
+  if (Q <> -2) or (R <> 1) then Exit;
+
+  Int128DivInt64Mod(-1, 0, Low(Int64), Q, R);        // (2^64 - 1) / -2^63
+  if (Q <> -1) or (R <> High(Int64)) then Exit;
+
+  // 商放不进 Int64 时要抛异常；纯 Pascal 版抛 EIntOverflow，
+  // 走硬件除法的平台上抛何种异常由系统决定
+  EClass := DivRaise(0, 1, 2);                       // 2^64 / 2 = 2^63
+  if (EClass <> 'EIntOverflow') and (EClass <> 'EDivByZero') then Exit;
+
+  EClass := DivRaise(0, -1, 1);                      // -2^64 / 1
+  if (EClass <> 'EIntOverflow') and (EClass <> 'EDivByZero') then Exit;
+
+  EClass := DivRaise(-9, 0, -1);                     // (2^64 - 9) / -1
+  if (EClass <> 'EIntOverflow') and (EClass <> 'EDivByZero') then Exit;
+
+  EClass := DivRaise(Low(Int64), -1, -1);            // -2^63 / -1
+  if (EClass <> 'EIntOverflow') and (EClass <> 'EDivByZero') then Exit;
+
+  EClass := DivRaise(1, 0, 0);                       // 除零
+  if EClass <> 'EDivByZero' then Exit;
+
+  Result := True;
+end;
+
+function TestInt64NonNegativeMulMod: Boolean;
+var
+  R: Int64;
+begin
+  Result := False;
+
+  // 回归：乘数为 MinInt64 时 -A 回绕仍为 MinInt64，结果符号曾出错
+  R := Int64NonNegativeMulMod(Low(Int64), 3, 5);     // -3 * 2^63 mod 5
+  if R <> 1 then Exit;
+
+  R := Int64NonNegativeMulMod(3, Low(Int64), 5);
+  if R <> 1 then Exit;
+
+  R := Int64NonNegativeMulMod(Low(Int64), 5, 97);
+  if R <> 90 then Exit;
+
+  R := Int64NonNegativeMulMod(Low(Int64), -3, 7);    // 3 * 2^63 mod 7
+  if R <> 3 then Exit;
+
+  R := Int64NonNegativeMulMod(-3, Low(Int64), 7);
+  if R <> 3 then Exit;
+
+  R := Int64NonNegativeMulMod(Low(Int64), 3, 7);
+  if R <> 4 then Exit;
+
+  // 回归：两个乘数都是 MinInt64
+  R := Int64NonNegativeMulMod(Low(Int64), Low(Int64), 1000000007);   // 2^126 mod 1e9+7
+  if R <> 319908071 then Exit;
+
+  R := Int64NonNegativeMulMod(Low(Int64), Low(Int64), 97);
+  if R <> 33 then Exit;
+
+  // 积溢出 Int64 的普通大数
+  R := Int64NonNegativeMulMod(1234567890123456789, 8876543210987654321, 1000000007);
+  if R <> 15147751 then Exit;
+
+  R := Int64NonNegativeMulMod(-1234567890123456789, 8876543210987654321, 1000000007);
+  if R <> 984852256 then Exit;
+
+  Result := True;
+end;
+
+function TestInt64NonNegativeAddMod: Boolean;
+var
+  R: Int64;
+begin
+  Result := False;
+
+  // 回归：两加数均为负且和溢出时，结果可能等于 N 而不是 0
+  R := Int64NonNegativeAddMod(Low(Int64), -1, 3);    // (-2^63 - 1) mod 3
+  if R <> 0 then Exit;
+
+  R := Int64NonNegativeAddMod(Low(Int64), Low(Int64), 2);   // -2^64 mod 2
+  if R <> 0 then Exit;
+
+  R := Int64NonNegativeAddMod(Low(Int64), -8, 8);
+  if R <> 0 then Exit;
+
+  R := Int64NonNegativeAddMod(Low(Int64), -4, 7);
+  if R <> 2 then Exit;
+
+  R := Int64NonNegativeAddMod(Low(Int64), -3, 1000000007);
+  if R <> 708828000 then Exit;
+
+  // 和为正且溢出
+  R := Int64NonNegativeAddMod(High(Int64), 1, 5);
+  if R <> 3 then Exit;
+
+  Result := True;
+end;
+
+function TestMemoryToBinStrSep: Boolean;
+var
+  B: array[0..2] of Byte;
+  S: string;
+begin
+  Result := False;
+
+  // 回归：带分隔符时末字节后面曾多写一个空格，覆写了字符串隐藏的终止符
+  B[0] := $01; B[1] := $02; B[2] := $80;
+  S := MemoryToBinStr(@B[0], 3, True);
+  if S <> '00000001 00000010 10000000' then Exit;
+  if PChar(S)[Length(S)] <> #0 then Exit;      // 可见内容本来就对，错的是隐藏的终止符
+
+  if MemoryToBinStr(@B[0], 1, True) <> '00000001' then Exit;
+  if MemoryToBinStr(@B[0], 3, False) <> '000000010000001010000000' then Exit;
+  if MemoryToBinStr(@B[0], 0, True) <> '' then Exit;
+  if MemoryToBinStr(nil, 3, True) <> '' then Exit;
+
+  Result := True;
+end;
+
+function TestMemoryShiftZero: Boolean;
+var
+  A, B: array[0..7] of Byte;
+  I: Integer;
+begin
+  Result := False;
+
+  // 回归：移位位数为 0 时曾直接返回，独立的 BMem 没有被复制
+  for I := 0 to High(A) do
+    A[I] := $A5 or I;
+
+  FillChar(B, SizeOf(B), $FF);
+  MemoryShiftLeft(@A[0], @B[0], SizeOf(A), 0);
+  if not CompareMem(@A[0], @B[0], SizeOf(A)) then Exit;
+
+  FillChar(B, SizeOf(B), $FF);
+  MemoryShiftRight(@A[0], @B[0], SizeOf(A), 0);
+  if not CompareMem(@A[0], @B[0], SizeOf(A)) then Exit;
+
+  // BMem 为 nil 表示原地
+  MemoryShiftLeft(@A[0], nil, SizeOf(A), 0);
+  MemoryShiftRight(@A[0], nil, SizeOf(A), 0);
+  for I := 0 to High(A) do
+    if A[I] <> ($A5 or I) then Exit;
+
+  Result := True;
+end;
+
+function TestStreamToHex: Boolean;
+var
+  Buf: TBytes;
+  MS: TMemoryStream;
+  I, L: Integer;
+begin
+  Result := False;
+
+  // 分块读取后，长度跨多个块、结尾非整块、大小写都要正确
+  for I := 0 to 3 do
+  begin
+    case I of
+      0: L := 3;
+      1: L := 65536;
+      2: L := 65537;
+    else
+      L := 200 * 1024 + 7;
+    end;
+
+    SetLength(Buf, L);
+    CnRandomFillBytes(PAnsiChar(@Buf[0]), L);
+    MS := TMemoryStream.Create;
+    try
+      MS.WriteBuffer(Buf[0], L);
+      MS.Position := 5;                          // 当前位置不影响结果，内部从头转换
+      if StreamToHex(MS, True) <> DataToHex(@Buf[0], L, True) then Exit;
+      if StreamToHex(MS, False) <> DataToHex(@Buf[0], L, False) then Exit;
+    finally
+      MS.Free;
+    end;
+  end;
+
+  MS := TMemoryStream.Create;                    // 空流
+  try
+    if StreamToHex(MS) <> '' then Exit;
+  finally
+    MS.Free;
+  end;
+
+  if StreamToHex(nil) <> '' then Exit;
+
+  Result := True;
+end;
+
+function TestUIntHighBits: Boolean;
+var
+  I, V, R: Integer;
+begin
+  Result := False;
+
+  // 8 位穷举，期望值用逐次除 2 独立算出
+  for I := 0 to 255 do
+  begin
+    V := I;
+    R := -1;
+    while V > 0 do
+    begin
+      V := V div 2;
+      Inc(R);
+    end;
+    if GetUInt8HighBits(Byte(I)) <> R then Exit;
+  end;
+
+  // 16 位穷举
+  for I := 0 to 65535 do
+  begin
+    V := I;
+    R := -1;
+    while V > 0 do
+    begin
+      V := V div 2;
+      Inc(R);
+    end;
+    if GetUInt16HighBits(Word(I)) <> R then Exit;
+  end;
+
+  // 32 位、64 位：2 的幂及其加减 1
+  for I := 0 to 30 do
+  begin
+    if GetUInt32HighBits(Cardinal(1) shl I) <> I then Exit;
+    if GetUInt32HighBits((Cardinal(1) shl I) - 1) <> I - 1 then Exit;
+    if (I > 0) and (GetUInt32HighBits((Cardinal(1) shl I) + 1) <> I) then Exit; // 2^0 + 1 的最高位是 1
+  end;
+  if GetUInt32HighBits(Cardinal(1) shl 31) <> 31 then Exit;
+  if GetUInt32HighBits(Cardinal(-1)) <> 31 then Exit;
+
+  for I := 0 to 62 do
+  begin
+    if GetUInt64HighBits(TUInt64(1) shl I) <> I then Exit;
+    if GetUInt64HighBits((TUInt64(1) shl I) - 1) <> I - 1 then Exit;
+    if (I > 0) and (GetUInt64HighBits((TUInt64(1) shl I) + 1) <> I) then Exit;
+  end;
+  if GetUInt64HighBits(TUInt64(1) shl 63) <> 63 then Exit;
+  if GetUInt64HighBits(CN_MAX_TUINT64) <> 63 then Exit;
+
+  Result := True;
+end;
+
+function TestHexToAnsiStr: Boolean;
+var
+  Hex, S: AnsiString;
+  Buf: TBytes;
+  I: Integer;
+  Raised: Boolean;
+begin
+  Result := False;
+
+  // 含 #0 与 >= $80 的字节，解码结果不能被截断
+  Hex := '0010FF807f';
+  S := HexToAnsiStr(Hex);
+  if (Length(S) <> 5) or (S[1] <> #0) or (S[2] <> #$10) or (S[3] <> #$FF)
+    or (S[4] <> #$80) or (S[5] <> #$7F) then Exit;
+
+  if AnsiStrToHex(S, True) <> '0010FF807F' then Exit;
+  if HexToAnsiStr('') <> '' then Exit;
+
+  SetLength(Buf, 3000);
+  for I := 0 to High(Buf) do
+    Buf[I] := Byte(I * 7 + 3);
+  Hex := AnsiString(DataToHex(@Buf[0], Length(Buf)));
+  if AnsiStrToHex(HexToAnsiStr(Hex), True) <> Hex then Exit;
+
+  // 奇数长度、非法字符仍要抛异常
+  Raised := False;
+  try
+    S := HexToAnsiStr('123');
+  except
+    on E: ECnNativeException do Raised := True;
+  end;
+  if not Raised then Exit;
+
+  Raised := False;
+  try
+    S := HexToAnsiStr('12G4');
+  except
+    on E: ECnNativeException do Raised := True;
+  end;
+  if not Raised then Exit;
+
+  Result := True;
+end;
+
+var
+  KillerCmps: Integer;
+
+function KillerKeyCmp(P1, P2: Pointer; ElementByteSize: Integer): Integer;
+begin
+  Inc(KillerCmps);
+  if PInteger(P1)^ < PInteger(P2)^ then Result := -1
+  else if PInteger(P1)^ > PInteger(P2)^ then Result := 1
+  else Result := 0;
+end;
+
+function TestMemoryQuickSortKiller: Boolean;
+var
+  N, I, NextKey: Integer;
+  Sim, Key, A: array of Integer;
+
+  // 模拟 MemoryQuickSort 的枢轴选择过程：每个枢轴按被选中的先后取递减的键，没当过枢轴的键为 0。
+  // 快速排序阶段每次比较都是"元素 对 枢轴"，与这组键的结果完全一致，所以真实排序会走同样的路径。
+  // 模拟按"小区间递归、大区间循环"进行，自己不会深递归
+  procedure SimSort(L, R: Integer);
+  var
+    I, J, P, T: Integer;
+
+    function OracleCmp(X, Pv: Integer): Integer; // 未定键的一律小于枢轴
+    begin
+      if Key[Sim[X]] = 0 then Result := -1
+      else if Key[Sim[X]] > Key[Sim[Pv]] then Result := 1
+      else if Key[Sim[X]] < Key[Sim[Pv]] then Result := -1
+      else Result := 0;
+    end;
+
+  begin
+    while L < R do
+    begin
+      I := L;
+      J := R;
+      P := (L + R) shr 1;
+      if Key[Sim[P]] = 0 then
+      begin
+        Key[Sim[P]] := NextKey;
+        Dec(NextKey);
+      end;
+
+      repeat
+        while OracleCmp(I, P) < 0 do Inc(I);
+        while OracleCmp(J, P) > 0 do Dec(J);
+        if I <= J then
+        begin
+          T := Sim[I]; Sim[I] := Sim[J]; Sim[J] := T;
+          if P = I then P := J else if P = J then P := I;
+          Inc(I);
+          Dec(J);
+        end;
+      until I > J;
+
+      if (J - L) < (R - I) then
+      begin
+        if L < J then SimSort(L, J);
+        L := I;
+      end
+      else
+      begin
+        if I < R then SimSort(I, R);
+        R := J;
+      end;
+    end;
+  end;
+
+begin
+  Result := False;
+
+  // 回归：固定取中位作枢轴、只递归左半的写法在这组键上每次划分只切下一个元素，
+  // 递归深度 n-1、比较 n^2/2，两万元素在 256 KB 的栈上就溢出
+  N := 20000;
+  SetLength(Sim, N);
+  SetLength(Key, N);
+  for I := 0 to N - 1 do
+  begin
+    Sim[I] := I;
+    Key[I] := 0;
+  end;
+  NextKey := N;
+  SimSort(0, N - 1);
+
+  SetLength(A, N);
+  for I := 0 to N - 1 do
+    A[I] := Key[I];
+
+  KillerCmps := 0;
+  MemoryQuickSort(@A[0], SizeOf(Integer), N, KillerKeyCmp);
+
+  for I := 0 to N - 2 do
+    if A[I] > A[I + 1] then Exit;
+
+  // 划分层数超限后转堆排序，比较次数应是 O(n log n) 量级（实测约 109 万），
+  // 退化时是 n^2/2，即 2 亿
+  if KillerCmps > 200 * N then Exit;
+
+  Result := True;
+end;
+
+function TestHexToStream: Boolean;
+var
+  Buf: TBytes;
+  Back: TBytes;
+  Hex: string;
+  MS: TMemoryStream;
+  I, L, N: Integer;
+  Raised: Boolean;
+begin
+  Result := False;
+
+  // 回归：改为分块写入后，长度跨多个块、结尾非整块、单字节、空串都要正确
+  for N := 0 to 5 do
+  begin
+    case N of
+      0: L := 0;
+      1: L := 1;
+      2: L := 3;
+      3: L := 65536;
+      4: L := 65537;
+    else
+      L := 200 * 1024 + 7;
+    end;
+
+    SetLength(Buf, L);
+    for I := 0 to L - 1 do
+      Buf[I] := Byte(I * 31 + 7);
+    if L > 0 then
+      Hex := DataToHex(@Buf[0], L, Odd(N))
+    else
+      Hex := '';
+
+    MS := TMemoryStream.Create;
+    try
+      if HexToStream(Hex, MS) <> L then Exit;
+      if MS.Size <> L then Exit;
+      SetLength(Back, L);
+      if L > 0 then
+      begin
+        MS.Position := 0;
+        MS.ReadBuffer(Back[0], L);
+        if not CompareMem(@Buf[0], @Back[0], L) then Exit;
+      end;
+    finally
+      MS.Free;
+    end;
+  end;
+
+  // 小写十六进制也能解码；奇数长度、非法字符仍要抛异常
+  MS := TMemoryStream.Create;
+  try
+    if (HexToStream('00ff10', MS) <> 3) or (MS.Size <> 3) then Exit;
+  finally
+    MS.Free;
+  end;
+
+  Raised := False;
+  MS := TMemoryStream.Create;
+  try
+    try
+      HexToStream('123', MS);
+    except
+      on E: ECnNativeException do Raised := True;
+    end;
+  finally
+    MS.Free;
+  end;
+  if not Raised then Exit;
+
+  Raised := False;
+  MS := TMemoryStream.Create;
+  try
+    try
+      HexToStream('12G4', MS);
+    except
+      on E: ECnNativeException do Raised := True;
+    end;
+  finally
+    MS.Free;
+  end;
+  if not Raised then Exit;
+
+  Result := True;
+end;
+
 // =========================== Constant Time ===================================
 
 function TestConstTimeSwap: Boolean;
@@ -3424,6 +3984,16 @@ begin
   A64 := $2A64C05397B3C10D; B64 := $9C34A79E5B0F2180;
   Result := (not ConstTimeEqual8(A8, B8)) and (not ConstTimeEqual16(A16, B16))
     and (not ConstTimeEqual32(A32, B32)) and (not ConstTimeEqual64(A64, B64));
+
+  if not Result then Exit;
+
+  // 仅最高位或最低位不同，以及全 0、全 1
+  Result := ConstTimeEqual16(0, 0) and ConstTimeEqual16($FFFF, $FFFF)
+    and (not ConstTimeEqual16($8000, 0)) and (not ConstTimeEqual16(1, 0))
+    and ConstTimeEqual32(0, 0) and ConstTimeEqual32($FFFFFFFF, $FFFFFFFF)
+    and (not ConstTimeEqual32($80000000, 0)) and (not ConstTimeEqual32(1, 0))
+    and ConstTimeEqual64(0, 0) and ConstTimeEqual64($FFFFFFFFFFFFFFFF, $FFFFFFFFFFFFFFFF)
+    and (not ConstTimeEqual64($8000000000000000, 0)) and (not ConstTimeEqual64(1, 0));
 end;
 
 function TestConstTimeExpandBool: Boolean;

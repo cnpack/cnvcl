@@ -41,7 +41,14 @@ unit CnNative;
 * 开发平台：PWin2000 + Delphi 5.0
 * 兼容测试：PWin9X/2000/XP + Delphi 5/6/7 XE 2
 * 本 地 化：该单元中的字符串均符合本地化处理方式
-* 修改记录：2026.10.24 V2.5
+* 修改记录：2027.01.01 V2.6
+*               修正 ConstTimeEqual16/32/64 因短路求值不再恒定时间、IsUInt32MulOverflow 返回值相反、
+*               Int128DivInt64Mod 与 Int64NonNegativeMulMod/AddMod 的多处边界错误
+*               修正 MemoryToBinStr 加分隔符时覆写字符串终止符、MemoryShiftLeft/Right 移位位数为 0 时
+*               不复制到目标的问题；GetUInt64/32/16/8HighBits 改为二分，StreamToHex、HexToStream 改为分块
+*               读写，HexToAnsiStr 改为直接解码
+*               MemoryQuickSort 改为小区间递归并在划分层数超限时转堆排序，对抗输入下不再栈溢出
+*           2026.10.24 V2.5
 *               修正 GetUInt64LowBits 缺 64 位转型导致高位返回错值的问题
 *           2023.08.14 V2.4
 *               补上几个时间固定的函数并改名
@@ -2807,8 +2814,15 @@ var
   I, L, N, LB, RB: Integer;
   PF, PT: PByteArray;
 begin
-  if (AMem = nil) or (MemByteLen <= 0) or (BitCount = 0) then
+  if (AMem = nil) or (MemByteLen <= 0) then
     Exit;
+
+  if BitCount = 0 then // 不移位也得把内容复制过去，目标未必是原地
+  begin
+    if (BMem <> nil) and (BMem <> AMem) then
+      Move(AMem^, BMem^, MemByteLen);
+    Exit;
+  end;
 
   if BitCount < 0 then
   begin
@@ -2870,8 +2884,15 @@ var
   I, L, N, LB, RB: Integer;
   PF, PT: PByteArray;
 begin
-  if (AMem = nil) or (MemByteLen <= 0) or (BitCount = 0) then
+  if (AMem = nil) or (MemByteLen <= 0) then
     Exit;
+
+  if BitCount = 0 then // 同 ShiftLeft
+  begin
+    if (BMem <> nil) and (BMem <> AMem) then
+      Move(AMem^, BMem^, MemByteLen);
+    Exit;
+  end;
 
   if BitCount < 0 then
   begin
@@ -3085,7 +3106,9 @@ begin
     FillAByteToBuf(P^[J], B);
     if Sep then
     begin
-      B[8] := ' ';
+      if J < MemByteLen - 1 then // 末字节后面不再加分隔符，否则会覆写字符串隐藏的终止符
+        B[8] := ' ';
+
       Inc(B, 9);
     end
     else
@@ -3214,12 +3237,63 @@ begin
   end;
 end;
 
-procedure InternalQuickSort(Mem: Pointer; L, R: Integer; ElementByteSize: Integer;
+// 堆排序，给快速排序兜底用：划分层数超限时改用它，最坏情况下也保持 O(n log n)，且不递归
+procedure InternalHeapSort(Mem: Pointer; L, R: Integer; ElementByteSize: Integer;
   CompareProc: TCnMemSortCompareProc);
+var
+  I, Last: Integer;
+
+  function Elem(Index: Integer): Pointer; // Index 是相对 L 的序号
+  begin
+    Result := Pointer(TCnIntAddress(Mem) + (L + Index) * ElementByteSize);
+  end;
+
+  procedure SiftDown(Parent, Limit: Integer); // 在 0..Limit 范围内把 Parent 往下调整
+  var
+    Child: Integer;
+  begin
+    while Parent * 2 + 1 <= Limit do
+    begin
+      Child := Parent * 2 + 1; // 左孩子
+      if (Child < Limit) and (CompareProc(Elem(Child), Elem(Child + 1), ElementByteSize) < 0) then
+        Inc(Child); // 两个孩子中取大的
+
+      if CompareProc(Elem(Parent), Elem(Child), ElementByteSize) >= 0 then
+        Break;
+
+      MemorySwap(Elem(Parent), Elem(Child), ElementByteSize);
+      Parent := Child;
+    end;
+  end;
+
+begin
+  // 建大顶堆：从最后一个非叶结点起逐个往下调整
+  for I := (R - L - 1) div 2 downto 0 do
+    SiftDown(I, R - L);
+
+  // 堆顶依次换到末尾，剩下的再调整成堆
+  for Last := R - L downto 1 do
+  begin
+    MemorySwap(Elem(0), Elem(Last), ElementByteSize);
+    SiftDown(0, Last - 1);
+  end;
+end;
+
+// DepthLimit 是还允许的划分层数，用完说明枢轴老选得差，转堆排序
+procedure InternalQuickSort(Mem: Pointer; L, R: Integer; ElementByteSize: Integer;
+  CompareProc: TCnMemSortCompareProc; DepthLimit: Integer);
 var
   I, J, P: Integer;
 begin
-  repeat
+  while L < R do
+  begin
+    if DepthLimit <= 0 then
+    begin
+      InternalHeapSort(Mem, L, R, ElementByteSize, CompareProc);
+      Exit;
+    end;
+
+    Dec(DepthLimit);
     I := L;
     J := R;
     P := (L + R) shr 1;
@@ -3245,10 +3319,20 @@ begin
       end;
     until I > J;
 
-    if L < J then
-      InternalQuickSort(Mem, L, J, ElementByteSize, CompareProc);
-    L := I;
-  until I >= R;
+    // 小区间递归、大区间留在循环里接着分：递归深度只随小区间增长，最多 O(log n)，不会耗尽栈
+    if (J - L) < (R - I) then
+    begin
+      if L < J then
+        InternalQuickSort(Mem, L, J, ElementByteSize, CompareProc, DepthLimit);
+      L := I;
+    end
+    else
+    begin
+      if I < R then
+        InternalQuickSort(Mem, I, R, ElementByteSize, CompareProc, DepthLimit);
+      R := J;
+    end;
+  end;
 end;
 
 function DefaultCompareProc(P1, P2: Pointer; ElementByteSize: Integer): Integer;
@@ -3258,13 +3342,17 @@ end;
 
 procedure MemoryQuickSort(Mem: Pointer; ElementByteSize: Integer;
   ElementCount: Integer; CompareProc: TCnMemSortCompareProc);
+var
+  DepthLimit: Integer;
 begin
   if (Mem <> nil) and (ElementCount > 0) and (ElementByteSize > 0) then
   begin
-    if Assigned(CompareProc) then
-      InternalQuickSort(Mem, 0, ElementCount - 1, ElementByteSize, CompareProc)
-    else
-      InternalQuickSort(Mem, 0, ElementCount - 1, ElementByteSize, DefaultCompareProc);
+    if not Assigned(CompareProc) then
+      CompareProc := DefaultCompareProc;
+
+    // 允许的划分层数取元素个数的二进制位数的两倍，均衡划分下用不到一半
+    DepthLimit := 2 * GetUInt32HighBits(Cardinal(ElementCount));
+    InternalQuickSort(Mem, 0, ElementCount - 1, ElementByteSize, CompareProc, DepthLimit);
   end;
 end;
 
@@ -3577,19 +3665,15 @@ end;
 
 function HexToAnsiStr(const Hex: AnsiString): AnsiString;
 var
-  I, L: Integer;
-  S: string;
+  L: Integer;
 begin
   L := Length(Hex);
   if (L mod 2) <> 0 then
     raise ECnNativeException.CreateFmt(SCnErrorLengthNotHexAnsi, [L]);
 
   SetLength(Result, L div 2);
-  for I := 1 to L div 2 do
-  begin
-    S := string(Copy(Hex, I * 2 - 1, 2));
-    Result[I] := AnsiChar(Chr(HexToInt(S)));
-  end;
+  if L > 0 then // 逐字节 Copy 再转 string 再解码要慢好几倍，直接按指针解码到结果里
+    HexToData(string(Hex), @Result[1]);
 end;
 
 function AnsiStrToHex(const Data: AnsiString; UseUpperCase: Boolean): AnsiString;
@@ -3677,9 +3761,12 @@ begin
 end;
 
 function StreamToHex(Stream: TStream; UseUpperCase: Boolean): string;
+const
+  BufSize = 64 * 1024;
 var
-  B: Byte;
-  I: Integer;
+  Buf: TBytes;
+  S: string;
+  I, L, N: Integer;
 begin
   Result := '';
   if Stream = nil then
@@ -3688,47 +3775,60 @@ begin
   if Stream.Size > 0 then
   begin
     Stream.Position := 0;
-    SetLength(Result, Stream.Size * 2);
+    L := Stream.Size * 2;
+    SetLength(Result, L);
+    SetLength(Buf, BufSize);
     I := 1;
-    if UseUpperCase then
+
+    // 分块读取。逐字节 Read 在 TFileStream 上每读一个字节都要进一次系统调用，慢几百倍；
+    // 不按"读满一块"结束，因为流的 Read 允许返回不足请求数的字节
+    while I <= L do
     begin
-      while Stream.Read(B, 1) = 1 do
-      begin
-        Result[I] := HiDigits[(B shr 4) and $0F];
-        Inc(I);
-        Result[I] := HiDigits[B and $0F];
-        Inc(I);
-      end;
-    end
-    else
-    begin
-      while Stream.Read(B, 1) = 1 do
-      begin
-        Result[I] := LoDigits[(B shr 4) and $0F];
-        Inc(I);
-        Result[I] := LoDigits[B and $0F];
-        Inc(I);
-      end;
+      N := Stream.Read(Buf[0], BufSize);
+      if N <= 0 then
+        Break;
+
+      if N * 2 > L - I + 1 then // 读到的比 Size 多，放不下的部分丢弃
+        N := (L - I + 1) div 2;
+
+      S := DataToHex(@Buf[0], N, UseUpperCase);
+      Move(S[1], Result[I], Length(S) * SizeOf(Char));
+      Inc(I, Length(S));
     end;
   end;
 end;
 
 function HexToStream(const Hex: string; Stream: TStream): Integer;
+const
+  BufSize = 64 * 1024;
 var
-  I, L: Integer;
+  Buf: TBytes;
   H: PChar;
-  B: Byte;
+  I, L, M, N: Integer;
 begin
   Result := 0;
   L := Length(Hex);
   if (L mod 2) <> 0 then
     raise ECnNativeException.CreateFmt(SCnErrorLengthNotHex, [L]);
 
+  if L = 0 then
+    Exit;
+
+  // 分块解码后整块写入。逐字节 Write 在 TFileStream 上每写一个字节都要进一次系统调用，极慢
+  SetLength(Buf, BufSize);
   H := PChar(Hex);
-  for I := 1 to L div 2 do
+  I := 0;
+  while I < L div 2 do
   begin
-    B := Byte(HexToInt(@H[(I - 1) * 2], 2));
-    Inc(Result, Stream.Write(B, 1));
+    N := L div 2 - I;
+    if N > BufSize then
+      N := BufSize;
+
+    for M := 0 to N - 1 do
+      Buf[M] := Byte(HexToInt(@H[(I + M) * 2], 2));
+
+    Inc(Result, Stream.Write(Buf[0], N));
+    Inc(I, N);
   end;
 end;
 
@@ -4200,22 +4300,45 @@ begin
   Result := Boolean(R);   // 只有全 1 才是 1
 end;
 
+// 16/32/64 位不能拆成两个小的 Equal 相与：短路求值会让高半部分不等时直接跳过低半部分的比较，
+// 时间随从高字节起有几个 8 位块相等而变化。这里和 Equal8 一样直接对整个宽度折叠，全程无跳转。
 function ConstTimeEqual16(A, B: Word): Boolean;
+var
+  R: Word;
 begin
-  Result := ConstTimeEqual8(Byte(A shr 8), Byte(B shr 8))
-    and ConstTimeEqual8(Byte(A and $FF), Byte(B and $FF));
+  R := not (A xor B);     // 异或后求反，相等时全 1
+  R := R and (R shr 8);   // 以下一半一半地与
+  R := R and (R shr 4);
+  R := R and (R shr 2);
+  R := R and (R shr 1);   // 最后结果就是 0 或 1
+  Result := Boolean(R);   // 只有全 1 才是 1
 end;
 
 function ConstTimeEqual32(A, B: Cardinal): Boolean;
+var
+  R: Cardinal;
 begin
-  Result := ConstTimeEqual16(Word(A shr 16), Word(B shr 16))
-    and ConstTimeEqual16(Word(A and $FFFF), Word(B and $FFFF));
+  R := not (A xor B);     // 异或后求反，相等时全 1
+  R := R and (R shr 16);  // 以下一半一半地与
+  R := R and (R shr 8);
+  R := R and (R shr 4);
+  R := R and (R shr 2);
+  R := R and (R shr 1);   // 最后结果就是 0 或 1
+  Result := Boolean(R);   // 只有全 1 才是 1
 end;
 
 function ConstTimeEqual64(A, B: TUInt64): Boolean;
+var
+  R: TUInt64;
 begin
-  Result := ConstTimeEqual32(Cardinal(A shr 32), Cardinal(B shr 32))
-    and ConstTimeEqual32(Cardinal(A and $FFFFFFFF), Cardinal(B and $FFFFFFFF));
+  R := not (A xor B);     // 异或后求反，相等时全 1
+  R := R and (R shr 32);  // 以下一半一半地与
+  R := R and (R shr 16);
+  R := R and (R shr 8);
+  R := R and (R shr 4);
+  R := R and (R shr 2);
+  R := R and (R shr 1);   // 最后结果就是 0 或 1
+  Result := Boolean(R);   // 只有全 1 才是 1
 end;
 
 function ConstTimeCompareMem(P1, P2: Pointer; ByteLength: Integer): Boolean;
@@ -4533,58 +4656,64 @@ end;
 procedure Int128DivInt64Mod(ALo, AHi: Int64; B: Int64; var DivRes, ModRes: Int64);
 var
   C: Integer;
+  NegA, NegB: Boolean;
+  ULo, UHi, UB, UQ, UR: TUInt64;
 begin
   if B = 0 then
     raise EDivByZero.Create(SDivByZero);
 
-  if (AHi = 0) or (AHi = $FFFFFFFFFFFFFFFF) then // 高 64 位为 0 的正值或负值
+  // 被除数本身放得进 Int64 时直接除。注意 ALo 要按无符号看，高 64 位为 0 只说明值非负，
+  // 并不代表 ALo 作为 Int64 也非负，所以还得看 ALo 自己的符号
+  if ((AHi = 0) and (ALo >= 0)) or ((AHi = -1) and (ALo < 0)) then
   begin
+    // 商放不进 Int64 的只有 MinInt64 / -1，关闭溢出检查时部分平台的 div 不抛异常而直接回绕，得显式判断
+    if (ALo = Low(Int64)) and (B = -1) then
+      raise EIntOverflow.Create(SIntOverflow);
+
     DivRes := ALo div B;
     ModRes := ALo mod B;
+    Exit;
+  end;
+
+  // 其余情况先取绝对值按无符号相除，最后按截断除法的规则定商和余数的符号
+  NegA := AHi < 0;
+  NegB := B < 0;
+
+  ULo := TUInt64(ALo);
+  UHi := TUInt64(AHi);
+  if NegA then
+  begin
+    // AHi, ALo 求反加 1，以得到正值
+    ULo := not ULo;
+    UHi := not UHi;
+    UInt64Add(ULo, ULo, 1, C);
+    if C > 0 then
+      UHi := UHi + 1;
+  end;
+
+  if NegB then
+  begin
+    UB := not TUInt64(B); // 对 MinInt64 取负会回绕，按位算正好得到 2^63
+    UB := UB + 1;
   end
   else
-  begin
-    if B < 0 then // 除数是负数
-    begin
-      Int128DivInt64Mod(ALo, AHi, -B, DivRes, ModRes);
-      DivRes := -DivRes;
-      Exit;
-    end;
+    UB := TUInt64(B);
 
-    if AHi < 0 then // 被除数是负数
-    begin
-      // AHi, ALo 求反加 1，以得到正值
-      AHi := not AHi;
-      ALo := not ALo;
-{$IFDEF SUPPORT_UINT64}
-      UInt64Add(UInt64(ALo), UInt64(ALo), 1, C);
-{$ELSE}
-      UInt64Add(ALo, ALo, 1, C);
-{$ENDIF}
-      if C > 0 then
-        AHi := AHi + C;
+  // 商放不进 64 位时此处抛溢出异常
+  UInt128DivUInt64Mod(ULo, UHi, UB, UQ, UR);
 
-      // 被除数转正了
-      Int128DivInt64Mod(ALo, AHi, B, DivRes, ModRes);
+  // 商恰为 2^63 时只有负结果放得进 Int64
+  C := UInt64Compare(UQ, TUInt64(CN_MIN_INT64));
+  if (C > 0) or ((C = 0) and (NegA = NegB)) then
+    raise EIntOverflow.Create(SIntOverflow);
 
-      // 结果再调整
-      if ModRes = 0 then
-        DivRes := -DivRes
-      else
-      begin
-        DivRes := -DivRes - 1;
-        ModRes := B - ModRes;
-      end;
-      Exit;
-    end;
-
-    // 全正后，按无符号来除
-{$IFDEF SUPPORT_UINT64}
-    UInt128DivUInt64Mod(TUInt64(ALo), TUInt64(AHi), TUInt64(B), TUInt64(DivRes), TUInt64(ModRes));
-{$ELSE}
-    UInt128DivUInt64Mod(ALo, AHi, B, DivRes, ModRes);
-{$ENDIF}
-  end;
+  // 两数符号相异时商为负，余数的符号跟随被除数
+  DivRes := Int64(UQ);
+  if NegA <> NegB then
+    DivRes := -DivRes;
+  ModRes := Int64(UR);
+  if NegA then
+    ModRes := -ModRes;
 end;
 
 {$ENDIF}
@@ -5195,77 +5324,105 @@ end;
 // 返回 UInt64 的是 1 的最高二进制位是第几位，最低位是 0，如果没有 1，返回 -1
 function GetUInt64HighBits(B: TUInt64): Integer;
 var
-  I: Integer;
+  Hi: Cardinal;
 begin
-  Result := -1;
-  if B = 0 then
-    Exit;
-
-  for I := 63 downto 0 do
-  begin
-    if (B and (TUInt64(1) shl I)) <> 0 then // 这里必须加 TUInt64 强制转换，否则会得出 8 的最高二进制位为 35 的错误结果
-    begin
-      Result := I;
-      Break;
-    end;
-  end;
+  // 先看高 32 位，再交给 32 位版二分。自高位逐位试探在高位全 0 时要转几十圈；
+  // 32 位平台上对 64 位值反复移位也慢，折半放在 32 位里做
+  Hi := Cardinal(B shr 32);
+  if Hi <> 0 then
+    Result := 32 + GetUInt32HighBits(Hi)
+  else
+    Result := GetUInt32HighBits(Cardinal(B));
 end;
 
 // 返回 Cardinal 的是 1 的最高二进制位是第几位，最低位是 0，如果没有 1，返回 -1
 function GetUInt32HighBits(B: Cardinal): Integer;
-var
-  I: Integer;
 begin
   Result := -1;
   if B = 0 then
     Exit;
 
-  for I := 31 downto 0 do
+  Result := 0;
+  if (B shr 16) <> 0 then
   begin
-    if (B and (1 shl I)) <> 0 then
-    begin
-      Result := I;
-      Break;
-    end;
+    Result := 16;
+    B := B shr 16;
   end;
+
+  if (B shr 8) <> 0 then
+  begin
+    Result := Result + 8;
+    B := B shr 8;
+  end;
+
+  if (B shr 4) <> 0 then
+  begin
+    Result := Result + 4;
+    B := B shr 4;
+  end;
+
+  if (B shr 2) <> 0 then
+  begin
+    Result := Result + 2;
+    B := B shr 2;
+  end;
+
+  if (B shr 1) <> 0 then
+    Result := Result + 1;
 end;
 
 // 返回 Word 的是 1 的最高二进制位是第几位，最低位是 0，如果没有 1，返回 -1
 function GetUInt16HighBits(B: Word): Integer;
-var
-  I: Integer;
 begin
   Result := -1;
   if B = 0 then
     Exit;
 
-  for I := 15 downto 0 do
+  Result := 0;
+  if (B shr 8) <> 0 then
   begin
-    if (B and (1 shl I)) <> 0 then
-    begin
-      Result := I;
-      Break;
-    end;
+    Result := 8;
+    B := B shr 8;
   end;
+
+  if (B shr 4) <> 0 then
+  begin
+    Result := Result + 4;
+    B := B shr 4;
+  end;
+
+  if (B shr 2) <> 0 then
+  begin
+    Result := Result + 2;
+    B := B shr 2;
+  end;
+
+  if (B shr 1) <> 0 then
+    Result := Result + 1;
 end;
 
 // 返回 Byte 的是 1 的最高二进制位是第几位，最低位是 0，如果没有 1，返回 -1
 function GetUInt8HighBits(B: Byte): Integer;
-var
-  I: Integer;
 begin
   Result := -1;
   if B = 0 then
     Exit;
 
-  for I := 7 downto 0 do
+  Result := 0;
+  if (B shr 4) <> 0 then
   begin
-    if (B and (1 shl I)) <> 0 then
-    begin
-      Result := I;
-      Break;
-    end;
+    Result := 4;
+    B := B shr 4;
   end;
+
+  if (B shr 2) <> 0 then
+  begin
+    Result := Result + 2;
+    B := B shr 2;
+  end;
+
+  if (B shr 1) <> 0 then
+    Result := Result + 1;
 end;
 
 // 返回 64 位整数去掉高位 0 后剩下的位长度，如果没有 1，返回 0
@@ -5613,7 +5770,7 @@ var
   T: TUInt64;
 begin
   T := TUInt64(A) * TUInt64(B);
-  Result := (T = Cardinal(T));
+  Result := (T <> Cardinal(T)); // 积的高 32 位非 0 即溢出，截断后必然不等于积本身
 end;
 
 // 判断两个 32 位无符号整数相乘是否溢出 64 位有符号整数，如未溢出也即返回 False 时，R 中直接返回结果
@@ -5682,6 +5839,8 @@ begin
 {$ELSE}
       Result := N - UInt64NonNegativeAddMod(-A, -B, N);
 {$ENDIF}
+      if Result = N then // 和恰为 N 的整倍数时上面得到 N，要归零
+        Result := 0;
     end;
   end
   else // 不溢出，直接加起来求余
@@ -5718,6 +5877,8 @@ end;
 function Int64NonNegativeMulMod(A, B, N: Int64): Int64;
 var
   Neg: Boolean;
+  T: Int64;
+  UB: TUInt64;
 begin
   if N <= 0 then
     raise EDivByZero.Create(SDivByZero);
@@ -5736,6 +5897,15 @@ begin
   if (A = 0) or (B = 0) then
     Exit;
 
+  // 取负会回绕的 MinInt64 只能放在乘数 B 上，下面把 B 当无符号数逐位处理，它恰好就是 2^63；
+  // 而加数 A 随后要真的取负，所以 MinInt64 不能留在 A 上
+  if A = Low(Int64) then
+  begin
+    T := A;
+    A := B;
+    B := T;
+  end;
+
   Neg := False;
   if (A < 0) and (B > 0) then
   begin
@@ -5753,16 +5923,22 @@ begin
     B := -B;
   end;
 
+  // 两个乘数都是 MinInt64 时交换无济于事，上面取负也仍回绕为 MinInt64，
+  // 此处它的补码恰是绝对值 2^63，按无符号数约减一下
+  if A = Low(Int64) then
+    A := Int64(UInt64Mod(TUInt64(A), TUInt64(N)));
+
   // 移位循环算，相加与加倍均用非负加法取模函数完成，不能用传统算法里
   // A := A shl 1 后大于 N 再 mod N 的写法，模数大于 2^62 或乘数绝对值
   // 大于等于 2^62 时左移会溢出变负
-  while B <> 0 do
+  UB := TUInt64(B); // 转成无符号数逐位取，B 为 MinInt64 时即为 2^63
+  while UB <> 0 do
   begin
-    if (B and 1) <> 0 then
+    if (UB and 1) <> 0 then
       Result := Int64NonNegativeAddMod(Result, A, N);
 
     A := Int64NonNegativeAddMod(A, A, N);
-    B := B shr 1;
+    UB := UB shr 1;
   end;
 
   // 结果为 0 时直接保持，避免 N - 0 误得 N
