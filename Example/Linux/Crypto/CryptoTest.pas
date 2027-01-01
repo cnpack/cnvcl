@@ -971,6 +971,8 @@ function Test448KeyExchangeSmallOrderPoint: Boolean;
 
 function TestPaillier1: Boolean;
 function TestPaillier2: Boolean;
+function TestPaillierValidation: Boolean;
+function TestPaillierInt64Validation: Boolean;
 
 // ============================= SecretSharing =================================
 
@@ -979,6 +981,9 @@ function TestSecretSharingInt64Shamir: Boolean;
 function TestSecretSharingFeldmanVss: Boolean;
 function TestSecretSharingShamirEvenShares: Boolean;
 function TestSecretSharingShamirInvalidShares: Boolean;
+function TestSecretSharingShamirValidation: Boolean;
+function TestSecretSharingFeldmanValidation: Boolean;
+function TestSecretSharingInt64FeldmanValidation: Boolean;
 
 // ================================ OTS ========================================
 
@@ -3021,6 +3026,8 @@ begin
 
   MyAssert(TestPaillier1, 'TestPaillier1');
   MyAssert(TestPaillier2, 'TestPaillier2');
+  MyAssert(TestPaillierValidation, 'TestPaillierValidation');
+  MyAssert(TestPaillierInt64Validation, 'TestPaillierInt64Validation');
 
 // ============================= SecretSharing =================================
 
@@ -3029,6 +3036,9 @@ begin
   MyAssert(TestSecretSharingFeldmanVss, 'TestSecretSharingFeldmanVss');
   MyAssert(TestSecretSharingShamirEvenShares, 'TestSecretSharingShamirEvenShares');
   MyAssert(TestSecretSharingShamirInvalidShares, 'TestSecretSharingShamirInvalidShares');
+  MyAssert(TestSecretSharingShamirValidation, 'TestSecretSharingShamirValidation');
+  MyAssert(TestSecretSharingFeldmanValidation, 'TestSecretSharingFeldmanValidation');
+  MyAssert(TestSecretSharingInt64FeldmanValidation, 'TestSecretSharingInt64FeldmanValidation');
 
 // ================================ OTS ========================================
 
@@ -38044,6 +38054,307 @@ begin
   end;
 end;
 
+function TestPaillierValidation: Boolean;
+var
+  Priv, Priv2: TCnPaillierPrivateKey;
+  Pub, Pub2: TCnPaillierPublicKey;
+  Data, EnData, OutData, Tmp: TCnBigNumber;
+begin
+  Result := False;
+  Priv := TCnPaillierPrivateKey.Create;
+  Pub := TCnPaillierPublicKey.Create;
+  Priv2 := TCnPaillierPrivateKey.Create;
+  Pub2 := TCnPaillierPublicKey.Create;
+  Data := TCnBigNumber.Create;
+  EnData := TCnBigNumber.Create;
+  OutData := TCnBigNumber.Create;
+  Tmp := TCnBigNumber.Create;
+  try
+    // 生成密钥及新校验函数
+    if not CnGeneratePaillierKeys(Priv, Pub, 128) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_OK then Exit;
+    if not CnPaillierValidatePublicKey(Pub) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_OK then Exit;
+    if not CnPaillierValidatePrivateKey(Priv, Pub) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_OK then Exit;
+
+    // 非法公钥：G=1、G=N、N2 不一致、N 为偶数
+    Pub2.Assign(Pub);
+    Pub2.G.SetOne;
+    if CnPaillierValidatePublicKey(Pub2) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+    Data.SetInt64(5);
+    if CnPaillierEncrypt(Pub2, Data, EnData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+    Pub2.Assign(Pub);
+    BigNumberCopy(Pub2.G, Pub2.N);
+    if CnPaillierValidatePublicKey(Pub2) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+    Pub2.Assign(Pub);
+    Pub2.N2.AddWord(1);
+    if CnPaillierValidatePublicKey(Pub2) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+    Pub2.Assign(Pub);
+    Pub2.N.SetWord(4);
+    if CnPaillierValidatePublicKey(Pub2) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+    // 非法私钥：Mu/Lambda 错误，以及与公钥不匹配
+    Priv2.Assign(Priv);
+    Priv2.Mu.AddWord(1);
+    if CnPaillierValidatePrivateKey(Priv2, Pub) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+    Priv2.Assign(Priv);
+    Priv2.Lambda.AddWord(1);
+    if CnPaillierValidatePrivateKey(Priv2, Pub) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+    if not CnGeneratePaillierKeys(Priv2, Pub2, 128) then Exit;
+    if CnPaillierValidatePrivateKey(Priv, Pub2) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+    // 大数版加密输入域与空指针
+    Data.SetInt64(-5);
+    if CnPaillierEncrypt(Pub, Data, EnData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+    Data.SetZero;
+    if not CnPaillierEncrypt(Pub, Data, EnData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_OK then Exit;
+    if not CnPaillierDecrypt(Priv, Pub, EnData, OutData) then Exit;
+    if not OutData.IsZero then Exit;
+
+    BigNumberCopy(Data, Pub.N);
+    if CnPaillierEncrypt(Pub, Data, EnData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+    Data.SetInt64(1);
+    if CnPaillierEncrypt(nil, Data, EnData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+    if CnPaillierEncrypt(Pub, nil, EnData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+    // 合法加密及非法密文拒绝
+    Data.SetInt64(5);
+    if not CnPaillierEncrypt(Pub, Data, EnData) then Exit;
+    if not CnPaillierDecrypt(Priv, Pub, EnData, OutData) then Exit;
+    if not BigNumberEqual(OutData, Data) then Exit;
+
+    Tmp.SetZero;
+    if CnPaillierDecrypt(Priv, Pub, Tmp, OutData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+    BigNumberCopy(Tmp, EnData);
+    Tmp.Negate;
+    if CnPaillierDecrypt(Priv, Pub, Tmp, OutData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+    BigNumberAdd(Tmp, EnData, Pub.N2);
+    if CnPaillierDecrypt(Priv, Pub, Tmp, OutData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+    BigNumberCopy(Tmp, Pub.N);
+    if CnPaillierDecrypt(Priv, Pub, Tmp, OutData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+    BigNumberCopy(Tmp, Pub.N2);
+    if CnPaillierDecrypt(Priv, Pub, Tmp, OutData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+    BigNumberCopy(Tmp, Priv.P);
+    if CnPaillierDecrypt(Priv, Pub, Tmp, OutData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+    Tmp.SetOne;
+    if not CnPaillierDecrypt(Priv, Pub, Tmp, OutData) then Exit;
+    if not OutData.IsZero then Exit;
+    if CnGetLastError <> ECN_PAILLIER_OK then Exit;
+
+    if CnPaillierDecrypt(nil, Pub, EnData, OutData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+    if CnPaillierDecrypt(Priv, nil, EnData, OutData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+    if CnPaillierDecrypt(Priv, Pub, nil, OutData) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+    // 同态运算空参数校验
+    if CnPaillierAddPlain(OutData, Data, nil, Pub) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+    if CnPaillierAddCipher(OutData, EnData, nil, Pub) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+    if CnPaillierAddPlain(OutData, Data, Data, nil) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+    // 密钥生成失败时不破坏原密钥
+    Priv2.Assign(Priv);
+    Pub2.Assign(Pub);
+    if CnGeneratePaillierKeys(nil, Pub2, 128) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+    if CnGeneratePaillierKeys(Priv2, nil, 128) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+    if CnGeneratePaillierKeys(Priv2, Pub2, 127) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+    if not BigNumberEqual(Priv2.P, Priv.P) or not BigNumberEqual(Priv2.Q, Priv.Q) or
+      not BigNumberEqual(Priv2.Lambda, Priv.Lambda) or
+      not BigNumberEqual(Priv2.Mu, Priv.Mu) then Exit;
+    if not BigNumberEqual(Pub2.N, Pub.N) or not BigNumberEqual(Pub2.G, Pub.G) or
+      not BigNumberEqual(Pub2.N2, Pub.N2) then Exit;
+
+    Result := True;
+  finally
+    Tmp.Free;
+    OutData.Free;
+    EnData.Free;
+    Data.Free;
+    Pub2.Free;
+    Priv2.Free;
+    Pub.Free;
+    Priv.Free;
+  end;
+end;
+
+function TestPaillierInt64Validation: Boolean;
+var
+  Priv, Priv2: TCnInt64PaillierPrivateKey;
+  Pub, Pub2: TCnInt64PaillierPublicKey;
+  Data, C, C2, C3, R, DummyC: Int64;
+  I: Integer;
+begin
+  Result := False;
+
+  // 固定教学密钥 N=77, G=78, Lambda=30, Mu=18
+  Priv.P := 7;
+  Priv.Q := 11;
+  Priv.Lambda := 30;
+  Priv.Mu := 18;
+  Pub.N := 77;
+  Pub.G := 78;
+
+  // 正常往返与确定性随机数
+  if not CnInt64PaillierEncrypt(Pub, 5, C, 2) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_OK then Exit;
+  R := -1;
+  if not CnInt64PaillierDecrypt(Priv, Pub, C, R) then Exit;
+  if R <> 5 then Exit;
+  if not CnInt64PaillierEncrypt(Pub, 6, C2, 3) then Exit;
+  R := -1;
+  if not CnInt64PaillierDecrypt(Priv, Pub, CnInt64PaillierAddCipher(C, C2, Pub), R) then Exit;
+  if R <> 11 then Exit;
+  if CnInt64PaillierAddPlain(70, 10, Pub) <> 3 then Exit;
+
+  // 负数/越界明文与负 RandFactor 拒绝
+  if CnInt64PaillierEncrypt(Pub, -1, C) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+  if CnInt64PaillierEncrypt(Pub, -5, C) then Exit;
+  if CnInt64PaillierEncrypt(Pub, 77, C) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+  if CnInt64PaillierEncrypt(Pub, 5, C, -1) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+  // 非法公钥/私钥
+  Pub2 := Pub;
+  Pub2.G := 1;
+  if CnInt64PaillierEncrypt(Pub2, 1, C) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+  Pub2 := Pub;
+  Pub2.G := 0;
+  if CnInt64PaillierEncrypt(Pub2, 1, C) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+  Pub2 := Pub;
+  Pub2.N := 0;
+  if CnInt64PaillierEncrypt(Pub2, 1, C) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+  Pub2 := Pub;
+  Pub2.N := 78;
+  if CnInt64PaillierEncrypt(Pub2, 1, C) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+  Priv2 := Priv;
+  Priv2.Lambda := 0;
+  if CnInt64PaillierDecrypt(Priv2, Pub, C, R) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+  Priv2 := Priv;
+  Priv2.Mu := 0;
+  if CnInt64PaillierDecrypt(Priv2, Pub, C, R) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+  Priv2 := Priv;
+  Priv2.Mu := 77;
+  if CnInt64PaillierDecrypt(Priv2, Pub, C, R) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+  // 非法密文范围/整除校验
+  if CnInt64PaillierEncrypt(Pub, 5, C, 2) then ;
+  if CnInt64PaillierDecrypt(Priv, Pub, 0, R) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+  if CnInt64PaillierDecrypt(Priv, Pub, 77, R) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+  if CnInt64PaillierDecrypt(Priv, Pub, 154, R) then Exit;
+  if CnInt64PaillierDecrypt(Priv, Pub, 5929, R) then Exit;
+  if CnInt64PaillierDecrypt(Priv, Pub, C + 5929, R) then Exit;
+  if CnInt64PaillierDecrypt(Priv, Pub, -1, R) then Exit;
+  if CnInt64PaillierDecrypt(Priv, Pub, -2, R) then Exit;
+  if CnInt64PaillierDecrypt(Priv, Pub, 7, R) then Exit;
+  if CnInt64PaillierDecrypt(Priv, Pub, High(Int64), R) then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+  if not CnInt64PaillierDecrypt(Priv, Pub, 1, R) then Exit;
+  if R <> 0 then Exit;
+
+  // AddPlain/AddCipher 输入校验
+  if CnInt64PaillierAddPlain(-5, 2, Pub) <> 0 then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+  if CnInt64PaillierAddCipher(0, C, Pub) <> 0 then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+  if CnInt64PaillierAddCipher(C, C + 5929, Pub) <> 0 then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+  Pub2 := Pub;
+  Pub2.N := 0;
+  if CnInt64PaillierAddPlain(1, 2, Pub2) <> 0 then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_KEY then Exit;
+
+  // 密钥生成仍可用且参数一致
+  for I := 1 to 5 do
+  begin
+    if not CnGenerateInt64PaillierKeys(Priv2, Pub2) then Exit;
+    if CnGetLastError <> ECN_PAILLIER_OK then Exit;
+    if (Priv2.P <= 0) or (Priv2.Q <= 0) or (Priv2.P = Priv2.Q) then Exit;
+    if Pub2.N <> Int64(Priv2.P) * Int64(Priv2.Q) then Exit;
+    if Pub2.G <> Pub2.N + 1 then Exit;
+    if Priv2.Lambda <> CnInt64LeastCommonMultiple(Priv2.P - 1, Priv2.Q - 1) then Exit;
+    if Priv2.Mu = 0 then Exit;
+    if UInt64NonNegativeMulMod(Priv2.Mu, Priv2.Lambda, Pub2.N) <> 1 then Exit;
+  end;
+
+  // N^2 >= 2^63 时负密文位模式的合法往返与同态运算
+  Priv2.P := 65521;
+  Priv2.Q := 65519;
+  Pub2.N := Int64(65521) * 65519;
+  Pub2.G := Pub2.N + 1;
+  Priv2.Lambda := CnInt64LeastCommonMultiple(65520, 65518);
+  Priv2.Mu := CnInt64ModularInverse2(Priv2.Lambda, Pub2.N);
+  if Priv2.Mu = 0 then Exit;
+  Data := Int64(Pub2.N) - 2;
+  C := 0;
+  if not CnInt64PaillierEncrypt(Pub2, Data, C, 1) then Exit;
+  if C >= 0 then Exit;
+  R := -1;
+  if not CnInt64PaillierDecrypt(Priv2, Pub2, C, R) then Exit;
+  if R <> Data then Exit;
+  C2 := 0;
+  if not CnInt64PaillierEncrypt(Pub2, 1, C2, 1) then Exit;
+  C3 := CnInt64PaillierAddCipher(C, C2, Pub2);
+  R := -1;
+  if not CnInt64PaillierDecrypt(Priv2, Pub2, C3, R) then Exit;
+  if R <> Int64(Pub2.N) - 1 then Exit;
+  if CnInt64PaillierAddCipher(-1, C2, Pub2) <> 0 then Exit;
+  if CnGetLastError <> ECN_PAILLIER_INVALID_INPUT then Exit;
+
+  Result := True;
+end;
+
 // ============================= SecretSharing =================================
 
 function TestSecretSharingShamir: Boolean;
@@ -38394,6 +38705,278 @@ begin
     Y64.Free;
     X64.Free;
     Shares64.Free;
+  end;
+end;
+
+function TestSecretSharingShamirValidation: Boolean;
+var
+  S, P, R: TCnBigNumber;
+  Orders, Shares, X, Y: TCnBigNumberList;
+  S64, P64, R64: Int64;
+  Shares64, X64, Y64: TCnInt64List;
+begin
+  Result := False;
+
+  S := TCnBigNumber.Create;
+  P := TCnBigNumber.Create;
+  R := TCnBigNumber.Create;
+  Orders := TCnBigNumberList.Create;
+  Shares := TCnBigNumberList.Create;
+  X := TCnBigNumberList.Create;
+  Y := TCnBigNumberList.Create;
+  try
+    // 小素数 P=5 小于 ShareCount=6，必须拒绝
+    S.SetInt64(1);
+    P.SetWord(5);
+    if CnShamirSplit(S, 6, 3, Orders, Shares, P) then Exit;
+    if CnGetLastError <> ECN_SECRET_PRIME_ERROR then Exit;
+
+    // 合数模数重构必须拒绝
+    P.SetWord(15);
+    X.Add.SetWord(1); X.Add.SetWord(2); X.Add.SetWord(3);
+    Y.Add.SetWord(7); Y.Add.SetWord(9); Y.Add.SetWord(11);
+    if CnShamirReconstruct(P, X, Y, R) then Exit;
+    if CnGetLastError <> ECN_SECRET_PRIME_ERROR then Exit;
+
+    // nil 参数
+    if CnShamirSplit(nil, 3, 2, Orders, Shares, P) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+    if CnShamirSplit(S, 3, 2, nil, Shares, P) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+    if CnShamirReconstruct(nil, X, Y, R) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+
+    // 合法边界：P=5 > ShareCount=3，可正常拆分重构
+    P.SetWord(5);
+    if not CnShamirSplit(S, 3, 2, Orders, Shares, P) then Exit;
+    X.Clear; Y.Clear;
+    BigNumberCopy(X.Add, Orders[0]);
+    BigNumberCopy(Y.Add, Shares[0]);
+    BigNumberCopy(X.Add, Orders[1]);
+    BigNumberCopy(Y.Add, Shares[1]);
+    if not CnShamirReconstruct(P, X, Y, R) then Exit;
+    if not BigNumberEqual(R, S) then Exit;
+  finally
+    Y.Free; X.Free; Shares.Free; Orders.Free;
+    R.Free; P.Free; S.Free;
+  end;
+
+  Shares64 := TCnInt64List.Create;
+  X64 := TCnInt64List.Create;
+  Y64 := TCnInt64List.Create;
+  try
+    S64 := 1;
+    P64 := 5;
+    if CnInt64ShamirSplit(S64, 6, 3, Shares64, P64) then Exit;
+    if CnGetLastError <> ECN_SECRET_PRIME_ERROR then Exit;
+
+    X64.Add(1); X64.Add(2);
+    Y64.Add(7); Y64.Add(9);
+    if CnInt64ShamirReconstruct(15, X64, Y64, R64) then Exit;
+    if CnGetLastError <> ECN_SECRET_PRIME_ERROR then Exit;
+
+    if CnInt64ShamirSplit(S64, 3, 2, nil, P64) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+    if CnInt64ShamirReconstruct(15, nil, Y64, R64) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+
+    P64 := 5;
+    if not CnInt64ShamirSplit(S64, 3, 2, Shares64, P64) then Exit;
+    X64.Clear; Y64.Clear;
+    X64.Add(1); X64.Add(2);
+    Y64.Add(Shares64[0]); Y64.Add(Shares64[1]);
+    if not CnInt64ShamirReconstruct(P64, X64, Y64, R64) then Exit;
+    if R64 <> S64 then Exit;
+  finally
+    Y64.Free; X64.Free; Shares64.Free;
+  end;
+
+  Result := True;
+end;
+
+function TestSecretSharingFeldmanValidation: Boolean;
+var
+  P, G, S, Q, R, Tmp, O: TCnBigNumber;
+  Orders, Shares, Comms, X, Y: TCnBigNumberList;
+  I: Integer;
+begin
+  Result := False;
+
+  P := TCnBigNumber.Create;
+  G := TCnBigNumber.Create;
+  S := TCnBigNumber.Create;
+  Q := TCnBigNumber.Create;
+  R := TCnBigNumber.Create;
+  Tmp := TCnBigNumber.Create;
+  O := TCnBigNumber.Create;
+  Orders := TCnBigNumberList.Create;
+  Shares := TCnBigNumberList.Create;
+  Comms := TCnBigNumberList.Create;
+  X := TCnBigNumberList.Create;
+  Y := TCnBigNumberList.Create;
+  try
+    P.SetWord(23); G.SetWord(2); S.SetWord(5); Q.SetWord(11);
+
+    if not CnFeldmanVssSplit(S, 5, 3, Orders, Shares, Comms, P, G) then Exit;
+    if not CnFeldmanVssVerify(P, G, Orders[0], Shares[0], Comms) then Exit;
+    if CnGetLastError <> ECN_SECRET_OK then Exit;
+
+    // 篡改份额：合法范围内返回 False 且错误码为 FELDMAN_CHECKERROR
+    BigNumberCopy(Tmp, Shares[0]);
+    Tmp.AddWord(1);
+    if BigNumberCompare(Tmp, Q) >= 0 then
+      Tmp.SetZero;
+    if CnFeldmanVssVerify(P, G, Orders[0], Tmp, Comms) then Exit;
+    if CnGetLastError <> ECN_SECRET_FELDMAN_CHECKERROR then Exit;
+
+    // order=0、未约化 share+Q、空 Commitments 均拒绝
+    O.SetZero;
+    if CnFeldmanVssVerify(P, G, O, Shares[0], Comms) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+
+    BigNumberAdd(Tmp, Shares[0], Q);
+    if CnFeldmanVssVerify(P, G, Orders[0], Tmp, Comms) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+
+    Comms.Clear;
+    if CnFeldmanVssVerify(P, G, Orders[0], Shares[0], Comms) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+
+    // 少于门限份额重构必须拒绝
+    if not CnFeldmanVssSplit(S, 5, 3, Orders, Shares, Comms, P, G) then Exit;
+    X.Clear; Y.Clear;
+    X.Add.SetWord(1); BigNumberCopy(Y.Add, Shares[0]);
+    X.Add.SetWord(2); BigNumberCopy(Y.Add, Shares[1]);
+    if CnFeldmanVssReconstruct(P, G, X, Y, Comms, R, True) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+
+    // 正常 3 份重构
+    X.Clear; Y.Clear;
+    for I := 0 to 2 do
+    begin
+      X.Add.SetWord(I + 1);
+      BigNumberCopy(Y.Add, Shares[I]);
+    end;
+    if not CnFeldmanVssReconstruct(P, G, X, Y, Comms, R, True) then Exit;
+    if not BigNumberEqual(R, S) then Exit;
+
+    // 非法生成元/复合模数拒绝
+    G.SetOne;
+    if CnFeldmanVssSplit(S, 5, 3, Orders, Shares, Comms, P, G) then Exit;
+    if CnGetLastError <> ECN_SECRET_PRIME_ERROR then Exit;
+
+    BigNumberCopy(G, P);
+    G.SubWord(1);
+    if CnFeldmanVssSplit(S, 5, 3, Orders, Shares, Comms, P, G) then Exit;
+    if CnGetLastError <> ECN_SECRET_PRIME_ERROR then Exit;
+
+    G.SetWord(2);
+    P.SetWord(9); S.SetWord(2);
+    if CnFeldmanVssSplit(S, 5, 3, Orders, Shares, Comms, P, G) then Exit;
+    if CnGetLastError <> ECN_SECRET_PRIME_ERROR then Exit;
+
+    P.SetZero; S.SetWord(5); G.SetWord(2);
+    if CnFeldmanVssSplit(S, 5, 3, Orders, Shares, Comms, P, G) then Exit;
+    if CnGetLastError <> ECN_SECRET_PRIME_ERROR then Exit;
+
+    // nil 参数
+    P.SetWord(23);
+    G.SetWord(2);
+    if CnFeldmanVssVerify(nil, G, Orders[0], Shares[0], Comms) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+    if CnFeldmanVssReconstruct(P, G, nil, Y, Comms, R, True) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+  finally
+    Y.Free; X.Free; Comms.Free; Shares.Free; Orders.Free;
+    O.Free; Tmp.Free; R.Free; Q.Free; S.Free; G.Free; P.Free;
+  end;
+
+  Result := True;
+end;
+
+function TestSecretSharingInt64FeldmanValidation: Boolean;
+var
+  P64, G64, R64: Int64;
+  Shares64, Comms64, X64, Y64: TCnInt64List;
+  Tamper: Int64;
+  I: Integer;
+begin
+  Result := False;
+  Shares64 := TCnInt64List.Create;
+  Comms64 := TCnInt64List.Create;
+  X64 := TCnInt64List.Create;
+  Y64 := TCnInt64List.Create;
+  try
+    P64 := 23;
+    G64 := 2;
+    if not CnInt64FeldmanVssSplit(5, 5, 3, Shares64, Comms64, P64, G64) then Exit;
+    if not CnInt64FeldmanVssVerify(P64, G64, 1, Shares64[0], Comms64) then Exit;
+
+    Tamper := (Shares64[0] + 1) mod 11;
+    if CnInt64FeldmanVssVerify(P64, G64, 1, Tamper, Comms64) then Exit;
+    if CnGetLastError <> ECN_SECRET_FELDMAN_CHECKERROR then Exit;
+
+    if CnInt64FeldmanVssVerify(P64, G64, 0, 5, Comms64) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+    if CnInt64FeldmanVssVerify(P64, G64, 1, Shares64[0] + 11, Comms64) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+
+    Comms64.Clear;
+    if CnInt64FeldmanVssVerify(P64, G64, 1, Shares64[0], Comms64) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+
+    P64 := 23;
+    G64 := 2;
+    if not CnInt64FeldmanVssSplit(5, 5, 3, Shares64, Comms64, P64, G64) then Exit;
+    X64.Clear; Y64.Clear;
+    X64.Add(1); Y64.Add(Shares64[0]);
+    X64.Add(2); Y64.Add(Shares64[1]);
+    if CnInt64FeldmanVssReconstruct(P64, G64, X64, Y64, Comms64, R64, True) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+
+    X64.Clear; Y64.Clear;
+    for I := 0 to 2 do
+    begin
+      X64.Add(I + 1);
+      Y64.Add(Shares64[I]);
+    end;
+    if not CnInt64FeldmanVssReconstruct(P64, G64, X64, Y64, Comms64, R64, True) then Exit;
+    if R64 <> 5 then Exit;
+
+    G64 := 1;
+    if CnInt64FeldmanVssSplit(5, 5, 3, Shares64, Comms64, P64, G64) then Exit;
+    if CnGetLastError <> ECN_SECRET_PRIME_ERROR then Exit;
+
+    P64 := 25;
+    G64 := 2;
+    if CnInt64FeldmanVssSplit(2, 5, 3, Shares64, Comms64, P64, G64) then Exit;
+    if CnGetLastError <> ECN_SECRET_PRIME_ERROR then Exit;
+
+    // 指定 Prime 有效而 Generator=0：保留 Prime 并生成对应生成元
+    P64 := 23;
+    G64 := 0;
+    if not CnInt64FeldmanVssSplit(5, 5, 3, Shares64, Comms64, P64, G64) then Exit;
+    if P64 <> 23 then Exit;
+    if (G64 <= 1) or (G64 >= P64) then Exit;
+    if PowerMod(TUInt64(G64), TUInt64(11), TUInt64(P64)) <> 1 then Exit;
+    if not CnInt64FeldmanVssVerify(P64, G64, 1, Shares64[0], Comms64) then Exit;
+    X64.Clear; Y64.Clear;
+    for I := 0 to 2 do
+    begin
+      X64.Add(I + 1);
+      Y64.Add(Shares64[I]);
+    end;
+    if not CnInt64FeldmanVssReconstruct(P64, G64, X64, Y64, Comms64, R64, True) then Exit;
+    if R64 <> 5 then Exit;
+
+    if CnInt64FeldmanVssVerify(P64, G64, 1, Shares64[0], nil) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+    if CnInt64FeldmanVssSplit(5, 5, 3, nil, Comms64, P64, G64) then Exit;
+    if CnGetLastError <> ECN_SECRET_INVALID_INPUT then Exit;
+
+    Result := True;
+  finally
+    Y64.Free; X64.Free; Comms64.Free; Shares64.Free;
   end;
 end;
 

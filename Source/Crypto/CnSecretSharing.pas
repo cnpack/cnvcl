@@ -75,6 +75,8 @@ const
   {* 秘密共享错误码之 Feldman VSS 检查错误}
   ECN_SECRET_PRIME_ERROR               = ECN_SECRET_ERROR_BASE + 4;
   {* 秘密共享错误码之素数相关错误}
+  ECN_SECRET_INTERNAL_ERROR            = ECN_SECRET_ERROR_BASE + 5;
+  {* 秘密共享错误码之内部大数运算失败}
 
 //==============================================================================
 //
@@ -230,7 +232,7 @@ type
     FOrder: TCnBigNumber;
     FShare: TCnBigNumber;
     FCommitments: TCnBigNumberList;
-    function GetCommitmenet(Index: Integer): TCnBigNumber;
+    function GetCommitment(Index: Integer): TCnBigNumber;
     function GetCommitmentCount: Integer;
   public
     constructor Create; virtual;
@@ -244,7 +246,7 @@ type
     {* 对应的秘密分片}
     property CommitmentCount: Integer read GetCommitmentCount;
     {* 公开的验证值列表数量}
-    property Commitments[Index: Integer]: TCnBigNumber read GetCommitmenet;
+    property Commitments[Index: Integer]: TCnBigNumber read GetCommitment;
     {* 公开的验证值列表}
   end;
 
@@ -338,7 +340,9 @@ function CnInt64FeldmanVssSplit(Secret: Int64; ShareCount: Integer; Threshold: I
    只需要其中 Threshold 个值及其顺序就能还原 Secret，返回是否拆分成功。
    拆分值放 OutShares 中，对应顺序值为其下标 + 1（如第 0 项对应 1）。
    拆分的 Share 值可通过 CnInt64FeldmanVssVerify 用公开的验证值来验证其是否合法。
-   相关素数可以在 Prime 中指定，如为 0，则生成符合要求的素数值返回。
+   相关素数可以在 Prime 中指定，如为 0，则生成符合要求的素数值返回；
+   若 Prime 已指定而 Generator 为 0，则针对该 Prime 生成对应生成元。
+   指定值不符合安全素数/生成元要求时返回 False 并设置 ECN_SECRET_PRIME_ERROR。
    注意内部封装的 Shamir 使用的素数是 (Prime - 1) / 2，并非 Prime。
 
    参数：
@@ -393,7 +397,10 @@ function CnFeldmanVssSplit(Secret: TCnBigNumber; ShareCount: Integer; Threshold:
    将 Threshold 个拆分后的大数值与其对应序号并结合，并生成验证值（Commitment），返回拆分是否成功。
    拆分出的值可通过 CnFeldmanVssVerify 用公开的验证值来验证其是否合法。
    相关素数因生成困难，须由外界传入，可使用 CN_PRIME_FFDHE_* 系列符合 2q + 1 的素数，
-   生成元均为 2，注意素数须比 Secret 大，且内部封装的 Shamir 使用的素数是 (Prime - 1) / 2，并非 Prime
+   生成元均为 2。Prime 必须为安全素数（Prime 与 (Prime - 1) / 2 均为素数），
+   Generator 必须满足 1 < Generator < Prime 且 Generator^((Prime - 1) / 2) mod Prime = 1，
+   且 (Prime - 1) / 2 须大于 Secret 和 ShareCount；内部封装的 Shamir 使用的素数是 (Prime - 1) / 2，并非 Prime。
+   不满足上述条件时返回 False 并设置 ECN_SECRET_PRIME_ERROR。
    拆分后，Orders 与 Shares 一一对应各自分配给秘密持有方，Commitments 和 Prime、Generator 则全部公开。
 
    参数：
@@ -403,8 +410,8 @@ function CnFeldmanVssSplit(Secret: TCnBigNumber; ShareCount: Integer; Threshold:
      OutOrders: TCnBigNumberList          - 输出的分片序号列表
      OutShares: TCnBigNumberList          - 输出的拆分值列表
      OutCommitments: TCnBigNumberList     - 输出的验证值
-     Prime: TCnBigNumber                  - 可指定素数，0 则内部生成
-     Generator: TCnBigNumber              - 可指定生成元，0 则内部生成
+     Prime: TCnBigNumber                  - 必须传入符合要求的安全素数，不能为 0
+     Generator: TCnBigNumber              - 必须传入符合要求的生成元，不能为 0
 
    返回值：Boolean                        - 返回拆分是否成功
 }
@@ -445,6 +452,84 @@ function CnFeldmanVssReconstruct(Prime: TCnBigNumber; Generator: TCnBigNumber;
 
 implementation
 
+function Int64FeldmanValidateParams(Prime, Generator: Int64; out Q: Int64): Boolean;
+begin
+  Result := False;
+  Q := 0;
+  if (Prime <= 2) or ((Prime and 1) = 0) then
+    Exit;
+  Q := (Prime - 1) shr 1;
+  if (Q <= 1) or (Generator <= 1) or (Generator >= Prime) then
+    Exit;
+  if not CnInt64IsPrime(TUInt64(Prime)) then
+    Exit;
+  if not CnInt64IsPrime(TUInt64(Q)) then
+    Exit;
+  if PowerMod(TUInt64(Generator), TUInt64(Q), TUInt64(Prime)) <> 1 then
+    Exit;
+  Result := True;
+end;
+
+function Int64FeldmanFindGenerator(Prime, Q: Int64; out Generator: Int64): Boolean;
+var
+  I: Int64;
+begin
+  Result := False;
+  Generator := 0;
+  I := 2;
+  while I < Prime do
+  begin
+    if PowerMod(TUInt64(I), TUInt64(Q), TUInt64(Prime)) = 1 then
+    begin
+      Generator := I;
+      Result := True;
+      Exit;
+    end;
+    if I >= High(Int64) then
+      Break;
+    Inc(I);
+  end;
+end;
+
+function BigFeldmanValidateParams(Prime, Generator, Q: TCnBigNumber;
+  CheckPrime: Boolean): Boolean;
+var
+  PowV: TCnBigNumber;
+begin
+  Result := False;
+  if (Prime = nil) or (Generator = nil) or (Q = nil) then
+    Exit;
+  if Prime.IsNegative or (BigNumberCompareInteger(Prime, 2) <= 0) or
+    (not Prime.IsOdd) then
+    Exit;
+  if Generator.IsNegative or (BigNumberCompareInteger(Generator, 1) <= 0) or
+    (BigNumberCompare(Generator, Prime) >= 0) then
+    Exit;
+  if BigNumberCopy(Q, Prime) = nil then
+    Exit;
+  if not Q.SubWord(1) then
+    Exit;
+  Q.ShiftRightOne;
+  if Q.IsNegative or (BigNumberCompareInteger(Q, 1) <= 0) then
+    Exit;
+  if CheckPrime then
+  begin
+    if not BigNumberBPSWIsPrime(Prime) then
+      Exit;
+    if not BigNumberBPSWIsPrime(Q) then
+      Exit;
+  end;
+  PowV := nil;
+  try
+    PowV := TCnBigNumber.Create;
+    if not BigNumberPowerMod(PowV, Generator, Q, Prime) then
+      Exit;
+    Result := PowV.IsOne;
+  finally
+    PowV.Free;
+  end;
+end;
+
 function CnInt64ShamirSplit(Secret: Int64; ShareCount, Threshold: Integer;
   OutShares: TCnInt64List; var Prime: Int64): Boolean;
 var
@@ -454,7 +539,8 @@ var
 begin
   Result := False;
 
-  if (Secret < 0) or (ShareCount < 3) or (Threshold < 2) or (ShareCount < Threshold) then
+  if (OutShares = nil) or (Secret < 0) or (ShareCount < 3) or (Threshold < 2) or
+    (ShareCount < Threshold) then
   begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
     Exit;
@@ -499,6 +585,13 @@ begin
     _CnSetLastError(ECN_SECRET_PRIME_ERROR);
     Exit;
   end;
+  // 份额序号为 1..ShareCount，必须全部落在模 Prime 的不同非零余数中，
+  // 否则会出现 x 坐标重复甚至 x mod Prime = 0 直接等于 Secret 的情况。
+  if Prime <= Int64(ShareCount) then
+  begin
+    _CnSetLastError(ECN_SECRET_PRIME_ERROR);
+    Exit;
+  end;
 
   Poly := nil;
   try
@@ -508,7 +601,15 @@ begin
     Poly[0] := Secret;
     for I := 1 to Poly.MaxDegree do
     begin
-      Poly[I] := RandomInt64LessThan(Prime);
+      try
+        Poly[I] := RandomInt64LessThan(Prime);
+      except
+        on ECnRandomAPIError do
+        begin
+          _CnSetLastError(ECN_SECRET_RANDOM_ERROR);
+          Exit;
+        end;
+      end;
       if Poly[I] = 0 then  // 避免出现 0 系数造成负面影响
         Poly[I] := 1;
     end;
@@ -532,15 +633,26 @@ var
   X, Y, N, D: Int64;
 begin
   Result := False;
+  Secret := 0;
+  if (InOrders = nil) or (InShares = nil) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
   if (Prime < 2) or (InOrders.Count < 2) or (InOrders.Count <> InShares.Count) then
   begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
     Exit;
   end;
+  if not CnInt64IsPrime(TUInt64(Prime)) then
+  begin
+    _CnSetLastError(ECN_SECRET_PRIME_ERROR);
+    Exit;
+  end;
 
   // 份额索引必须两两互异且均落在 [1, Prime) 内。
   // 旧实现不做校验：重复索引会导致拉格朗日分母连乘出 0，而底层 CnInt64ModularInverse2
-  // 对 gcd<>1 静默返回 0，函数最终仍返回 True 并输出一个看似合法的错误"秘密"；
+  // 对 gcd<>1 静默返回 0，函数最终仍返回 True 并输出一个看似合法的错误秘密；
   // 索引 0 则等价于允许注入伪造点 (0, Y)，可直接把秘密改写为攻击者指定的值。
   // 注：大数版 BigNumberModularInverse 默认不检查 gcd，D 为 0 时同样静默返回错误逆值，
   //     因此大数版 CnShamirReconstruct 也必须做相同的预检。
@@ -617,6 +729,11 @@ var
 begin
   Result := False;
 
+  if (Secret = nil) or (OutOrders = nil) or (OutShares = nil) or (Prime = nil) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
   if (Secret.IsNegative) or (ShareCount < 3) or (Threshold < 2) or (ShareCount < Threshold) then
   begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
@@ -633,11 +750,26 @@ begin
     if Bits < CN_SHAMIR_DEFAULT_PRIME_BITS then
       Bits := CN_SHAMIR_DEFAULT_PRIME_BITS;
 
-    if not BigNumberGeneratePrimeByBitsCount(Prime, Bits) then
-    begin
-      _CnSetLastError(ECN_SECRET_PRIME_ERROR);
-      Exit;
+    try
+      if not BigNumberGeneratePrimeByBitsCount(Prime, Bits) then
+      begin
+        _CnSetLastError(ECN_SECRET_PRIME_ERROR);
+        Exit;
+      end;
+    except
+      on ECnRandomAPIError do
+      begin
+        _CnSetLastError(ECN_SECRET_RANDOM_ERROR);
+        Exit;
+      end;
     end;
+  end;
+
+  // 份额序号为 1..ShareCount，必须全部落在模 Prime 的不同非零余数中
+  if BigNumberCompareInteger(Prime, ShareCount) <= 0 then
+  begin
+    _CnSetLastError(ECN_SECRET_PRIME_ERROR);
+    Exit;
   end;
 
   Poly := nil;
@@ -648,18 +780,33 @@ begin
 
     Poly.MaxDegree := Threshold - 1;
     if BigNumberCopy(Poly[0], Secret) = nil then
+    begin
+      _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
       Exit;
+    end;
 
     for I := 1 to Poly.MaxDegree do
     begin
-      if not BigNumberRandRange(Poly[I], Prime) then
-      begin
-        _CnSetLastError(ECN_SECRET_RANDOM_ERROR);
-        Exit;
+      try
+        if not BigNumberRandRange(Poly[I], Prime) then
+        begin
+          _CnSetLastError(ECN_SECRET_RANDOM_ERROR);
+          Exit;
+        end;
+      except
+        on ECnRandomAPIError do
+        begin
+          _CnSetLastError(ECN_SECRET_RANDOM_ERROR);
+          Exit;
+        end;
       end;
 
       if Poly[I].IsZero then // 避免系数出现 0
-        Poly[I].SetOne;
+        if not Poly[I].SetOne then
+        begin
+          _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
+          Exit;
+        end;
     end;
 
     // 生成了随机多项式，用 1 到 ShareCount 代入分别求值
@@ -669,10 +816,21 @@ begin
     T := TCnBigNumber.Create;
     for I := 1 to ShareCount do
     begin
-      OutOrders.Add.SetWord(I);
-      T.SetWord(I);
-      if not BigNumberPolynomialGaloisGetValue(OutShares.Add, Poly, T, Prime) then
+      if not OutOrders.Add.SetWord(I) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
         Exit;
+      end;
+      if not T.SetWord(I) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
+        Exit;
+      end;
+      if not BigNumberPolynomialGaloisGetValue(OutShares.Add, Poly, T, Prime) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
+        Exit;
+      end;
     end;
 
     Result := True;
@@ -690,9 +848,20 @@ var
   X, Y, T, N, D, NegX: TCnBigNumber;
 begin
   Result := False;
-  if Prime.IsNegative or Prime.IsZero or (InOrders.Count < 2) or (InOrders.Count <> InShares.Count) then
+  if (Prime = nil) or (InOrders = nil) or (InShares = nil) or (OutSecret = nil) then
   begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+  if Prime.IsNegative or (BigNumberCompareInteger(Prime, 1) <= 0) or
+    (InOrders.Count < 2) or (InOrders.Count <> InShares.Count) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+  if not BigNumberBPSWIsPrime(Prime) then
+  begin
+    _CnSetLastError(ECN_SECRET_PRIME_ERROR);
     Exit;
   end;
 
@@ -737,7 +906,11 @@ begin
   NegX := nil;
 
   try
-    OutSecret.SetZero;
+    if not OutSecret.SetZero then
+    begin
+      _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
+      Exit;
+    end;
 
     T := TCnBigNumber.Create;
     N := TCnBigNumber.Create;
@@ -751,7 +924,10 @@ begin
 
       //  连乘的放到分子 N 中，连除的放到分母 D 中再求模逆元
       if BigNumberCopy(N, Y) = nil then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
         Exit;
+      end;
       D.SetOne;
 
       for J := 0 to InOrders.Count - 1 do
@@ -761,16 +937,28 @@ begin
           // 分子须连乘 (0 - X_j) 即 -X_j。原先误乘 +X_j，会漏掉 (-1)^(n-1) 因子，
           // 导致偶数份重构静默返回 -Secret mod Prime 且仍报成功。
           if not BigNumberSubMod(NegX, Prime, InOrders[J], Prime) then  // NegX = -X_j mod Prime
+          begin
+            _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
             Exit;
+          end;
 
           if not BigNumberDirectMulMod(N, N, NegX, Prime) then
+          begin
+            _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
             Exit;
+          end;
 
           if not BigNumberSubMod(T, X, InOrders[J], Prime) then
+          begin
+            _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
             Exit;
+          end;
 
           if not BigNumberDirectMulMod(D, D, T, Prime) then
+          begin
+            _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
             Exit;
+          end;
         end;
       end;
 
@@ -783,10 +971,16 @@ begin
       end;
 
       if not BigNumberDirectMulMod(N, T, N, Prime) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
         Exit;
+      end;
 
       if not BigNumberAddMod(OutSecret, OutSecret, N, Prime) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
         Exit;
+      end;
     end;
 
     Result := True;
@@ -802,25 +996,41 @@ end;
 function CnInt64FeldmanVssGeneratePrime(out Prime, Generator: Int64): Boolean;
 var
   I: Integer;
-  Q: TUInt64;
+  Q: Int64;
 begin
-  repeat
-    Prime := CnGenerateInt64Prime2;
-    Q := (Prime - 1) shr 1;
-
-    if not CnInt64IsPrime(Q) then
-      Continue;
-
-    for I := 2 to MaxInt do
+  Result := False;
+  Prime := 0;
+  Generator := 0;
+  try
+    for I := 1 to 1000 do
     begin
-      if PowerMod(I, Q, Prime) = 1 then
+      Prime := CnGenerateInt64Prime2;
+      if Prime <= 2 then
+        Continue;
+      Q := (Prime - 1) shr 1;
+
+      if not CnInt64IsPrime(TUInt64(Q)) then
+        Continue;
+
+      if Int64FeldmanFindGenerator(Prime, Q, Generator) then
       begin
-        Generator := I;
         Result := True;
+        _CnSetLastError(ECN_SECRET_OK);
         Exit;
       end;
     end;
-  until False;
+  except
+    on ECnRandomAPIError do
+    begin
+      Prime := 0;
+      Generator := 0;
+      _CnSetLastError(ECN_SECRET_RANDOM_ERROR);
+      Exit;
+    end;
+  end;
+  Prime := 0;
+  Generator := 0;
+  _CnSetLastError(ECN_SECRET_PRIME_ERROR);
 end;
 
 function CnInt64FeldmanVssSplit(Secret: Int64; ShareCount, Threshold: Integer;
@@ -831,29 +1041,59 @@ var
   I: Integer;
 begin
   Result := False;
+  if (OutShares = nil) or (OutCommitments = nil) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
   if (Secret < 0) or (ShareCount < 3) or (Threshold < 2) or (ShareCount < Threshold) then
   begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
     Exit;
   end;
 
-  if (Prime = 0) or (Generator = 0) then // 0 表示要重新生成
+  if Prime = 0 then
   begin
     if not CnInt64FeldmanVssGeneratePrime(Prime, Generator) then
       Exit;
-
-    if Secret > Prime then
+  end
+  else if Generator = 0 then
+  begin
+    if (Prime <= 2) or ((Prime and 1) = 0) then
     begin
-      _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+      _CnSetLastError(ECN_SECRET_PRIME_ERROR);
+      Exit;
+    end;
+    Q := (Prime - 1) shr 1;
+    if (Q <= 1) or not CnInt64IsPrime(TUInt64(Prime)) or
+      not CnInt64IsPrime(TUInt64(Q)) then
+    begin
+      _CnSetLastError(ECN_SECRET_PRIME_ERROR);
+      Exit;
+    end;
+    if not Int64FeldmanFindGenerator(Prime, Q, Generator) then
+    begin
+      _CnSetLastError(ECN_SECRET_PRIME_ERROR);
       Exit;
     end;
   end;
-  Q := (Prime - 1) shr 1;
 
-  // 拆分域为 Q，秘密必须小于 Q = (P-1)/2，否则重构结果静默截断为 Secret mod Q
+  if not Int64FeldmanValidateParams(Prime, Generator, Q) then
+  begin
+    _CnSetLastError(ECN_SECRET_PRIME_ERROR);
+    Exit;
+  end;
+
+  // 拆分域为 Q，秘密和份额序号都必须落在 [0, Q) / [1, Q) 内，
+  // 否则重构结果静默截断或产生重复份额。
   if Secret >= Q then
   begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+  if Int64(ShareCount) >= Q then
+  begin
+    _CnSetLastError(ECN_SECRET_PRIME_ERROR);
     Exit;
   end;
 
@@ -866,7 +1106,15 @@ begin
     Poly[0] := Secret;
     for I := 1 to Poly.MaxDegree do
     begin
-      Poly[I] := RandomInt64LessThan(Q);
+      try
+        Poly[I] := RandomInt64LessThan(Q);
+      except
+        on ECnRandomAPIError do
+        begin
+          _CnSetLastError(ECN_SECRET_RANDOM_ERROR);
+          Exit;
+        end;
+      end;
       if Poly[I] = 0 then  // 避免出现 0 系数造成负面影响
         Poly[I] := 1;
     end;
@@ -879,7 +1127,8 @@ begin
     // 生成系数的验证值
     OutCommitments.Clear;
     for I := 1 to Threshold do
-      OutCommitments.Add(PowerMod(Generator, Poly[I - 1], Prime));
+      OutCommitments.Add(Int64(PowerMod(TUInt64(Generator), TUInt64(Poly[I - 1]),
+        TUInt64(Prime))));
 
     Result := True;
     _CnSetLastError(ECN_SECRET_OK);
@@ -892,17 +1141,53 @@ function CnInt64FeldmanVssVerify(Prime, Generator: Int64; InOrder, InShare: Int6
   Commitments: TCnInt64List): Boolean;
 var
   I: Integer;
-  L, R, T: Int64;
+  L, R, T, Q: Int64;
 begin
+  Result := False;
+  if Commitments = nil then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+  if not Int64FeldmanValidateParams(Prime, Generator, Q) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+  if Commitments.Count < 2 then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+  if (InOrder < 1) or (InOrder >= Q) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+  if (InShare < 0) or (InShare >= Q) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+  for I := 0 to Commitments.Count - 1 do
+  begin
+    if (Commitments[I] < 1) or (Commitments[I] >= Prime) then
+    begin
+      _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+      Exit;
+    end;
+  end;
+
   // 验证某分片是否正确，先计算 Generator^InShare mod Prime
-  L := PowerMod(Generator, InShare, Prime);
+  L := Int64(PowerMod(TUInt64(Generator), TUInt64(InShare), TUInt64(Prime)));
 
   // 再计算多项的积，每项序数 I，是 Commitments[I]^(InOrder^I) mod Prime
   R := 1;
   for I := 0 to Commitments.Count - 1 do
   begin
-    T := PowerPowerMod(Commitments[I], InOrder, I, Prime);
-    R := MultipleMod(R, T, Prime);
+    T := Int64(PowerPowerMod(TUInt64(Commitments[I]), TUInt64(InOrder), TUInt64(I),
+      TUInt64(Prime)));
+    R := Int64(MultipleMod(TUInt64(R), TUInt64(T), TUInt64(Prime)));
   end;
 
   Result := L = R;
@@ -916,10 +1201,23 @@ function CnInt64FeldmanVssReconstruct(Prime, Generator: Int64; InOrders, InShare
   Commitments: TCnInt64List; out Secret: Int64; Verify: Boolean): Boolean;
 var
   I: Integer;
+  Q: Int64;
 begin
   Result := False;
+  Secret := 0;
+  if (InOrders = nil) or (InShares = nil) or (Commitments = nil) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
   if (Prime < 2) or (Generator < 2) or (InOrders.Count <> InShares.Count)
-    or (InOrders.Count < 2) or (Commitments.Count <= 1) then
+    or (InOrders.Count < 2) or (Commitments.Count <= 1) or
+    (InOrders.Count < Commitments.Count) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+  if not Int64FeldmanValidateParams(Prime, Generator, Q) then
   begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
     Exit;
@@ -938,7 +1236,7 @@ begin
     end;
   end;
 
-  Result := CnInt64ShamirReconstruct((Prime - 1) shr 1, InOrders, InShares, Secret);
+  Result := CnInt64ShamirReconstruct(Q, InOrders, InShares, Secret);
 end;
 
 function CnFeldmanVssSplit(Secret: TCnBigNumber; ShareCount, Threshold: Integer;
@@ -950,16 +1248,15 @@ var
 begin
   Result := False;
 
-  if (Secret.IsNegative) or (ShareCount < 3) or (Threshold < 2) or (ShareCount < Threshold) then
+  if (Secret = nil) or (OutOrders = nil) or (OutShares = nil) or
+    (OutCommitments = nil) or (Prime = nil) or (Generator = nil) then
   begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
     Exit;
   end;
-
-  if Prime.IsZero or Prime.IsNegative or Generator.IsZero or Generator.IsNegative or
-    (BigNumberCompare(Prime, Secret) <= 0) then // 如果素数与生成元不对，则出错退出
+  if (Secret.IsNegative) or (ShareCount < 3) or (Threshold < 2) or (ShareCount < Threshold) then
   begin
-    _CnSetLastError(ECN_SECRET_PRIME_ERROR);
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
     Exit;
   end;
 
@@ -969,10 +1266,12 @@ begin
 
   try
     Q := TCnBigNumber.Create;
-    if BigNumberCopy(Q, Prime) = nil then
+    // 校验 Prime 为安全素数、Generator 为阶 Q 的生成元
+    if not BigFeldmanValidateParams(Prime, Generator, Q, True) then
+    begin
+      _CnSetLastError(ECN_SECRET_PRIME_ERROR);
       Exit;
-    Q.SubWord(1);
-    Q.ShiftRightOne;
+    end;
 
     // 多项式定义在 GF(Q) 上，秘密必须小于 Q = (P-1)/2，
     // 否则拆分与验证全部自洽，但重构返回的是 Secret mod Q，静默截断
@@ -981,22 +1280,42 @@ begin
       _CnSetLastError(ECN_SECRET_PRIME_ERROR);
       Exit;
     end;
+    if BigNumberCompareInteger(Q, ShareCount) <= 0 then
+    begin
+      _CnSetLastError(ECN_SECRET_PRIME_ERROR);
+      Exit;
+    end;
 
     Poly := TCnBigNumberPolynomial.Create;
     Poly.MaxDegree := Threshold - 1;
     if BigNumberCopy(Poly[0], Secret) = nil then
+    begin
+      _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
       Exit;
+    end;
 
     for I := 1 to Poly.MaxDegree do
     begin
-      if not BigNumberRandRange(Poly[I], Q) then
-      begin
-        _CnSetLastError(ECN_SECRET_RANDOM_ERROR);
-        Exit;
+      try
+        if not BigNumberRandRange(Poly[I], Q) then
+        begin
+          _CnSetLastError(ECN_SECRET_RANDOM_ERROR);
+          Exit;
+        end;
+      except
+        on ECnRandomAPIError do
+        begin
+          _CnSetLastError(ECN_SECRET_RANDOM_ERROR);
+          Exit;
+        end;
       end;
 
       if Poly[I].IsZero then // 避免系数出现 0
-        Poly[I].SetOne;
+        if not Poly[I].SetOne then
+        begin
+          _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
+          Exit;
+        end;
     end;
 
     // 生成了随机多项式，用 1 到 ShareCount 代入分别求值
@@ -1006,10 +1325,21 @@ begin
     T := TCnBigNumber.Create;
     for I := 1 to ShareCount do
     begin
-      OutOrders.Add.SetWord(I);
-      T.SetWord(I);
-      if not BigNumberPolynomialGaloisGetValue(OutShares.Add, Poly, T, Q) then
+      if not OutOrders.Add.SetWord(I) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
         Exit;
+      end;
+      if not T.SetWord(I) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
+        Exit;
+      end;
+      if not BigNumberPolynomialGaloisGetValue(OutShares.Add, Poly, T, Q) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
+        Exit;
+      end;
     end;
 
     // 生成系数的验证值
@@ -1017,7 +1347,10 @@ begin
     for I := 1 to Threshold do
     begin
       if not BigNumberPowerMod(OutCommitments.Add, Generator, Poly[I - 1], Prime) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
         Exit;
+      end;
     end;
 
     Result := True;
@@ -1033,41 +1366,103 @@ function CnFeldmanVssVerify(Prime, Generator: TCnBigNumber; InOrder, InShare: TC
   Commitments: TCnBigNumberList): Boolean;
 var
   I: Integer;
-  L, R, T, D: TCnBigNumber;
+  L, R, T, D, Q: TCnBigNumber;
 begin
   Result := False;
 
-  // 验证某分片是否正确，先计算 Generator^InShare mod Prime
+  if (Prime = nil) or (Generator = nil) or (InOrder = nil) or
+    (InShare = nil) or (Commitments = nil) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+
   L := nil;
   R := nil;
   T := nil;
   D := nil;
+  Q := nil;
 
   try
+    Q := TCnBigNumber.Create;
+    if not BigFeldmanValidateParams(Prime, Generator, Q, False) then
+    begin
+      _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+      Exit;
+    end;
+    if Commitments.Count < 2 then
+    begin
+      _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+      Exit;
+    end;
+    if InOrder.IsNegative or InOrder.IsZero or
+      (BigNumberCompare(InOrder, Q) >= 0) then
+    begin
+      _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+      Exit;
+    end;
+    if InShare.IsNegative or (BigNumberCompare(InShare, Q) >= 0) then
+    begin
+      _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+      Exit;
+    end;
+    for I := 0 to Commitments.Count - 1 do
+    begin
+      if (Commitments[I] = nil) or Commitments[I].IsNegative or
+        Commitments[I].IsZero or
+        (BigNumberCompare(Commitments[I], Prime) >= 0) then
+      begin
+        _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+        Exit;
+      end;
+    end;
+
+    // 验证某分片是否正确，先计算 Generator^InShare mod Prime
     L := TCnBigNumber.Create;
     if not BigNumberPowerMod(L, Generator, InShare, Prime) then
+    begin
+      _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
       Exit;
+    end;
 
     // 再计算多项的积，每项序数 I，是 Commitments[I]^(InOrder^I) mod Prime
     R := TCnBigNumber.Create;
-    R.SetOne;
+    if not R.SetOne then
+    begin
+      _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
+      Exit;
+    end;
 
     T := TCnBigNumber.Create;
     D := TCnBigNumber.Create;
 
     for I := 0 to Commitments.Count - 1 do
     begin
-      D.SetWord(I);
-      if not BigNumberPowerPowerMod(T, Commitments[I], InOrder, D, Prime) then
+      if not D.SetWord(I) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
         Exit;
+      end;
+      if not BigNumberPowerPowerMod(T, Commitments[I], InOrder, D, Prime) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
+        Exit;
+      end;
 
       if not BigNumberDirectMulMod(R, R, T, Prime) then
+      begin
+        _CnSetLastError(ECN_SECRET_INTERNAL_ERROR);
         Exit;
+      end;
     end;
 
     Result := BigNumberEqual(L, R);
-    _CnSetLastError(ECN_SECRET_OK);
+    if Result then
+      _CnSetLastError(ECN_SECRET_OK)
+    else
+      _CnSetLastError(ECN_SECRET_FELDMAN_CHECKERROR);
   finally
+    Q.Free;
     D.Free;
     T.Free;
     R.Free;
@@ -1082,32 +1477,40 @@ var
   Q: TCnBigNumber;
 begin
   Result := False;
-  if Prime.IsZero or Prime.IsNegative or Generator.IsZero or Generator.IsNegative
-    or (InOrders.Count <> InShares.Count) or (InOrders.Count < 2) or (Commitments.Count <= 1) then
+  if (Prime = nil) or (Generator = nil) or (InOrders = nil) or (InShares = nil) or
+    (Commitments = nil) or (OutSecret = nil) then
+  begin
+    _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+    Exit;
+  end;
+  if (InOrders.Count <> InShares.Count) or (InOrders.Count < 2) or
+    (Commitments.Count <= 1) or (InOrders.Count < Commitments.Count) then
   begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
     Exit;
   end;
 
-  if Verify then
-  begin
-    for I := 0 to InOrders.Count - 1 do
+  Q := nil;
+  try
+    Q := TCnBigNumber.Create;
+    if not BigFeldmanValidateParams(Prime, Generator, Q, False) then
     begin
-      if not CnFeldmanVssVerify(Prime, Generator, InOrders[I],
-        InShares[I], Commitments) then
+      _CnSetLastError(ECN_SECRET_INVALID_INPUT);
+      Exit;
+    end;
+
+    if Verify then
+    begin
+      for I := 0 to InOrders.Count - 1 do
       begin
-        _CnSetLastError(ECN_SECRET_FELDMAN_CHECKERROR);
-        Exit;
+        if not CnFeldmanVssVerify(Prime, Generator, InOrders[I],
+          InShares[I], Commitments) then
+        begin
+          _CnSetLastError(ECN_SECRET_FELDMAN_CHECKERROR);
+          Exit;
+        end;
       end;
     end;
-  end;
-
-  Q := TCnBigNumber.Create;
-  try
-    if BigNumberCopy(Q, Prime) = nil then
-      Exit;
-    Q.SubWord(1);
-    Q.ShiftRightOne;
 
     Result := CnShamirReconstruct(Q, InOrders, InShares, OutSecret);
   finally
@@ -1133,7 +1536,7 @@ begin
   inherited;
 end;
 
-function TCnFeldmanVssPiece.GetCommitmenet(Index: Integer): TCnBigNumber;
+function TCnFeldmanVssPiece.GetCommitment(Index: Integer): TCnBigNumber;
 begin
   Result := FCommitments[Index];
 end;
