@@ -38,7 +38,11 @@ unit CnSecretSharing;
 * 开发平台：Win7 + Delphi 5.0
 * 兼容测试：暂未进行
 * 本 地 化：该单元无需本地化处理
-* 修改记录：2026.10.24 V1.2
+* 修改记录：2027.01.01 V1.3
+*               兼容 Delphi 5：去除 Int64 版 Feldman VSS 中引入的冗余同类型强转
+*               （D5 下 TUInt64 即 Int64，嵌套强转会触发编译器内部错误），
+*               恢复为已验证的直接传参写法，逻辑不变
+*           2026.10.24 V1.2
 *               Feldman VSS 拆分入口增加秘密小于 Q=(P-1)/2 的校验，
 *               防止 Secret 在 [Q,P) 时重构结果静默截断为 Secret mod Q
 *           2022.05.28 V1.1
@@ -461,11 +465,11 @@ begin
   Q := (Prime - 1) shr 1;
   if (Q <= 1) or (Generator <= 1) or (Generator >= Prime) then
     Exit;
-  if not CnInt64IsPrime(TUInt64(Prime)) then
+  if not CnInt64IsPrime(Prime) then
     Exit;
-  if not CnInt64IsPrime(TUInt64(Q)) then
+  if not CnInt64IsPrime(Q) then
     Exit;
-  if PowerMod(TUInt64(Generator), TUInt64(Q), TUInt64(Prime)) <> 1 then
+  if PowerMod(Generator, Q, Prime) <> 1 then
     Exit;
   Result := True;
 end;
@@ -479,7 +483,7 @@ begin
   I := 2;
   while I < Prime do
   begin
-    if PowerMod(TUInt64(I), TUInt64(Q), TUInt64(Prime)) = 1 then
+    if PowerMod(I, Q, Prime) = 1 then
     begin
       Generator := I;
       Result := True;
@@ -587,7 +591,7 @@ begin
   end;
   // 份额序号为 1..ShareCount，必须全部落在模 Prime 的不同非零余数中，
   // 否则会出现 x 坐标重复甚至 x mod Prime = 0 直接等于 Secret 的情况。
-  if Prime <= Int64(ShareCount) then
+  if Prime <= ShareCount then
   begin
     _CnSetLastError(ECN_SECRET_PRIME_ERROR);
     Exit;
@@ -644,7 +648,7 @@ begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
     Exit;
   end;
-  if not CnInt64IsPrime(TUInt64(Prime)) then
+  if not CnInt64IsPrime(Prime) then
   begin
     _CnSetLastError(ECN_SECRET_PRIME_ERROR);
     Exit;
@@ -1009,7 +1013,7 @@ begin
         Continue;
       Q := (Prime - 1) shr 1;
 
-      if not CnInt64IsPrime(TUInt64(Q)) then
+      if not CnInt64IsPrime(Q) then
         Continue;
 
       if Int64FeldmanFindGenerator(Prime, Q, Generator) then
@@ -1065,8 +1069,8 @@ begin
       Exit;
     end;
     Q := (Prime - 1) shr 1;
-    if (Q <= 1) or not CnInt64IsPrime(TUInt64(Prime)) or
-      not CnInt64IsPrime(TUInt64(Q)) then
+    if (Q <= 1) or not CnInt64IsPrime(Prime) or
+      not CnInt64IsPrime(Q) then
     begin
       _CnSetLastError(ECN_SECRET_PRIME_ERROR);
       Exit;
@@ -1091,7 +1095,7 @@ begin
     _CnSetLastError(ECN_SECRET_INVALID_INPUT);
     Exit;
   end;
-  if Int64(ShareCount) >= Q then
+  if ShareCount >= Q then
   begin
     _CnSetLastError(ECN_SECRET_PRIME_ERROR);
     Exit;
@@ -1127,8 +1131,7 @@ begin
     // 生成系数的验证值
     OutCommitments.Clear;
     for I := 1 to Threshold do
-      OutCommitments.Add(Int64(PowerMod(TUInt64(Generator), TUInt64(Poly[I - 1]),
-        TUInt64(Prime))));
+      OutCommitments.Add(PowerMod(Generator, Poly[I - 1], Prime));
 
     Result := True;
     _CnSetLastError(ECN_SECRET_OK);
@@ -1179,15 +1182,14 @@ begin
   end;
 
   // 验证某分片是否正确，先计算 Generator^InShare mod Prime
-  L := Int64(PowerMod(TUInt64(Generator), TUInt64(InShare), TUInt64(Prime)));
+  L := PowerMod(Generator, InShare, Prime);
 
   // 再计算多项的积，每项序数 I，是 Commitments[I]^(InOrder^I) mod Prime
   R := 1;
   for I := 0 to Commitments.Count - 1 do
   begin
-    T := Int64(PowerPowerMod(TUInt64(Commitments[I]), TUInt64(InOrder), TUInt64(I),
-      TUInt64(Prime)));
-    R := Int64(MultipleMod(TUInt64(R), TUInt64(T), TUInt64(Prime)));
+    T := PowerPowerMod(Commitments[I], InOrder, I, Prime);
+    R := MultipleMod(R, T, Prime);
   end;
 
   Result := L = R;

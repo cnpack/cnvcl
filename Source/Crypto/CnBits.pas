@@ -41,7 +41,12 @@ unit CnBits;
 * 开发平台：Win7 + Delphi 5.0
 * 兼容测试：暂未进行
 * 本 地 化：该单元无需本地化处理
-* 修改记录：2025.12.05 V1.1
+* 修改记录：2027.01.01 V1.2
+*               SetByteLength 与 SetBitLength 语义对齐：缩小清除多余字节、扩大部分清零，
+*               避免缩小再放大后残留内容复活
+*               AppendBit 增加位长上限防护，防止 FBitLength 整型回绕导致越界写
+*               SetBits 与 ToBits 增加 nil 参数检查
+*           2025.12.05 V1.1
 *               将部分添加过程改为函数以方便级联调用
 *           2023.09.09 V1.0
 *               创建单元，实现功能
@@ -437,6 +442,8 @@ resourcestring
   SCnErrorByteCapacityFmt = 'Error New Capacity or Length Value %d';
   SCnErrorBitIndexFmt = 'Invalid Bit Index %d';
   SCnErrorBitTooLargeFmt = 'Bit Count Too Large %d';
+  SCnErrorBitLengthTooLargeFmt = 'Bit Length Too Large %d';
+  SCnErrorNilBitsObject = 'Nil Bits Object';
 
 const
   BIT_BUILDER_DEFAULT_CAPACITY = 16;
@@ -445,6 +452,10 @@ const
 
 function TCnBitBuilder.AppendBit(Value: Boolean): TCnBitBuilder;
 begin
+  // 与 SetBitLength 的上限一致，防止 Inc(FBitLength) 回绕为负后按负索引越界写
+  if FBitLength >= High(Integer) div 8 * 8 then
+    raise ERangeError.CreateFmt(SCnErrorBitLengthTooLargeFmt, [FBitLength]);
+
   Inc(FBitLength);
   EnsureCapacity(FBitLength);
   if Value then
@@ -1000,12 +1011,24 @@ begin
 end;
 
 procedure TCnBitBuilder.SetByteLength(const Value: Integer);
+var
+  OldBytes, NewBytes: Integer;
 begin
   if (Value < 0) or (Value > FMaxByteCapacity) or (Value > High(Integer) div 8) then
     raise ERangeError.CreateResFmt(@SCnErrorByteCapacityFmt, [Value]);
 
+  OldBytes := GetByteLength;
+  NewBytes := Value;
+
   FBitLength := Value * 8;
   EnsureCapacity(FBitLength);
+
+  // 与 SetBitLength 的语义保持一致：缩小清除多余字节，扩大部分清零，
+  // 避免缩小再放大后残留内容复活
+  if NewBytes > OldBytes then
+    FillChar(FData[OldBytes], NewBytes - OldBytes, 0)
+  else if NewBytes < OldBytes then
+    FillChar(FData[NewBytes], OldBytes - NewBytes, 0);
 end;
 
 procedure TCnBitBuilder.SetBytes(Data: TBytes);
@@ -1064,6 +1087,9 @@ procedure TCnBitBuilder.SetBits(ABits: TBits);
 var
   I: Integer;
 begin
+  if ABits = nil then
+    raise ERangeError.Create(SCnErrorNilBitsObject);
+
   BitLength := ABits.Size;
   for I := 0 to FBitLength - 1 do
     Bit[I] := ABits[I];
@@ -1073,6 +1099,9 @@ procedure TCnBitBuilder.ToBits(ABits: TBits);
 var
   I: Integer;
 begin
+  if ABits = nil then
+    raise ERangeError.Create(SCnErrorNilBitsObject);
+
   ABits.Size := FBitLength;
   for I := 0 to FBitLength - 1 do
     ABits[I] := Bit[I];

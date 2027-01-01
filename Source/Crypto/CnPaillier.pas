@@ -340,11 +340,8 @@ begin
         AQ := CnPickRandomSmallPrime;
       until (AP > 0) and (AQ > 0) and (AP <> AQ);
     except
-      on E: Exception do
-      begin
-        _CnSetLastError(ECN_PAILLIER_RANDOM_ERROR);
-        Exit;
-      end;
+      _CnSetLastError(ECN_PAILLIER_RANDOM_ERROR);
+      Exit;
     end;
 
     // 得到俩素数后检查互质
@@ -385,14 +382,14 @@ var
 begin
   // 公钥加密：随机生成 R < N，然后密文 = (G^M * R^N) mod N^2
   Result := False;
-  if (UInt64Compare(PublicKey.N, TUInt64(1)) <= 0) or
+  if (UInt64Compare(PublicKey.N, 1) <= 0) or
     ((PublicKey.N and 1) = 0) or
     (UInt64Compare(PublicKey.N, CN_MAX_UINT32) > 0) then
   begin
     _CnSetLastError(ECN_PAILLIER_INVALID_KEY);
     Exit;
   end;
-  if (Data < 0) or (UInt64Compare(TUInt64(Data), PublicKey.N) >= 0) then
+  if (Data < 0) or (UInt64Compare(Data, PublicKey.N) >= 0) then
   begin
     _CnSetLastError(ECN_PAILLIER_INVALID_INPUT);
     Exit;
@@ -404,7 +401,7 @@ begin
   end;
 
   N2 := UInt64Mul(PublicKey.N, PublicKey.N);
-  if (UInt64Compare(PublicKey.G, TUInt64(1)) <= 0) or
+  if (UInt64Compare(PublicKey.G, 1) <= 0) or
     (UInt64Compare(PublicKey.G, N2) >= 0) or
     (CnInt64GreatestCommonDivisor(PublicKey.G, PublicKey.N) <> 1) then
   begin
@@ -412,11 +409,11 @@ begin
     Exit;
   end;
 
-  R := TUInt64(RandFactor);
+  R := RandFactor;
   if R = 0 then
   begin
     try
-      R := TUInt64(RandomInt64LessThan(Int64(PublicKey.N - 2)));
+      R := RandomInt64LessThan(PublicKey.N - 2);
     except
       on ECnRandomAPIError do
       begin
@@ -465,7 +462,7 @@ var
 begin
   // 私钥解密：明文 = ((((密文^Lambda mod N^2) - 1) / N) * Mu) mod N
   Result := False;
-  if (UInt64Compare(PublicKey.N, TUInt64(1)) <= 0) or
+  if (UInt64Compare(PublicKey.N, 1) <= 0) or
     ((PublicKey.N and 1) = 0) or
     (UInt64Compare(PublicKey.N, CN_MAX_UINT32) > 0) then
   begin
@@ -479,7 +476,7 @@ begin
     Exit;
   end;
   N2 := UInt64Mul(PublicKey.N, PublicKey.N);
-  U := TUInt64(EnData);
+  U := EnData;
   if (U = 0) or (UInt64Compare(U, N2) >= 0) then
   begin
     _CnSetLastError(ECN_PAILLIER_INVALID_INPUT);
@@ -507,7 +504,7 @@ end;
 function CnInt64PaillierAddPlain(Data1, Data2: Int64;
   var PublicKey: TCnInt64PaillierPublicKey): Int64;
 begin
-  if (UInt64Compare(PublicKey.N, TUInt64(1)) <= 0) or
+  if (UInt64Compare(PublicKey.N, 1) <= 0) or
     ((PublicKey.N and 1) = 0) or
     (UInt64Compare(PublicKey.N, CN_MAX_UINT32) > 0) then
   begin
@@ -521,7 +518,7 @@ begin
     Result := 0;
     Exit;
   end;
-  Result := Int64(UInt64NonNegativeAddMod(TUInt64(Data1), TUInt64(Data2), PublicKey.N));
+  Result := UInt64NonNegativeAddMod(Data1, Data2, PublicKey.N);
   _CnSetLastError(ECN_PAILLIER_OK);
 end;
 
@@ -530,7 +527,7 @@ function CnInt64PaillierAddCipher(EnData1, EnData2: Int64;
 var
   N2, U1, U2: TUInt64;
 begin
-  if (UInt64Compare(PublicKey.N, TUInt64(1)) <= 0) or
+  if (UInt64Compare(PublicKey.N, 1) <= 0) or
     ((PublicKey.N and 1) = 0) or
     (UInt64Compare(PublicKey.N, CN_MAX_UINT32) > 0) then
   begin
@@ -539,8 +536,8 @@ begin
     Exit;
   end;
   N2 := UInt64Mul(PublicKey.N, PublicKey.N);
-  U1 := TUInt64(EnData1);
-  U2 := TUInt64(EnData2);
+  U1 := EnData1;
+  U2 := EnData2;
   if (U1 = 0) or (U2 = 0) or (UInt64Compare(U1, N2) >= 0) or
     (UInt64Compare(U2, N2) >= 0) then
   begin
@@ -548,7 +545,7 @@ begin
     Result := 0;
     Exit;
   end;
-  Result := Int64(UInt64NonNegativeMulMod(U1, U2, N2));
+  Result := UInt64NonNegativeMulMod(U1, U2, N2);
   _CnSetLastError(ECN_PAILLIER_OK);
 end;
 
@@ -1300,3 +1297,4 @@ begin
 end;
 
 end.
+

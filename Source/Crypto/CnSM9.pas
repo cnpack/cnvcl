@@ -41,7 +41,11 @@ unit CnSM9;
 * 开发平台：Win7 + Delphi 5.0
 * 兼容测试：暂未进行
 * 本 地 化：该单元无需本地化处理
-* 修改记录：2022.07.21 V1.4
+* 修改记录：2027.01.01 V1.5
+*               补充公开函数的 nil 参数与空用户标识校验；KGC 生成用户密钥前校验主私钥
+*               范围在 [1, Order-1] 内；扩域求逆对零元素抛出异常；修复签名随机数重试时
+*               中间配对值 G 被上次幂污染的问题
+*           2022.07.21 V1.4
 *               去掉大量无用的判断
 *           2022.01.02 V1.3
 *               实现密钥交换的功能
@@ -2446,6 +2450,7 @@ resourcestring
   SCnErrorSM9AffinePointZError = 'Affine Point Z Must be 1';
   SCnErrorSM9ListIndexError = 'List Index Out of Bounds (%d)';
   SCnErrorSM9MacParams = 'Error Mac Params';
+  SCnErrorSM9InverseZero = 'SM9 Inverse of Zero Element';
 
 const
   CRLF = #13#10;
@@ -2689,6 +2694,9 @@ procedure FP2Inverse(Res: TCnFP2; F: TCnFP2; Prime: TCnBigNumber);
 var
   K, T: TCnBigNumber;
 begin
+  if FP2IsZero(F) then
+    raise ECnSM9Exception.Create(SCnErrorSM9InverseZero);
+
   if F[0].IsZero then
   begin
     if not Res[0].SetZero then Exit;
@@ -2975,6 +2983,9 @@ procedure FP4Inverse(Res: TCnFP4; F: TCnFP4; Prime: TCnBigNumber);
 var
   R0, R1, K: TCnFP2;
 begin
+  if FP4IsZero(F) then
+    raise ECnSM9Exception.Create(SCnErrorSM9InverseZero);
+
   // k = (f1^2 * u - f0^2)^-1
   // r0 = -(f0 * k)
   // r1 = f1 * k
@@ -3259,6 +3270,9 @@ procedure FP12Inverse(Res: TCnFP12; F: TCnFP12; Prime: TCnBigNumber);
 var
   K, T, T0, T1, T2, T3: TCnFP4;
 begin
+  if FP12IsZero(F) then
+    raise ECnSM9Exception.Create(SCnErrorSM9InverseZero);
+
   if FP4IsZero(F[2]) then // 分开处理
   begin
     // k = (f0^3 + f1^3 * v)^-1
@@ -4599,6 +4613,12 @@ begin
 
   AP := nil;
   try
+    if SignatureMasterKey = nil then
+    begin
+      _CnSetLastError(ECN_SM9_INVALID_INPUT);
+      Exit;
+    end;
+
     if not BigNumberRandRange(SignatureMasterKey.PrivateKey, SM9.Order) then
     begin
       _CnSetLastError(ECN_SM9_RANDOM_ERROR);
@@ -4639,6 +4659,14 @@ begin
   T2 := nil;
 
   try
+    if (SignatureMasterPrivateKey = nil) or (OutSignatureUserPrivateKey = nil) or
+      SignatureMasterPrivateKey.IsZero or SignatureMasterPrivateKey.IsNegative or
+      (BigNumberCompare(SignatureMasterPrivateKey, SM9.Order) >= 0) then
+    begin
+      _CnSetLastError(ECN_SM9_INVALID_INPUT);
+      Exit;
+    end;
+
     T1 := TCnBigNumber.Create;
     T2 := TCnBigNumber.Create;
 
@@ -4710,13 +4738,19 @@ function CnSM9UserSignData(SignatureMasterPublicKey: TCnSM9SignatureMasterPublic
   DataByteLen: Integer; OutSignature: TCnSM9Signature; SM9: TCnSM9; const RandHex: string): Boolean;
 var
   C: Boolean;
-  G: TCnFP12;
+  G, GT: TCnFP12;
   AP: TCnFP2AffinePoint;
   R, L: TCnBigNumber;
   HexSet: Boolean;
   Stream: TMemoryStream;
 begin
   Result := False;
+  if (SignatureMasterPublicKey = nil) or (SignatureUserPrivateKey = nil) or
+    (OutSignature = nil) or (PlainData = nil) or (DataByteLen <= 0) then
+  begin
+    _CnSetLastError(ECN_SM9_INVALID_INPUT);
+    Exit;
+  end;
   C := SM9 = nil;
   if C then
     SM9 := TCnSM9.Create;
@@ -4729,6 +4763,7 @@ begin
 
   try
     G := TCnFP12.Create;
+    GT := TCnFP12.Create;
     AP := TCnFP2AffinePoint.Create;
 
     // 先用公钥计算出一个线性对 FP12
@@ -4745,12 +4780,14 @@ begin
       if not InternalSM9PrepareRandom(R, RandHex, SM9) then
         Exit;
 
-      // 计算 G^R 次方
-      FP12Power(G, G, R, SM9.FiniteFieldSize);
+      // 计算 G^R 次方。G 需保持原始配对值，若 L=0 触发重试需重新取幂，
+      // 因此复制到临时变量计算，避免重试时 G 被上次的幂污染
+      FP12Copy(GT, G);
+      FP12Power(GT, GT, R, SM9.FiniteFieldSize);
 
       Stream.Clear;
       Stream.Write(PlainData^, DataByteLen);
-      FP12ToStream(G, Stream, SM9.BytesCount);
+      FP12ToStream(GT, Stream, SM9.BytesCount);
 
       if not CnSM9Hash2(OutSignature.H, Stream.Memory, Stream.Size, SM9.Order) then
       begin
@@ -4778,6 +4815,7 @@ begin
     Stream.Free;
     R.Free;
     AP.Free;
+    GT.Free;
     G.Free;
     if C then
       SM9.Free;
@@ -4796,6 +4834,13 @@ var
   Stream: TMemoryStream;
 begin
   Result := False;
+  if (InSignature = nil) or (SignatureMasterPublicKey = nil) or
+    (PlainData = nil) or (DataByteLen <= 0) then
+  begin
+    _CnSetLastError(ECN_SM9_INVALID_INPUT);
+    Exit;
+  end;
+
   if InSignature.H.IsZero or InSignature.H.IsNegative then
   begin
     _CnSetLastError(ECN_SM9_INVALID_INPUT);
@@ -4904,6 +4949,12 @@ begin
     SM9 := TCnSM9.Create;
 
   try
+    if EncryptionMasterKey = nil then
+    begin
+      _CnSetLastError(ECN_SM9_INVALID_INPUT);
+      Exit;
+    end;
+
     // 检查随机数生成结果，RNG 失败时不得使用未初始化或零值主密钥
     if not BigNumberRandRange(EncryptionMasterKey.PrivateKey, SM9.Order) then
     begin
@@ -4943,6 +4994,14 @@ begin
   AP := nil;
 
   try
+    if (EncryptionMasterPrivateKey = nil) or (OutEncryptionUserKey = nil) or
+      EncryptionMasterPrivateKey.IsZero or EncryptionMasterPrivateKey.IsNegative or
+      (BigNumberCompare(EncryptionMasterPrivateKey, SM9.Order) >= 0) then
+    begin
+      _CnSetLastError(ECN_SM9_INVALID_INPUT);
+      Exit;
+    end;
+
     S := AUserID + AnsiChar(CN_SM9_KEY_ENCAPSULATION_USER_HID);
 
     T1 := TCnBigNumber.Create;
@@ -4998,6 +5057,13 @@ var
   Stream: TMemoryStream;
 begin
   Result := False;
+  if (DestUserID = '') or (EncryptionPublicKey = nil) or
+    (OutKeyEncapsulation = nil) or (KeyByteLength <= 0) then
+  begin
+    _CnSetLastError(ECN_SM9_INVALID_INPUT);
+    Exit;
+  end;
+
   C := SM9 = nil;
   if C then
     SM9 := TCnSM9.Create;
@@ -5063,6 +5129,13 @@ var
   Stream: TMemoryStream;
 begin
   Result := False;
+  if (DestUserID = '') or (EncryptionUserKey = nil) or
+    (InKeyEncapsulationC = nil) or (KeyByteLength <= 0) then
+  begin
+    _CnSetLastError(ECN_SM9_INVALID_INPUT);
+    Exit;
+  end;
+
   C := SM9 = nil;
   if C then
     SM9 := TCnSM9.Create;
@@ -5128,8 +5201,8 @@ var
   Mac: TCnSM3Digest;
 begin
   Result := False;
-  if (DestUserID = '') or (PlainData = nil) or (DataByteLen <= 0) or (K1ByteLength <= 0)
-    or (K2ByteLength <= 0) then
+  if (DestUserID = '') or (EncryptionPublicKey = nil) or (PlainData = nil)
+    or (DataByteLen <= 0) or (K1ByteLength <= 0) or (K2ByteLength <= 0) then
   begin
     _CnSetLastError(ECN_SM9_INVALID_INPUT);
     Exit;
@@ -5253,7 +5326,8 @@ var
   C2: TBytes;
 begin
   Result := False;
-  if (EnData = nil) or (K2ByteLength <= 0) or (DataByteLen <= 0) then
+  if (DestUserID = '') or (EncryptionUserKey = nil) or (OutStream = nil) or
+    (EnData = nil) or (K2ByteLength <= 0) or (DataByteLen <= 0) then
   begin
     _CnSetLastError(ECN_SM9_INVALID_INPUT);
     Exit;
@@ -5394,6 +5468,12 @@ begin
     SM9 := TCnSM9.Create;
 
   try
+    if KeyExchangeMasterKey = nil then
+    begin
+      _CnSetLastError(ECN_SM9_INVALID_INPUT);
+      Exit;
+    end;
+
     if not BigNumberRandRange(KeyExchangeMasterKey.PrivateKey, SM9.Order) then
     begin
       _CnSetLastError(ECN_SM9_RANDOM_ERROR);
@@ -5433,6 +5513,14 @@ begin
   AP := nil;
 
   try
+    if (KeyExchangeMasterPrivateKey = nil) or (OutKeyExchangeUserKey = nil) or
+      KeyExchangeMasterPrivateKey.IsZero or KeyExchangeMasterPrivateKey.IsNegative or
+      (BigNumberCompare(KeyExchangeMasterPrivateKey, SM9.Order) >= 0) then
+    begin
+      _CnSetLastError(ECN_SM9_INVALID_INPUT);
+      Exit;
+    end;
+
     S := AUserID + AnsiChar(CN_SM9_KEY_EXCHANGE_USER_HID);
 
     T1 := TCnBigNumber.Create;
@@ -5485,6 +5573,13 @@ var
   T: TCnBigNumber;
 begin
   Result := False;
+  if (BUserID = '') or (KeyExchangePublicKey = nil) or (OutRA = nil) or
+    (OutRandA = nil) or (KeyByteLength <= 0) then
+  begin
+    _CnSetLastError(ECN_SM9_INVALID_INPUT);
+    Exit;
+  end;
+
   C := SM9 = nil;
   if C then
     SM9 := TCnSM9.Create;
@@ -5533,7 +5628,9 @@ var
 begin
   Result := False;
 
-  if (InRA = nil) or (KeyByteLength <= 0) or
+  if (AUserID = '') or (BUserID = '') or (InRA = nil) or
+    (KeyExchangePublicKey = nil) or (KeyExchangeBUserKey = nil) or
+    (OutRB = nil) or (KeyByteLength <= 0) or
     (OutG1 = nil) or (OutG2 = nil) or (OutG3 = nil) then
   begin
     _CnSetLastError(ECN_SM9_INVALID_INPUT);
@@ -5639,7 +5736,9 @@ var
   D: TCnSM3Digest;
 begin
   Result := False;
-  if (InRA = nil) or (InRB = nil) or (InRandA = nil) then
+  if (AUserID = '') or (BUserID = '') or (InRA = nil) or (InRB = nil) or
+    (InRandA = nil) or (KeyExchangePublicKey = nil) or
+    (KeyExchangeAUserKey = nil) or (KeyByteLength <= 0) then
   begin
     _CnSetLastError(ECN_SM9_INVALID_INPUT);
     Exit;
@@ -5751,7 +5850,7 @@ var
 begin
   Result := False;
 
-  if (InRA = nil) or (InRB = nil) or
+  if (AUserID = '') or (BUserID = '') or (InRA = nil) or (InRB = nil) or
     (InG1 = nil) or (InG2 = nil) or (InG3 = nil) then
   begin
     _CnSetLastError(ECN_SM9_INVALID_INPUT);
@@ -5811,6 +5910,12 @@ var
   BH, BN: TCnBigNumber;
 begin
   Result := False;
+  if (Res = nil) or (N = nil) or N.IsZero then
+  begin
+    _CnSetLastError(ECN_SM9_INVALID_INPUT);
+    Exit;
+  end;
+
   if (Data = nil) or (DataByteLen <= 0) then
     Exit;
 
