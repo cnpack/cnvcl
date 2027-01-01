@@ -846,6 +846,8 @@ function TestGalois2Power8MatrixAdjoint255: Boolean;
 function TestReedSolomonErasureCombinations: Boolean;
 function TestReedSolomonMDSProperty: Boolean;
 function TestReedSolomonVandermondeDistinctRows: Boolean;
+function TestHammingCorrection: Boolean;
+function TestReedSolomonLargeN: Boolean;
 
 // ================================ DSA ========================================
 
@@ -2901,6 +2903,8 @@ begin
   MyAssert(TestReedSolomonErasureCombinations, 'TestReedSolomonErasureCombinations');
   MyAssert(TestReedSolomonMDSProperty, 'TestReedSolomonMDSProperty');
   MyAssert(TestReedSolomonVandermondeDistinctRows, 'TestReedSolomonVandermondeDistinctRows');
+  MyAssert(TestHammingCorrection, 'TestHammingCorrection');
+  MyAssert(TestReedSolomonLargeN, 'TestReedSolomonLargeN');
 
 // ================================ DSA ========================================
 
@@ -33069,6 +33073,80 @@ begin
   end;
 
   Result := True;
+end;
+
+// CnVerifyHammingCode 的真实纠错路径：污染 CnCalcHammingCode 输出的编码流，
+// 每次翻转第一个块内的一个比特位置，验证还原出的数据与原始数据一致，
+// 同时验证第一参数作为输出缓冲被整体覆写，原 Size 与内容均被忽略
+function TestHammingCorrection: Boolean;
+var
+  I, P: Integer;
+  IB, OB, RB: TBits;
+begin
+  Result := False;
+  IB := nil;
+  OB := nil;
+  RB := nil;
+  try
+    IB := TBits.Create;
+    IB.Size := 32;
+    for I := 0 to 31 do
+      IB.Bits[I] := (I * 7 + 3) mod 2 = 0;
+
+    OB := TBits.Create;
+    CnCalcHammingCode(IB, OB, 8);
+
+    RB := TBits.Create;
+    for P := 0 to 11 do
+    begin
+      CnCalcHammingCode(IB, OB, 8);
+      OB.Bits[P] := not OB.Bits[P];
+      RB.Size := 1;
+      CnVerifyHammingCode(RB, OB, 8);
+      if RB.Size <> 32 then Exit;
+      for I := 0 to 31 do
+        if RB.Bits[I] <> IB.Bits[I] then Exit;
+    end;
+    Result := True;
+  finally
+    RB.Free;
+    OB.Free;
+    IB.Free;
+  end;
+end;
+
+// 较大分片数的端到端验证：旧实现按伴随矩阵求逆，N=32 时复杂度阶乘级不可用，
+// 新实现为高斯-约当消元，应能快速正确完成
+function TestReedSolomonLargeN: Boolean;
+var
+  I, N, M: Integer;
+  D, R, B, Idxs: TBytes;
+begin
+  Result := False;
+  N := 32;
+  M := 48;
+  SetLength(D, N);
+  for I := 0 to N - 1 do
+    D[I] := (I * 11 + 7) and $FF;
+
+  R := CnCalcReedSolomonCode(D, M);
+  if Length(R) <> M then Exit;
+  for I := 0 to N - 1 do
+    if R[I] <> D[I] then Exit;
+
+  SetLength(Idxs, N);
+  SetLength(B, N);
+  for I := 0 to N - 1 do
+  begin
+    if I < N div 2 then
+      Idxs[I] := I
+    else
+      Idxs[I] := M - N + I;
+    B[I] := R[Idxs[I]];
+  end;
+
+  B := CnVerifyReedSolomonCode(B, M, Idxs);
+  Result := CompareBytes(D, B);
 end;
 
 // ================================ DSA ========================================

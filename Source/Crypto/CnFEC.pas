@@ -31,7 +31,13 @@ unit CnFEC;
 * 开发平台：PWin7 + Delphi 5.0
 * 兼容测试：暂未进行
 * 本 地 化：该单元无需本地化处理
-* 修改记录：2026.10.16 V1.4
+* 修改记录：2027.01.01 V1.5
+*               RS 生成矩阵求逆改用 GP(2^8) 高斯-约当消元法，复杂度从阶乘级降为三次方级，
+*               支持更大的数据分片数与纠错长度
+*               修正 CnVerifyHammingCode 注释与实现参数语义相反的问题
+*               文档明确 RS 为纯纠删码不检错、汉明码仅纠单比特错的局限
+*               补充 Hamming 参数 nil 检查，GP(2^8) 全局规则实例改为提前创建
+*           2026.10.16 V1.4
 *               修正 Reed Solomon 纠删码生成矩阵改用标准系统范德蒙矩阵，
 *               保证任意丢失 M-N 片后仍可恢复（MDS 性质）
 *               修正伽罗华域 2^8 矩阵行列式将 0xFF 归一化为 0 的问题
@@ -249,13 +255,13 @@ type
 
 procedure CnCalcHammingCode(InBits: TBits; OutBits: TBits; BlockBitCount: Integer = 8);
 {* 根据一批 Bits 计算其 Hamming 码，默认分组 8 Bit 也就是 1 字节。
-   假设 InBits 是待发送内容，OutBits 是本函数根据 InBits 及分组长度计算出的校验码，
-   计算完毕后，InBits 和 OutBits 共同发送至另一处，传输过程中 InBits 可能出错。
-   另一处使用 CnVerifyHammingCode 判断有无错误并纠错。
+   OutBits 是本函数根据 InBits 及分组长度计算出的完整编码流，每个块内数据位与校验位
+   交错存放，因此长度大于 InBits。传输时只需传输 OutBits 编码流，
+   接收方使用 CnVerifyHammingCode 校验并纠错还原。
 
    参数：
-     InBits: TBits                        - 原始待生成校验码的内容
-     OutBits: TBits                       - 生成的校验码
+     InBits: TBits                        - 原始待传输的数据位
+     OutBits: TBits                       - 输出参数，生成的包含数据位与校验位的完整编码流
      BlockBitCount: Integer               - 块的位长度
 
    返回值：（无）
@@ -263,12 +269,15 @@ procedure CnCalcHammingCode(InBits: TBits; OutBits: TBits; BlockBitCount: Intege
 
 procedure CnVerifyHammingCode(InBits: TBits; OutBits: TBits; BlockBitCount: Integer = 8);
 {* 根据 Hamming 编码过的 Bits 还原并校验其内容，默认分组 8 Bit 也就是 1 字节。
-   假设 InBits 是收到的可能出错了的内容，OutBits 是 CnCalcHammingCode 根据 InBits
-   及分组长度计算出的校验码。本函数校验两者内容并尽量纠错。
+   注意参数顺序与函数名暗示的相反：OutBits 是接收到的可能出错的完整编码流，
+   也就是 CnCalcHammingCode 的输出内容，本函数在其中校验并纠错；
+   InBits 是输出缓冲，还原出的原始数据位写入其中，其原内容与原 Size 均被忽略。
+   本函数每个块最多纠正一位错误，同一块内出错位数超过一位时结果不可靠：
+   可能被误纠为错误内容，也可能因纠错位置越界抛出异常，请勿依赖其处理多位错误。
 
    参数：
-     InBits: TBits                        - 传输来的待校验的位内容，纠错所生成的内容也在其中
-     OutBits: TBits                       - 传输来的待校验的校验码
+     InBits: TBits                        - 输出缓冲，还原出的原始数据位写入其中
+     OutBits: TBits                       - 传输来的可能出错的完整编码流，纠错在其中进行
      BlockBitCount: Integer               - 块的位长度
 
    返回值：（无）
@@ -294,6 +303,7 @@ function CnGalois2Power8Rule: TCnCalculationRule;
 
 function CnCalcReedSolomonCode(Data: TBytes; NeedByteLength: Integer): TBytes;
 {* 根据字节数组内容及要求的纠错长度 M，计算其 Reed Solomon 纠错码，内部默认分组 8 Bit 也就是 1 字节。
+   本实现为系统码，返回值前 N 字节即原始数据。受 GF(2^8) 限制，M 不能超过 255。
 
    参数：
      Data: TBytes                         - 原始待生成校验码的字节数组，长度即算法中的 N
@@ -305,6 +315,8 @@ function CnCalcReedSolomonCode(Data: TBytes; NeedByteLength: Integer): TBytes;
 function CnVerifyReedSolomonCode(Code: TBytes; CodeByteLength: Integer;
   Indexes: TBytes {$IFNDEF DYNARRAY_PARAM_NO_DEFVALUE_BUG} = nil {$ENDIF}): TBytes;
 {* 根据 Reed Solomon 纠错码还原并校验其内容，内部默认分组 8 Bit 也就是 1 字节。
+   注意本实现是纯纠删码，只处理分片丢失：存活分片若内容被篡改或传输出错，
+   还原结果将静默出错，本函数不做任何完整性检测，调用方需自行增加校验。
    Code 表示挑出的原始数据长度个字节（其他的是错误字节抛弃掉了），
    Indexes 代表这批字节在纠错码中的序号，下标从 0 开始到原始数据长度 - 1，
    内容从 0 开始到纠错数据长度也就是 CodeByteLength - 1。
@@ -330,6 +342,8 @@ resourcestring
   SCnErrorOutOfRangeForGalois281 = 'Out of Range for Galois 2^8: %d, %d';
   SCnErrorVandermondeMatrixParam = 'Vandermonde Matrix Params Error.';
   SCnErrorReedSolomonIndexParam = 'Reed Solomon Code Index Error.';
+  SCnErrorOutBitsCalculateHamming = 'Error OutBits Calculate Hamming.';
+  SCnErrorGaloisMatrixSingular = 'Galois Matrix is Singular.';
 
 const
   GALOIS2POWER8_LIMIT = 255;
@@ -344,8 +358,7 @@ var
 {* 返回全局的 GP(2^8) 的运算规则}
 function CnGalois2Power8Rule: TCnCalculationRule;
 begin
-  if FGalois2Power8Rule = nil then
-    FGalois2Power8Rule := TCnGalois2Power8Rule.Create;
+  // 全局实例在 initialization 中提前创建，此处直接返回，避免多线程首次调用竞态
   Result := FGalois2Power8Rule;
 end;
 
@@ -422,6 +435,9 @@ begin
   if (InBits = nil) or (InBits.Size <= 0) then
     raise ECnHammingException.Create(SCnErrorInBitsCalculateHamming);
 
+  if OutBits = nil then
+    raise ECnHammingException.Create(SCnErrorOutBitsCalculateHamming);
+
   if InBits.Size mod BlockBitCount <> 0 then
     raise ECnHammingException.CreateFmt(SCnErrorPaddingSizeForBlockBit, [InBits.Size, BlockBitCount]);
 
@@ -496,6 +512,9 @@ begin
   VerificationBitCount := CnCalcHammingVerificationBitCountFromBlockBitCount(BlockBitCount);
 
   if (OutBits = nil) or (OutBits.Size <= 0) then
+    raise ECnHammingException.Create(SCnErrorInBitsVerifyHamming);
+
+  if InBits = nil then
     raise ECnHammingException.Create(SCnErrorInBitsVerifyHamming);
 
   if OutBits.Size mod (BlockBitCount + VerificationBitCount) <> 0 then
@@ -695,6 +714,93 @@ begin
   inherited;
 end;
 
+// 用高斯-约当消元法在 GP(2^8) 上求方阵的逆，复杂度为阶数的三次方。
+// 不使用 CnMatrixInverse，后者走伴随矩阵路径，按余子式递归展开求行列式，
+// 复杂度随阶数阶乘级增长，阶数稍大即不可用
+procedure GaloisMatrixInverse(Matrix1: TCnGalois2Power8Matrix; Matrix2: TCnGalois2Power8Matrix);
+var
+  I, J, K, N, PivotRow: Integer;
+  W: TCnGalois2Power8Matrix;
+  Rule: TCnCalculationRule;
+  Pivot, Factor, Tmp: Int64;
+begin
+  if (Matrix1 = nil) or (Matrix2 = nil) or (Matrix2 = Matrix1) or
+    (not Matrix1.IsSquare) then
+    raise ECnReedSolomonException.Create(SCnErrorVandermondeMatrixParam);
+
+  N := Matrix1.RowCount;
+  Rule := CnGalois2Power8Rule;
+
+  W := TCnGalois2Power8Matrix.Create(N, N);
+  try
+    for I := 0 to N - 1 do
+      for J := 0 to N - 1 do
+        W.Value[I, J] := Matrix1.Value[I, J];
+
+    Matrix2.SetE(N);
+
+    for J := 0 to N - 1 do
+    begin
+      // 在第 J 列的第 J 行及以下找非零主元
+      PivotRow := -1;
+      for I := J to N - 1 do
+      begin
+        if W.Value[I, J] <> 0 then
+        begin
+          PivotRow := I;
+          Break;
+        end;
+      end;
+      if PivotRow < 0 then
+        raise ECnReedSolomonException.Create(SCnErrorGaloisMatrixSingular);
+
+      // 交换 W 与 Matrix2 的第 J 行与第 PivotRow 行，GP(2^8) 中加减一致，交换不变号
+      if PivotRow <> J then
+      begin
+        for K := 0 to N - 1 do
+        begin
+          Tmp := W.Value[J, K];
+          W.Value[J, K] := W.Value[PivotRow, K];
+          W.Value[PivotRow, K] := Tmp;
+
+          Tmp := Matrix2.Value[J, K];
+          Matrix2.Value[J, K] := Matrix2.Value[PivotRow, K];
+          Matrix2.Value[PivotRow, K] := Tmp;
+        end;
+      end;
+
+      // 主元行归一化，使 W 的第 J 行第 J 列变为 1
+      Pivot := W.Value[J, J];
+      for K := 0 to N - 1 do
+      begin
+        W.Value[J, K] := Rule.Divide(W.Value[J, K], Pivot);
+        Matrix2.Value[J, K] := Rule.Divide(Matrix2.Value[J, K], Pivot);
+      end;
+
+      // 用第 J 行消去其余各行的第 J 列
+      for I := 0 to N - 1 do
+      begin
+        if I <> J then
+        begin
+          Factor := W.Value[I, J];
+          if Factor <> 0 then
+          begin
+            for K := 0 to N - 1 do
+            begin
+              W.Value[I, K] := Rule.Subtract(W.Value[I, K],
+                Rule.Multiply(Factor, W.Value[J, K]));
+              Matrix2.Value[I, K] := Rule.Subtract(Matrix2.Value[I, K],
+                Rule.Multiply(Factor, Matrix2.Value[J, K]));
+            end;
+          end;
+        end;
+      end;
+    end;
+  finally
+    W.Free;
+  end;
+end;
+
 // 生成 M 行 N 列的系统 RS 生成矩阵 [I | P]：在互异非零求值点 1..M 上取 N 列范德蒙矩阵
 // V_full，再右乘其顶部 N 行方块 A 的逆，得到 G = V_full * A^-1。这样前 N 行是单位阵
 // （前 N 字节保留原始数据），且任意 N 行均可逆，满足任意丢失 M-N 片仍可恢复的要求
@@ -733,7 +839,7 @@ begin
         A.Value[I, J] := V.Value[I, J];
     end;
 
-    CnMatrixInverse(A, AInv);
+    GaloisMatrixInverse(A, AInv);
 
     for I := 0 to M - 1 do
     begin
@@ -850,7 +956,7 @@ begin
 
     // 求残缺范德蒙矩阵的逆
     R := TCnGalois2Power8Matrix.Create(1, 1);
-    CnMatrixInverse(V, R);
+    GaloisMatrixInverse(V, R);
 
     CnMatrixMul(R, D, V); // V 没用了，复用之。N 行 N 列 * N 行 1 列 = N 行 1 列
     SetLength(Result, N);
@@ -865,6 +971,7 @@ begin
 end;
 
 initialization
+  FGalois2Power8Rule := TCnGalois2Power8Rule.Create;
 
 finalization
   FreeAndNil(FGalois2Power8Rule);
