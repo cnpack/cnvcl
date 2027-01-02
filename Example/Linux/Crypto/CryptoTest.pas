@@ -968,6 +968,7 @@ function Test448Sign1: Boolean;
 function Test448Sign2: Boolean;
 function Test448RejectSmallOrderForgery: Boolean;
 function Test448KeyExchangeSmallOrderPoint: Boolean;
+function Test448AffinePointAddUnified: Boolean;
 
 // =============================== Paillier ====================================
 
@@ -3025,6 +3026,7 @@ begin
   MyAssert(Test448Sign2, 'Test448Sign2');
   MyAssert(Test448RejectSmallOrderForgery, 'Test448RejectSmallOrderForgery');
   MyAssert(Test448KeyExchangeSmallOrderPoint, 'Test448KeyExchangeSmallOrderPoint');
+  MyAssert(Test448AffinePointAddUnified, 'Test448AffinePointAddUnified');
 
 // =============================== Paillier ====================================
 
@@ -37877,6 +37879,139 @@ begin
     Clamped.Free;
     Raw.Free;
     Priv.Free;
+  end;
+end;
+
+function Test448AffinePointAddUnified: Boolean;
+var
+  Ed: TCnEd448;
+  P, Sum, Tmp: TCnEcc3Point;
+  Points: array[0..4] of TCnEcc3Point;
+  AffPoints: array[0..4] of TCnEccPoint;
+  AffSum, AffRef: TCnEccPoint;
+  Z: TCnBigNumber;
+  I, J: Integer;
+begin
+  Result := False;
+  Ed := nil;
+  Z := nil;
+  P := nil;
+  Sum := nil;
+  Tmp := nil;
+  AffSum := nil;
+  AffRef := nil;
+  for I := 0 to 4 do
+  begin
+    Points[I] := nil;
+    AffPoints[I] := nil;
+  end;
+  try
+    Ed := TCnEd448.Create;
+    Z := TCnBigNumber.Create;
+    P := TCnEcc3Point.Create;
+    Sum := TCnEcc3Point.Create;
+    Tmp := TCnEcc3Point.Create;
+    AffSum := TCnEccPoint.Create;
+    AffRef := TCnEccPoint.Create;
+    for I := 0 to 4 do
+    begin
+      Points[I] := TCnEcc3Point.Create;
+      AffPoints[I] := TCnEccPoint.Create;
+    end;
+
+    // 构造 O、G、2G、3G、5G，其中 O 为中性点
+    Ed.SetNeutualPoint(AffPoints[0]);
+    AffPoints[1].Assign(Ed.Generator);
+    TCnTwistedEdwardsCurve(Ed).PointAddPoint(AffPoints[1], AffPoints[1], AffPoints[2]);
+    TCnTwistedEdwardsCurve(Ed).PointAddPoint(AffPoints[2], AffPoints[1], AffPoints[3]);
+    TCnTwistedEdwardsCurve(Ed).PointAddPoint(AffPoints[2], AffPoints[3], AffPoints[4]);
+
+    // 为各点配不同的非 1 射影分母 Z，检验射影统一公式与坐标表示无关
+    for I := 0 to 4 do
+    begin
+      CnEccPointToEcc3Point(AffPoints[I], Points[I]);
+      Z.SetWord(12345 + I * 7919);
+      BigNumberDirectMulMod(Points[I].X, Points[I].X, Z, Ed.FiniteFieldSize);
+      BigNumberDirectMulMod(Points[I].Y, Points[I].Y, Z, Ed.FiniteFieldSize);
+      BigNumberCopy(Points[I].Z, Z);
+    end;
+
+    // 覆盖 O+O、O+P、P+O、同点倍乘 P+P 及任意不同点相加，
+    // 以独立的仿射点加公式 PointAddPoint 为参考
+    for I := 0 to 4 do
+      for J := 0 to 4 do
+      begin
+        AffRef.Assign(AffPoints[I]);
+        TCnTwistedEdwardsCurve(Ed).PointAddPoint(AffRef, AffPoints[J], AffRef);
+        Ed.AffinePointAddPoint(Points[I], Points[J], Sum);
+        if not CnAffinePointToEccPoint(Sum, AffSum, Ed.FiniteFieldSize) then
+          Exit;
+        if (BigNumberCompare(AffSum.X, AffRef.X) <> 0) or
+           (BigNumberCompare(AffSum.Y, AffRef.Y) <> 0) then
+          Exit;
+      end;
+
+    // P + (-P) 与 (-P) + P 均应为中性点 (0, 1)
+    for I := 1 to 4 do
+    begin
+      Tmp.Assign(Points[I]);
+      Ed.AffinePointInverse(Tmp);
+
+      Ed.AffinePointAddPoint(Points[I], Tmp, Sum);
+      if not CnAffinePointToEccPoint(Sum, AffSum, Ed.FiniteFieldSize) then
+        Exit;
+      if not (AffSum.X.IsZero and AffSum.Y.IsOne) then
+        Exit;
+
+      Ed.AffinePointAddPoint(Tmp, Points[I], Sum);
+      if not CnAffinePointToEccPoint(Sum, AffSum, Ed.FiniteFieldSize) then
+        Exit;
+      if not (AffSum.X.IsZero and AffSum.Y.IsOne) then
+        Exit;
+    end;
+
+    // Sum 与 P 同为 Tmp 时就地计算，检验输入输出别名安全
+    for I := 1 to 4 do
+    begin
+      Tmp.Assign(Points[I]);
+      AffRef.Assign(AffPoints[I]);
+      TCnTwistedEdwardsCurve(Ed).PointAddPoint(AffRef, AffPoints[I], AffRef);
+      Ed.AffinePointAddPoint(Tmp, Points[I], Tmp);
+      if not CnAffinePointToEccPoint(Tmp, AffSum, Ed.FiniteFieldSize) then
+        Exit;
+      if (BigNumberCompare(AffSum.X, AffRef.X) <> 0) or
+         (BigNumberCompare(AffSum.Y, AffRef.Y) <> 0) then
+        Exit;
+    end;
+
+    // 连续 8 次射影倍乘，Z 持续变化，与独立仿射倍乘链对照
+    Tmp.Assign(Points[1]);
+    AffRef.Assign(AffPoints[1]);
+    for I := 1 to 8 do
+    begin
+      Ed.AffinePointAddPoint(Tmp, Tmp, Tmp);
+      TCnTwistedEdwardsCurve(Ed).PointAddPoint(AffRef, AffRef, AffRef);
+      if not CnAffinePointToEccPoint(Tmp, AffSum, Ed.FiniteFieldSize) then
+        Exit;
+      if (BigNumberCompare(AffSum.X, AffRef.X) <> 0) or
+         (BigNumberCompare(AffSum.Y, AffRef.Y) <> 0) then
+        Exit;
+    end;
+
+    Result := True;
+  finally
+    for I := 0 to 4 do
+    begin
+      AffPoints[I].Free;
+      Points[I].Free;
+    end;
+    AffRef.Free;
+    AffSum.Free;
+    Tmp.Free;
+    Sum.Free;
+    P.Free;
+    Z.Free;
+    Ed.Free;
   end;
 end;
 

@@ -2014,7 +2014,8 @@ function CnField64Ecc4PointToEcc4Point(DestPoint: TCnEcc4Point;
 
 procedure CnCurve448PointToEd448Point(DestPoint: TCnEccPoint; SourcePoint: TCnEccPoint);
 {* 将 Curve448 的坐标点转换为 Ed448 的坐标点，Source 和 Dest 可以相同。
-   注意该方法未验证成功
+   本方法与 CnEd448PointToCurve448Point 均为 RFC 7748 第 4.2 节的 4-isogeny，
+   两者复合得到 [4]P 而非恒等映射，故不能用复合回原坐标的方式验证
 
    参数：
      DestPoint: TCnEccPoint               - Ed448 的坐标点转换结果
@@ -2376,7 +2377,7 @@ const
 // 448 上面两根曲线照理满足 RFC 7748 中标明的 P 有限域内的映射关系
 //
 //  (u, v) = (y^2/x^2, (2 - x^2 - y^2)*y/x^3)                 已验证
-//  (x, y) = (4*v*(u^2 - 1)/(u^4 - 2*u^2 + 4*v^2 + 1),        未验证成功
+//  (x, y) = (4*v*(u^2 - 1)/(u^4 - 2*u^2 + 4*v^2 + 1),        4-isogeny，与上式复合为 [4]P
 //            -(u^5 - 2*u^3 - 4*u*v^2 + u)/(u^5 - 2*u^2*v^2 - 2*u^3 - 2*v^2 + u))
 //
 // =============================================================================
@@ -2561,7 +2562,7 @@ begin
 
     BigNumberDirectMulMod(T1, SourcePoint.X, SourcePoint.X, Prime);
     // 逆元须写入独立临时量：Res 与 X 同对象会触发重复引用检查抛异常
-    BigNumberPrimeModularInverse(TI, T1, Prime);            // TI 得到 1 / x^2
+    BigNumberModularInverse(TI, T1, Prime);                 // TI 得到 1 / x^2
     BigNumberDirectMulMod(T2, SourcePoint.Y, SourcePoint.Y, Prime);
 
     TX := FBigNumberPool.Obtain;
@@ -2576,7 +2577,7 @@ begin
 
     BigNumberDirectMulMod(T1, SourcePoint.X, SourcePoint.X, Prime);
     BigNumberDirectMulMod(T1, T1, SourcePoint.X, Prime);
-    BigNumberPrimeModularInverse(TI, T1, Prime);             // TI 得到 1 / x^3
+    BigNumberModularInverse(TI, T1, Prime);                  // TI 得到 1 / x^3
 
     BigNumberDirectMulMod(DestPoint.Y, TI, T2, Prime);       // V 得到 (2 - x^2 - y^2)*y/x^3
     BigNumberCopy(DestPoint.X, TX);                          // 设置 U
@@ -2819,6 +2820,7 @@ begin
       Exit;
 
     Move(D[0], Dig[0], SizeOf(TCnSHAKE256Digest));
+    MemorySafeZero(@D[0], Length(D)); // D 含确定性 nonce r，用后及时清零
     ReverseMemory(@Dig[0], SizeOf(TCnSHAKE256Digest));
     // RFC 规定用小端序但大数 Binary 是网络字节顺序也就是大端因而需要倒一下
 
@@ -2858,6 +2860,7 @@ begin
       Exit;
 
     Move(D[0], Dig[0], SizeOf(TCnSHAKE256Digest));
+    MemorySafeZero(@D[0], Length(D)); // D 含签名乘数，用后及时清零
     ReverseMemory(@Dig[0], SizeOf(TCnSHAKE256Digest));
     // RFC 规定用小端序但大数 Binary 是网络字节顺序也就是大端因而又需要倒一下
 
@@ -2870,7 +2873,11 @@ begin
 
     Result := True;
   finally
+    if (Stream <> nil) and (Stream.Size > 0) then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
+    if Length(D) > 0 then
+      MemorySafeZero(@D[0], Length(D));
     // Dig 是 r 乘数，泄露后配合公开 (R, S) 可还原私钥 s，用后必须清零
     MemorySafeZero(@Dig[0], SizeOf(TCnSHAKE256Digest));
     FBigNumberPool.Recycle(HP);
@@ -3146,6 +3153,7 @@ begin
     ReverseMemory(Stream.Memory, Stream.Size);
     Result := SHA512Stream(Stream);
   finally
+    MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
   end;
 end;
@@ -3168,6 +3176,9 @@ begin
     if Length(D) = SizeOf(TCnSHAKE256Digest) then
       Move(D[0], Result[0], SizeOf(TCnSHAKE256Digest));
   finally
+    if Length(D) > 0 then
+      MemorySafeZero(@D[0], Length(D));
+    MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
   end;
 end;
@@ -6289,22 +6300,23 @@ var
   A, B, C, D, E, F, G, H, J: TCnBigNumber;
 begin
 {
-    RFC 8032 的三元加速算法，要求方程中的参数 A 为 1
+    RFC 8032 的三元射影统一点加公式，要求非扭曲爱德华曲线的参数 A 为 1。
+    Ed448 满足 A 为平方数且 d 非平方数，因此该公式对 P = Q、P = -Q、
+    中性点及任意不同点均成立，无需先判定两点是否相等再分支。
+    这样既消除了每次点加为判等所做的两次模逆，也消除了数据相关分支。
 
-    不同点加                 同点倍乘
-
-    A = Z1*Z2                B = (X1+Y1)^2
-    B = A^2                  C = X1^2
-    C = X1*X2                D = Y1^2
-    D = Y1*Y2                E = C+D
-    E = d*C*D                H = Z1^2
-    F = B-E                  J = E-2*H
+    A = Z1*Z2
+    B = A^2
+    C = X1*X2
+    D = Y1*Y2
+    E = d*C*D
+    F = B-E
     G = B+E
     H = (X1+Y1)*(X2+Y2)
 
-    X3 = A*F*(H-C-D)         X3 = (B-E)*J
-    Y3 = A*G*(D-C)           Y3 = E*(C-D)
-    Z3 = F*G                 Z3 = E*J
+    X3 = A*F*(H-C-D)
+    Y3 = A*G*(D-C)
+    Z3 = F*G
 }
 
   A := nil;
@@ -6328,58 +6340,32 @@ begin
     H := FBigNumberPool.Obtain;
     J := FBigNumberPool.Obtain;
 
-    if CnAffineEcc3PointEqual(P, Q, FFiniteFieldSize) then
-    begin
-      // 是同一个点
-      BigNumberAddMod(B, P.X, P.Y, FFiniteFieldSize);
-      BigNumberDirectMulMod(B, B, B, FFiniteFieldSize);      // B = (X + Y)^2
+    BigNumberDirectMulMod(A, P.Z, Q.Z, FFiniteFieldSize);  // A = Z1 * Z2
+    BigNumberDirectMulMod(B, A, A, FFiniteFieldSize);      // B = A^2
+    BigNumberDirectMulMod(C, P.X, Q.X, FFiniteFieldSize);  // C = X1 * X2
+    BigNumberDirectMulMod(D, P.Y, Q.Y, FFiniteFieldSize);  // D = Y1 * Y2
 
-      BigNumberDirectMulMod(C, P.X, P.X, FFiniteFieldSize);  // C = X^2
-      BigNumberDirectMulMod(D, P.Y, P.Y, FFiniteFieldSize);  // D = Y^2
-      BigNumberAddMod(E, C, D, FFiniteFieldSize);            // E = C + D
-      BigNumberDirectMulMod(H, P.Z, P.Z, FFiniteFieldSize);  // H = Z1^2
+    BigNumberDirectMulMod(E, FCoefficientD, C, FFiniteFieldSize);
+    BigNumberDirectMulMod(E, E, D, FFiniteFieldSize);      // E = d*C*D
 
-      BigNumberAddMod(H, H, H, FFiniteFieldSize);            // H = 2 * H
-      BigNumberSubMod(J, E, H, FFiniteFieldSize);            // J = E - 2 * H
+    BigNumberSubMod(F, B, E, FFiniteFieldSize);            // F = B - E
+    BigNumberAddMod(G, B, E, FFiniteFieldSize);            // G = B + E
 
-      BigNumberSubMod(B, B, E, FFiniteFieldSize);            // B 发生变化但后面不用 B 了
-      BigNumberDirectMulMod(Sum.X, B, J, FFiniteFieldSize);  // X3 = (B - E) * J
+    // 后面 E 用不着，和 J 一块做临时变量
+    BigNumberAddMod(J, Q.X, Q.Y, FFiniteFieldSize);        // J = X2 + Y2
+    BigNumberAddMod(E, P.X, P.Y, FFiniteFieldSize);        // E = X1 + Y1
+    BigNumberDirectMulMod(H, E, J, FFiniteFieldSize);      // H = (X1 + Y1) * (X2 + Y2)
 
-      BigNumberSubMod(C, C, D, FFiniteFieldSize);            // C 发生变化但后面不用 C 了
-      BigNumberDirectMulMod(Sum.Y, E, C, FFiniteFieldSize);  // Y3 = E * (C - D)
+    BigNumberSubMod(H, H, C, FFiniteFieldSize);
+    BigNumberSubMod(H, H, D, FFiniteFieldSize);            // H 发生变化但后面不用 H 了
+    BigNumberDirectMulMod(H, H, A, FFiniteFieldSize);
+    BigNumberDirectMulMod(Sum.X, H, F, FFiniteFieldSize);  // X3 = A*F*(H-C-D)
 
-      BigNumberDirectMulMod(Sum.Z, E, J, FFiniteFieldSize);  // Z3 = E * J
-    end
-    else
-    begin
-      // 不是同一个点
-      BigNumberDirectMulMod(A, P.Z, Q.Z, FFiniteFieldSize);  // A = Z1 * Z2
-      BigNumberDirectMulMod(B, A, A, FFiniteFieldSize);      // B = A^2
-      BigNumberDirectMulMod(C, P.X, Q.X, FFiniteFieldSize);  // C = X1 * X2
-      BigNumberDirectMulMod(D, P.Y, Q.Y, FFiniteFieldSize);  // D = Y1 * Y2
+    BigNumberSubMod(D, D, C, FFiniteFieldSize);            // D 发生变化但后面不用 D 了
+    BigNumberDirectMulMod(D, D, A, FFiniteFieldSize);
+    BigNumberDirectMulMod(Sum.Y, D, G, FFiniteFieldSize);  // Y3 = A*G*(D-C)
 
-      BigNumberDirectMulMod(E, FCoefficientD, C, FFiniteFieldSize);
-      BigNumberDirectMulMod(E, E, D, FFiniteFieldSize);      // E = d*C*D
-
-      BigNumberSubMod(F, B, E, FFiniteFieldSize);            // F = B - E
-      BigNumberAddMod(G, B, E, FFiniteFieldSize);            // G = B + E
-
-      // 后面 E 用不着，和 J 一块做临时变量
-      BigNumberAddMod(J, Q.X, Q.Y, FFiniteFieldSize);        // J = X2 + Y2
-      BigNumberAddMod(E, P.X, P.Y, FFiniteFieldSize);        // E = X1 + Y1
-      BigNumberDirectMulMod(H, E, J, FFiniteFieldSize);      // H = (X1 + Y1) * (X2 + Y2)
-
-      BigNumberSubMod(H, H, C, FFiniteFieldSize);
-      BigNumberSubMod(H, H, D, FFiniteFieldSize);            // H 发生变化但后面不用 H 了
-      BigNumberDirectMulMod(H, H, A, FFiniteFieldSize);
-      BigNumberDirectMulMod(Sum.X, H, F, FFiniteFieldSize);  // X3 = A*F*(H-C-D)
-
-      BigNumberSubMod(D, D, C, FFiniteFieldSize);            // D 发生变化但后面不用 D 了
-      BigNumberDirectMulMod(D, D, A, FFiniteFieldSize);
-      BigNumberDirectMulMod(Sum.Y, D, G, FFiniteFieldSize);  // Y3 = A*G*(D-C)
-
-      BigNumberDirectMulMod(Sum.Z, F, G, FFiniteFieldSize);  // Z3 = F*G
-    end;
+    BigNumberDirectMulMod(Sum.Z, F, G, FFiniteFieldSize);  // Z3 = F*G
   finally
     FBigNumberPool.Recycle(J);
     FBigNumberPool.Recycle(H);
