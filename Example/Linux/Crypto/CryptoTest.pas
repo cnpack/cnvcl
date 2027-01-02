@@ -3650,13 +3650,12 @@ begin
   if GetUInt32HighBits(Cardinal(1) shl 31) <> 31 then Exit;
   if GetUInt32HighBits(Cardinal(-1)) <> 31 then Exit;
 
-  for I := 0 to 62 do
+  for I := 0 to 63 do
   begin
     if GetUInt64HighBits(TUInt64(1) shl I) <> I then Exit;
     if GetUInt64HighBits((TUInt64(1) shl I) - 1) <> I - 1 then Exit;
     if (I > 0) and (GetUInt64HighBits((TUInt64(1) shl I) + 1) <> I) then Exit;
   end;
-  if GetUInt64HighBits(TUInt64(1) shl 63) <> 63 then Exit;
   if GetUInt64HighBits(CN_MAX_TUINT64) <> 63 then Exit;
 
   Result := True;
