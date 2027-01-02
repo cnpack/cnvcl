@@ -3,12 +3,13 @@ SETLOCAL
 CD /D "%~dp0"
 
 REM ======================================================================
-REM Build the Crypto test example with all Delphi versions and FPC.
+REM Build the Crypto test example with all Delphi versions, FPC and
+REM C++Builder 5/6.
 REM This script only verifies that compilation succeeds.  All compilers
 REM write to the same Crypto.exe in the current directory, which is
 REM overwritten by the next compiler, so no per-version EXE files are kept.
-REM Compiler paths refer to cnwizards/Make/want.xml (D5/D6/D7 paths refer
-REM to cnvcl/Package/BuildPackages.bat).
+REM Compiler paths refer to cnwizards/Make/want.xml (D5/D6/D7 and
+REM C++Builder paths refer to cnvcl/Package/BuildPackages.bat).
 REM ======================================================================
 
 REM Delphi command line compilers (32-bit)
@@ -58,6 +59,10 @@ REM Free Pascal compiler and options (refer to Example/FPC/BuildFpcExamples.bat)
 SET "FPC32=C:\lazarus\fpc\3.2.2\bin\i386-win32\fpc.exe"
 SET "FPC_OPTIONS=-MDelphi -Scghi -O1 -gw2 -godwarfsets -gl -l -vewnhibq -Fi..\..\..\Source\Crypto -Fi..\..\..\Source\Common -Fu..\..\..\Source\Crypto -Fu..\..\..\Source\Common -Fu. -dPUREPASCAL"
 
+REM C++Builder 5/6 build tools (bpr2mak converts the .bpr to a makefile)
+SET "BCB5BIN=C:\Program Files\Borland\CBuilder5\Bin"
+SET "BCB6BIN=C:\Program Files\Borland\CBuilder6\Bin"
+
 SET /A OK_COUNT=0
 SET /A SKIP_COUNT=0
 SET /A FAIL_COUNT=0
@@ -98,6 +103,7 @@ CALL :BUILD_DELPHI "Delphi 13.1 Florence or below 64-bit" "%DCC130F1_64%" "%NSFL
 CALL :BUILD_DELPHI "Delphi 13.2 Florence" "%DCC130F%" "%NSFLAG%" || GOTO :FAIL
 CALL :BUILD_DELPHI "Delphi 13.2 Florence 64-bit" "%DCC130F_64%" "%NSFLAG%" || GOTO :FAIL
 CALL :BUILD_FPC "FPC 3.2.2" "%FPC32%" || GOTO :FAIL
+CALL :BUILD_BCB "C++Builder 5" "%BCB5BIN%" "Crypto" || GOTO :FAIL
 
 ECHO ============================================================
 ECHO Build summary: OK=%OK_COUNT% SKIPPED=%SKIP_COUNT% FAILED=0
@@ -160,22 +166,120 @@ ECHO [OK] %CC_NAME%
 SET /A OK_COUNT+=1
 GOTO :EOF
 
+:BUILD_BCB
+SET "CC_NAME=%~1"
+SET "CC_BIN=%~2"
+SET "BPR_BASE=%~3"
+IF NOT EXIST "%CC_BIN%\bpr2mak.exe" (
+  ECHO [SKIP] %CC_NAME%: compiler not found: %CC_BIN%\bpr2mak.exe
+  SET /A SKIP_COUNT+=1
+  EXIT /B 0
+)
+IF NOT EXIST "%CC_BIN%\make.exe" (
+  ECHO [SKIP] %CC_NAME%: compiler not found: %CC_BIN%\make.exe
+  SET /A SKIP_COUNT+=1
+  EXIT /B 0
+)
+IF NOT EXIST "%BPR_BASE%.bpr" (
+  ECHO [FAIL] %CC_NAME%: project file not found: %BPR_BASE%.bpr
+  SET /A FAIL_COUNT+=1
+  EXIT /B 1
+)
+REM The generated makefile expands $(BCB)\BIN tools without quotes.
+REM Use the 8.3 short path so paths containing spaces (Program Files) work.
+FOR %%I IN ("%CC_BIN%\..") DO SET "BCB_FULL=%%~fI"
+FOR %%I IN ("%BCB_FULL%") DO SET "BCB=%%~sI"
+SET "PATH=%CC_BIN%;%PATH%"
+ECHO ============================================================
+ECHO [BUILD] %CC_NAME%: %CC_BIN%
+CALL :CLEANTMP
+"%CC_BIN%\bpr2mak.exe" -t"%CC_BIN%\DEFAULT.BMK" "%BPR_BASE%.bpr" -q
+IF ERRORLEVEL 1 (
+  CALL :CLEANBCB
+  ECHO [FAIL] %CC_NAME%: bpr2mak failed
+  SET /A FAIL_COUNT+=1
+  EXIT /B 1
+)
+SET "MAK_FILE=%BPR_BASE%.mak"
+"%CC_BIN%\make.exe" -f%MAK_FILE%
+IF ERRORLEVEL 1 (
+  CALL :CLEANBCB
+  ECHO [FAIL] %CC_NAME%: make failed
+  SET /A FAIL_COUNT+=1
+  EXIT /B 1
+)
+CALL :CLEANBCB
+ECHO [OK] %CC_NAME%
+SET /A OK_COUNT+=1
+GOTO :EOF
+
 REM Clean temporary build files from this directory and source directories
 :CLEANTMP
   DEL /Q *.dcu 2> NUL
+  DEL /Q *.hpp 2> NUL
+  DEL /Q *.tds 2> NUL
   DEL /Q *.ppu 2> NUL
   DEL /Q *.o 2> NUL
   DEL /Q *.obj 2> NUL
   DEL /Q *.rsj 2> NUL
   DEL /Q *.or 2> NUL
   DEL /Q *.drc 2> NUL
+  DEL /Q *.ilc 2> NUL
+  DEL /Q *.ild 2> NUL
+  DEL /Q *.map 2> NUL
+  DEL /Q *.lib 2> NUL
+  DEL /Q *.bpi 2> NUL
+  DEL /Q Crypto.mak 2> NUL
+  DEL /Q Crypto_CB6.mak 2> NUL
   DEL /Q Crypto.exe 2> NUL
   DEL /Q ..\..\..\Source\Common\*.dcu 2> NUL
   DEL /Q ..\..\..\Source\Crypto\*.dcu 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.hpp 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.hpp 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.tds 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.tds 2> NUL
   DEL /Q ..\..\..\Source\Common\*.ppu 2> NUL
   DEL /Q ..\..\..\Source\Crypto\*.ppu 2> NUL
   DEL /Q ..\..\..\Source\Common\*.o 2> NUL
   DEL /Q ..\..\..\Source\Crypto\*.o 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.obj 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.obj 2> NUL
   DEL /Q ..\..\..\Source\Common\*.rsj 2> NUL
   DEL /Q ..\..\..\Source\Crypto\*.rsj 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.drc 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.drc 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.lib 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.lib 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.bpi 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.bpi 2> NUL
+GOTO :EOF
+
+REM Clean C++Builder generated intermediate files
+:CLEANBCB
+  DEL /Q Crypto.mak 2> NUL
+  DEL /Q Crypto_CB6.mak 2> NUL
+  DEL /Q *.hpp 2> NUL
+  DEL /Q *.tds 2> NUL
+  DEL /Q *.obj 2> NUL
+  DEL /Q *.dcu 2> NUL
+  DEL /Q *.drc 2> NUL
+  DEL /Q *.ilc 2> NUL
+  DEL /Q *.ild 2> NUL
+  DEL /Q *.map 2> NUL
+  DEL /Q *.lib 2> NUL
+  DEL /Q *.bpi 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.obj 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.obj 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.hpp 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.hpp 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.tds 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.tds 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.dcu 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.dcu 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.drc 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.drc 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.lib 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.lib 2> NUL
+  DEL /Q ..\..\..\Source\Common\*.bpi 2> NUL
+  DEL /Q ..\..\..\Source\Crypto\*.bpi 2> NUL
 GOTO :EOF

@@ -40,6 +40,16 @@ interface
 
 // 注意为了保持测试用例的纯净性，不能 {$I CnPack.inc}
 
+// C++Builder 5/6 不带 ZLib，CnZip 无法编译，跳过 Zip 相关测试
+{$IFDEF BCB}
+  {$IFDEF VER130}
+    {$DEFINE NO_ZLIB}
+  {$ENDIF}
+  {$IFDEF VER140}
+    {$DEFINE NO_ZLIB}
+  {$ENDIF}
+{$ENDIF}
+
 {$IFDEF FPC}
 {$MODE Delphi}
 // FPC 下要关闭 Range Check 以避免编译出错
@@ -55,7 +65,7 @@ uses
   CnPemUtils, CnInt128, CnRC4, CnPDFCrypt, CnDSA, CnBLAKE, CnBLAKE2, CnBLAKE3,
   CnXXH, CnWideStrings, CnContainers, CnMLKEM, CnMLDSA, CnSLHDSA, CnCalendar,
   CnBigDecimal, CnBigRational, CnComplex, CnDFT, CnMath, CnMatrix, CnQRCode, CnRandom,
-  CnOTP, CnStrings, CnHashMap, CnFloat, CnSEA, CnTree, CnZip;
+  CnOTP, CnStrings, CnHashMap, CnFloat, CnSEA, CnTree{$IFNDEF NO_ZLIB}, CnZip{$ENDIF};
 
 // 2009 ~ XE3 有 Local Const Too Many 的 Bug
 {$IFDEF VER200}
@@ -209,6 +219,8 @@ function TestCalendarReviewStrictDateValidation: Boolean;
 function TestCalendarReviewSunRiseSet: Boolean;
 function TestCalendarReviewSunRiseSetQuad: Boolean;
 
+{$IFNDEF NO_ZLIB}
+
 // ================================ Zip ========================================
 
 function TestZipMemStreamRoundTrip: Boolean;
@@ -224,6 +236,8 @@ function TestZipMemIndexOf: Boolean;
 function TestZipMemUtf8Flags: Boolean;
 function TestZipMemLimits: Boolean;
 function TestZipMemAddStreamStuck: Boolean;
+
+{$ENDIF}
 
 // ============================== Complex ======================================
 
@@ -2267,6 +2281,8 @@ begin
   MyAssert(TestCalendarReviewSunRiseSet, 'TestCalendarReviewSunRiseSet');
   MyAssert(TestCalendarReviewSunRiseSetQuad, 'TestCalendarReviewSunRiseSetQuad');
 
+{$IFNDEF NO_ZLIB}
+
 // ================================ Zip ========================================
 
   MyAssert(TestZipMemStreamRoundTrip, 'TestZipMemStreamRoundTrip');
@@ -2282,6 +2298,8 @@ begin
   MyAssert(TestZipMemUtf8Flags, 'TestZipMemUtf8Flags');
   MyAssert(TestZipMemLimits, 'TestZipMemLimits');
   MyAssert(TestZipMemAddStreamStuck, 'TestZipMemAddStreamStuck');
+
+{$ENDIF}
 
 // =============================== Complex =====================================
 
@@ -8461,6 +8479,8 @@ begin
   Result := True;
 end;
 
+{$IFNDEF NO_ZLIB}
+
 // ================================ Zip ========================================
 
 // CnZip 的用例全部走内存（TMemoryStream），不碰文件，各个平台上的表现一样。
@@ -9629,6 +9649,8 @@ begin
   end;
   Result := True;
 end;
+
+{$ENDIF}
 
 // ============================== Complex ======================================
 

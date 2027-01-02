@@ -9,34 +9,34 @@
       ..\..\..\Source\Crypto\CnBerUtils.obj ..\..\..\Source\Crypto\CnBigNumber.obj 
       ..\..\..\Source\Crypto\CnBits.obj ..\..\..\Source\Crypto\CnBLAKE.obj 
       ..\..\..\Source\Crypto\CnBLAKE2.obj ..\..\..\Source\Crypto\CnBLAKE3.obj 
-      ..\..\..\Source\Crypto\CnCalendar.obj ..\..\..\Source\Crypto\CnCertificateAuthority.obj 
+      ..\..\..\Source\Common\CnCalendar.obj ..\..\..\Source\Crypto\CnCertificateAuthority.obj 
       ..\..\..\Source\Crypto\CnChaCha20.obj ..\..\..\Source\Crypto\CnComplex.obj 
       ..\..\..\Source\Crypto\CnCRC32.obj ..\..\..\Source\Crypto\CnDES.obj 
-      ..\..\..\Source\Crypto\CnDFT.obj ..\..\..\Source\Crypto\CnECC.obj 
-      ..\..\..\Source\Crypto\CnFEC.obj ..\..\..\Source\Crypto\CnFNV.obj 
-      ..\..\..\Source\Crypto\CnInt128.obj ..\..\..\Source\Crypto\CnKDF.obj 
-      ..\..\..\Source\Crypto\CnLattice.obj ..\..\..\Source\Crypto\CnMD5.obj 
-      ..\..\..\Source\Crypto\CnMLDSA.obj ..\..\..\Source\Crypto\CnMLKEM.obj 
-      ..\..\..\Source\Crypto\CnNative.obj ..\..\..\Source\Crypto\CnOTP.obj 
-      ..\..\..\Source\Crypto\CnOTS.obj ..\..\..\Source\Crypto\CnPaillier.obj 
-      ..\..\..\Source\Crypto\CnPDFCrypt.obj ..\..\..\Source\Crypto\CnPemUtils.obj 
-      ..\..\..\Source\Crypto\CnPoly1305.obj ..\..\..\Source\Crypto\CnPolynomial.obj 
-      ..\..\..\Source\Crypto\CnPrime.obj ..\..\..\Source\Crypto\CnQRCode.obj 
-      ..\..\..\Source\Crypto\CnRandom.obj ..\..\..\Source\Crypto\CnRC4.obj 
-      ..\..\..\Source\Crypto\CnRSA.obj ..\..\..\Source\Crypto\CnSEA.obj 
-      ..\..\..\Source\Crypto\CnSecretSharing.obj ..\..\..\Source\Crypto\CnSHA1.obj 
-      ..\..\..\Source\Crypto\CnSHA2.obj ..\..\..\Source\Crypto\CnSHA3.obj 
-      ..\..\..\Source\Crypto\CnSLHDSA.obj ..\..\..\Source\Crypto\CnSM2.obj 
-      ..\..\..\Source\Crypto\CnSM3.obj ..\..\..\Source\Crypto\CnSM4.obj 
-      ..\..\..\Source\Crypto\CnSM9.obj ..\..\..\Source\Crypto\CnTEA.obj 
-      ..\..\..\Source\Crypto\CnVector.obj ..\..\..\Source\Crypto\CnXXH.obj 
-      ..\..\..\Source\Crypto\CnZUC.obj ..\..\..\Source\Common\CnBigDecimal.obj 
-      ..\..\..\Source\Common\CnBigRational.obj ..\..\..\Source\Common\CnConsts.obj 
-      ..\..\..\Source\Common\CnContainers.obj ..\..\..\Source\Common\CnFileUtils.obj 
-      ..\..\..\Source\Common\CnFloat.obj ..\..\..\Source\Common\CnHashMap.obj 
-      ..\..\..\Source\Common\CnMath.obj ..\..\..\Source\Common\CnMatrix.obj 
-      ..\..\..\Source\Common\CnTree.obj ..\..\..\Source\Common\CnStrings.obj 
-      ..\..\..\Source\Common\CnWideStrings.obj ..\..\..\Source\Common\CnZip.obj 
+      ..\..\..\Source\Crypto\CnDFT.obj ..\..\..\Source\Crypto\CnDSA.obj 
+      ..\..\..\Source\Crypto\CnECC.obj ..\..\..\Source\Crypto\CnFEC.obj 
+      ..\..\..\Source\Crypto\CnFNV.obj ..\..\..\Source\Crypto\CnInt128.obj 
+      ..\..\..\Source\Crypto\CnKDF.obj ..\..\..\Source\Crypto\CnLattice.obj 
+      ..\..\..\Source\Crypto\CnMD5.obj ..\..\..\Source\Crypto\CnMLDSA.obj 
+      ..\..\..\Source\Crypto\CnMLKEM.obj ..\..\..\Source\Crypto\CnNative.obj 
+      ..\..\..\Source\Crypto\CnOTP.obj ..\..\..\Source\Crypto\CnOTS.obj 
+      ..\..\..\Source\Crypto\CnPaillier.obj ..\..\..\Source\Crypto\CnPDFCrypt.obj 
+      ..\..\..\Source\Crypto\CnPemUtils.obj ..\..\..\Source\Crypto\CnPoly1305.obj 
+      ..\..\..\Source\Crypto\CnPolynomial.obj ..\..\..\Source\Crypto\CnPrime.obj 
+      ..\..\..\Source\Crypto\CnQRCode.obj ..\..\..\Source\Crypto\CnRandom.obj 
+      ..\..\..\Source\Crypto\CnRC4.obj ..\..\..\Source\Crypto\CnRSA.obj 
+      ..\..\..\Source\Crypto\CnSEA.obj ..\..\..\Source\Crypto\CnSecretSharing.obj 
+      ..\..\..\Source\Crypto\CnSHA1.obj ..\..\..\Source\Crypto\CnSHA2.obj 
+      ..\..\..\Source\Crypto\CnSHA3.obj ..\..\..\Source\Crypto\CnSLHDSA.obj 
+      ..\..\..\Source\Crypto\CnSM2.obj ..\..\..\Source\Crypto\CnSM3.obj 
+      ..\..\..\Source\Crypto\CnSM4.obj ..\..\..\Source\Crypto\CnSM9.obj 
+      ..\..\..\Source\Crypto\CnTEA.obj ..\..\..\Source\Crypto\CnVector.obj 
+      ..\..\..\Source\Crypto\CnXXH.obj ..\..\..\Source\Crypto\CnZUC.obj 
+      ..\..\..\Source\Common\CnBigDecimal.obj ..\..\..\Source\Common\CnBigRational.obj 
+      ..\..\..\Source\Common\CnConsts.obj ..\..\..\Source\Common\CnContainers.obj 
+      ..\..\..\Source\Common\CnFileUtils.obj ..\..\..\Source\Common\CnFloat.obj 
+      ..\..\..\Source\Common\CnHashMap.obj ..\..\..\Source\Common\CnMath.obj 
+      ..\..\..\Source\Common\CnMatrix.obj ..\..\..\Source\Common\CnTree.obj 
+      ..\..\..\Source\Common\CnStrings.obj ..\..\..\Source\Common\CnWideStrings.obj 
       CryptoTest.obj Crypto.obj"/>
     <RESFILES value=""/>
     <IDLFILES value=""/>
@@ -70,7 +70,7 @@
       -I$(BCB)\include\vcl -src_suffix cpp -D_DEBUG -boa"/>
     <CFLAG1 value="-Od -H=$(BCB)\lib\vcl50.csm -Hc -Vx -Ve -X- -r- -a8 -b- -k -y -v -vi- -tWC 
       -tWM -c"/>
-    <PFLAGS value="-$YD -$W -$O- -v -JPHNE -M"/>
+    <PFLAGS value="-$YD -$W -$O- -v -JPHNE -M -I..\..\..\Source\Common;..\..\..\Source\Crypto"/>
     <RFLAGS value=""/>
     <AFLAGS value="/mx /w2 /zd"/>
     <LFLAGS value="-D&quot;&quot; -ap -Tpe -x -Gn -v"/>
