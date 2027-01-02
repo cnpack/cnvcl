@@ -1585,6 +1585,15 @@ begin
   PCardinal(@R[4])^ := UInt32HostToNetwork(Z1);
   PCardinal(@R[8])^ := UInt32HostToNetwork(Z2);
   PCardinal(@R[12])^ := UInt32HostToNetwork(Z3);
+
+  MemorySafeZero(@V0, SizeOf(Cardinal));
+  MemorySafeZero(@V1, SizeOf(Cardinal));
+  MemorySafeZero(@V2, SizeOf(Cardinal));
+  MemorySafeZero(@V3, SizeOf(Cardinal));
+  MemorySafeZero(@Z0, SizeOf(Cardinal));
+  MemorySafeZero(@Z1, SizeOf(Cardinal));
+  MemorySafeZero(@Z2, SizeOf(Cardinal));
+  MemorySafeZero(@Z3, SizeOf(Cardinal));
 end;
 
 procedure GHash128(var HashKey: TCnGHash128Key; Data: Pointer; DataByteLength: Integer;

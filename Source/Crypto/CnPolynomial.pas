@@ -6099,7 +6099,7 @@ end;
 
 destructor TCnInt64Polynomial.Destroy;
 begin
-
+  SafeClear;
   inherited;
 end;
 
@@ -8001,6 +8001,8 @@ end;
 
 procedure TCnInt64PolynomialPool.Recycle(Poly: TCnInt64Polynomial);
 begin
+  if Poly <> nil then
+    Poly.SafeClear;
   inherited Recycle(Poly);
 end;
 

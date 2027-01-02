@@ -279,64 +279,75 @@ begin
   if (Password = '') or (OutKey = nil) or (KeyLength < 8) then
     Exit;
 
-  SetLength(SaltBuf, 8);
-  FillChar(SaltBuf[1], Length(SaltBuf), 0);
-  if Salt <> '' then
-    Move(Salt[1], SaltBuf[1], Min(Length(Salt), 8));
+  try
+    SetLength(SaltBuf, 8);
+    FillChar(SaltBuf[1], Length(SaltBuf), 0);
+    if Salt <> '' then
+      Move(Salt[1], SaltBuf[1], Min(Length(Salt), 8));
 
-  if not (KeyHash in [ckdMd5, ckdSha256]) then
-    raise ECnKDFException.Create(SCnErrorKDFHashNOTSupport);
+    if not (KeyHash in [ckdMd5, ckdSha256]) then
+      raise ECnKDFException.Create(SCnErrorKDFHashNOTSupport);
 
-  PS := AnsiString(Password) + SaltBuf; // 规定前 8 个字节作为 Salt
-  if KeyHash = ckdMd5 then
-  begin
-    SetLength(PSMD5, SizeOf(TCnMD5Digest) + Length(PS));
-    Move(PS[1], PSMD5[SizeOf(TCnMD5Digest) + 1], Length(PS));
-    Md5Dig := MD5StringA(PS);
-    // 密码与 Salt 拼起来的 MD5 结果（16 Byte）作为第一部分
-
-    Move(Md5Dig[0], OutKey^, Min(KeyLength, SizeOf(TCnMD5Digest)));
-    if KeyLength <= SizeOf(TCnMD5Digest) then
+    PS := AnsiString(Password) + SaltBuf; // 规定前 8 个字节作为 Salt
+    if KeyHash = ckdMd5 then
     begin
-      Result := True;
-      Exit;
-    end;
+      SetLength(PSMD5, SizeOf(TCnMD5Digest) + Length(PS));
+      Move(PS[1], PSMD5[SizeOf(TCnMD5Digest) + 1], Length(PS));
+      Md5Dig := MD5StringA(PS);
+      // 密码与 Salt 拼起来的 MD5 结果（16 Byte）作为第一部分
 
-    KeyLength := KeyLength - SizeOf(TCnMD5Digest);
-    OutKey := PAnsiChar(TCnNativeUInt(OutKey) + SizeOf(TCnMD5Digest));
+      Move(Md5Dig[0], OutKey^, Min(KeyLength, SizeOf(TCnMD5Digest)));
+      if KeyLength <= SizeOf(TCnMD5Digest) then
+      begin
+        Result := True;
+        Exit;
+      end;
 
-    Move(Md5Dig[0], PSMD5[1], SizeOf(TCnMD5Digest));
-    Md5Dig2 := MD5StringA(PSMD5);
-    Move(Md5Dig2[0], OutKey^, Min(KeyLength, SizeOf(TCnMD5Digest)));
-    if KeyLength <= SizeOf(TCnMD5Digest) then
-      Result := True;
+      KeyLength := KeyLength - SizeOf(TCnMD5Digest);
+      OutKey := PAnsiChar(TCnNativeUInt(OutKey) + SizeOf(TCnMD5Digest));
 
-    // 否则 KeyLength 太大，满足不了
-  end
-  else if KeyHash = ckdSha256 then
-  begin
-    SetLength(PSSHA256, SizeOf(TCnSHA256Digest) + Length(PS));
-    Move(PS[1], PSSHA256[SizeOf(TCnSHA256Digest) + 1], Length(PS));
-    Sha256Dig := SHA256StringA(PS);
-    // 密码与 Salt 拼起来的 SHA256 结果（32 Byte）作为第一部分
+      Move(Md5Dig[0], PSMD5[1], SizeOf(TCnMD5Digest));
+      Md5Dig2 := MD5StringA(PSMD5);
+      Move(Md5Dig2[0], OutKey^, Min(KeyLength, SizeOf(TCnMD5Digest)));
+      if KeyLength <= SizeOf(TCnMD5Digest) then
+        Result := True;
 
-    Move(Sha256Dig[0], OutKey^, Min(KeyLength, SizeOf(TCnSHA256Digest)));
-    if KeyLength <= SizeOf(TCnSHA256Digest) then
+      // 否则 KeyLength 太大，满足不了
+    end
+    else if KeyHash = ckdSha256 then
     begin
-      Result := True;
-      Exit;
+      SetLength(PSSHA256, SizeOf(TCnSHA256Digest) + Length(PS));
+      Move(PS[1], PSSHA256[SizeOf(TCnSHA256Digest) + 1], Length(PS));
+      Sha256Dig := SHA256StringA(PS);
+      // 密码与 Salt 拼起来的 SHA256 结果（32 Byte）作为第一部分
+
+      Move(Sha256Dig[0], OutKey^, Min(KeyLength, SizeOf(TCnSHA256Digest)));
+      if KeyLength <= SizeOf(TCnSHA256Digest) then
+      begin
+        Result := True;
+        Exit;
+      end;
+
+      KeyLength := KeyLength - SizeOf(TCnSHA256Digest);
+      OutKey := PAnsiChar(TCnNativeUInt(OutKey) + SizeOf(TCnSHA256Digest));
+
+      Move(Sha256Dig[0], PSSHA256[1], SizeOf(TCnSHA256Digest));
+      Sha256Dig2 := SHA256StringA(PSSHA256);
+      Move(Sha256Dig2[0], OutKey^, Min(KeyLength, SizeOf(TCnSHA256Digest)));
+      if KeyLength <= SizeOf(TCnSHA256Digest) then
+        Result := True;
+
+      // Otherwise KeyLength too large, cannot satisfy
     end;
-
-    KeyLength := KeyLength - SizeOf(TCnSHA256Digest);
-    OutKey := PAnsiChar(TCnNativeUInt(OutKey) + SizeOf(TCnSHA256Digest));
-
-    Move(Sha256Dig[0], PSSHA256[1], SizeOf(TCnSHA256Digest));
-    Sha256Dig2 := SHA256StringA(PSSHA256);
-    Move(Sha256Dig2[0], OutKey^, Min(KeyLength, SizeOf(TCnSHA256Digest)));
-    if KeyLength <= SizeOf(TCnSHA256Digest) then
-      Result := True;
-
-    // 否则 KeyLength 太大，满足不了
+  finally
+    MemorySafeZero(@Md5Dig[0], SizeOf(TCnMD5Digest));
+    MemorySafeZero(@Md5Dig2[0], SizeOf(TCnMD5Digest));
+    MemorySafeZero(@Sha256Dig[0], SizeOf(TCnSHA256Digest));
+    MemorySafeZero(@Sha256Dig2[0], SizeOf(TCnSHA256Digest));
+    MemorySafeZeroString(SaltBuf);
+    MemorySafeZeroString(PS);
+    MemorySafeZeroString(PSMD5);
+    MemorySafeZeroString(PSSHA256);
   end;
 end;
 
@@ -354,8 +365,14 @@ var
 begin
   P := AnsiToBytes(Password);
   S := AnsiToBytes(Salt);
-  Res := CnPBKDF1Bytes(P, S, Count, DerivedKeyByteLength, KeyHash);
-  Result := BytesToAnsi(Res);
+  try
+    Res := CnPBKDF1Bytes(P, S, Count, DerivedKeyByteLength, KeyHash);
+    Result := BytesToAnsi(Res);
+  finally
+    MemorySafeFree(P);
+    MemorySafeFree(S);
+    MemorySafeFree(Res);
+  end;
 end;
 
 {
@@ -376,14 +393,21 @@ var
 begin
   P := AnsiToBytes(Password);
   S := AnsiToBytes(Salt);
-  Res := CnPBKDF2Bytes(P, S, Count, DerivedKeyByteLength, KeyHash);
-  Result := BytesToAnsi(Res);
+  try
+    Res := CnPBKDF2Bytes(P, S, Count, DerivedKeyByteLength, KeyHash);
+    Result := BytesToAnsi(Res);
+  finally
+    MemorySafeFree(P);
+    MemorySafeFree(S);
+    MemorySafeFree(Res);
+  end;
 end;
 
 function CnPBKDF1Bytes(const Password, Salt: TBytes; Count, DerivedKeyByteLength: Integer;
   KeyHash: TCnPBKDF1KeyHash): TBytes;
 var
   I: Integer;
+  PSalt: TBytes;
   Md5Dig, TM: TCnMD5Digest;
   Sha1Dig, TS: TCnSHA1Digest;
   Sha256Dig, TS256: TCnSHA256Digest;
@@ -399,7 +423,9 @@ begin
           raise ECnKDFException.Create(SCnErrorKDFKeyTooLong);
 
         SetLength(Result, DerivedKeyByteLength);
-        Md5Dig := MD5Bytes(ConcatBytes(Password, Salt));  // Got T1
+        PSalt := ConcatBytes(Password, Salt);
+        Md5Dig := MD5Bytes(PSalt);  // Got T1
+        MemorySafeFree(PSalt);
         if Count > 1 then
         begin
           for I := 2 to Count do
@@ -410,6 +436,8 @@ begin
         end;
 
         Move(Md5Dig[0], Result[0], DerivedKeyByteLength);
+        MemorySafeZero(@Md5Dig[0], SizeOf(TCnMD5Digest));
+        MemorySafeZero(@TM[0], SizeOf(TCnMD5Digest));
       end;
     cpdfSha1:
       begin
@@ -417,7 +445,9 @@ begin
           raise ECnKDFException.Create(SCnErrorKDFKeyTooLong);
 
         SetLength(Result, DerivedKeyByteLength);
-        Sha1Dig := SHA1Bytes(ConcatBytes(Password, Salt));  // Got T1
+        PSalt := ConcatBytes(Password, Salt);
+        Sha1Dig := SHA1Bytes(PSalt);  // Got T1
+        MemorySafeFree(PSalt);
         if Count > 1 then
         begin
           for I := 2 to Count do
@@ -428,6 +458,8 @@ begin
         end;
 
         Move(Sha1Dig[0], Result[0], DerivedKeyByteLength);
+        MemorySafeZero(@Sha1Dig[0], SizeOf(TCnSHA1Digest));
+        MemorySafeZero(@TS[0], SizeOf(TCnSHA1Digest));
       end;
     cpdfSha256:
       begin
@@ -435,7 +467,9 @@ begin
           raise ECnKDFException.Create(SCnErrorKDFKeyTooLong);
 
         SetLength(Result, DerivedKeyByteLength);
-        Sha256Dig := SHA256Bytes(ConcatBytes(Password, Salt));  // Got T1
+        PSalt := ConcatBytes(Password, Salt);
+        Sha256Dig := SHA256Bytes(PSalt);  // Got T1
+        MemorySafeFree(PSalt);
         if Count > 1 then
         begin
           for I := 2 to Count do
@@ -446,6 +480,8 @@ begin
         end;
 
         Move(Sha256Dig[0], Result[0], DerivedKeyByteLength);
+        MemorySafeZero(@Sha256Dig[0], SizeOf(TCnSHA256Digest));
+        MemorySafeZero(@TS256[0], SizeOf(TCnSHA256Digest));
       end;
     else
       raise ECnKDFException.Create(SCnErrorKDFHashNOTSupport);
@@ -459,6 +495,7 @@ var
   Sha1Dig1, Sha1Dig, T1: TCnSHA1Digest;
   Sha256Dig1, Sha256Dig, T256: TCnSHA256Digest;
   S, S1, S256, Pad: TBytes;
+  TmpB: TBytes;
   PAddr: Pointer;
 begin
   Result := nil;
@@ -508,7 +545,13 @@ begin
       Move(Sha1Dig1[0], S1[0], Length(S1));
       Result := ConcatBytes(Result, S1);
     end;
-    Result := Copy(Result, 0, DerivedKeyByteLength);
+    TmpB := Copy(Result, 0, DerivedKeyByteLength);
+    MemorySafeFree(Result);
+    Result := TmpB;
+    MemorySafeZero(@Sha1Dig1[0], SizeOf(TCnSHA1Digest));
+    MemorySafeZero(@Sha1Dig[0], SizeOf(TCnSHA1Digest));
+    MemorySafeZero(@T1[0], SizeOf(TCnSHA1Digest));
+    MemorySafeFree(S1);
   end
   else if KeyHash = cpdfSha256Hmac then
   begin
@@ -534,7 +577,13 @@ begin
       Move(Sha256Dig1[0], S256[0], SizeOf(TCnSHA256Digest));
       Result := ConcatBytes(Result, S256);
     end;
-    Result := Copy(Result, 0, DerivedKeyByteLength);
+    TmpB := Copy(Result, 0, DerivedKeyByteLength);
+    MemorySafeFree(Result);
+    Result := TmpB;
+    MemorySafeZero(@Sha256Dig1[0], SizeOf(TCnSHA256Digest));
+    MemorySafeZero(@Sha256Dig[0], SizeOf(TCnSHA256Digest));
+    MemorySafeZero(@T256[0], SizeOf(TCnSHA256Digest));
+    MemorySafeFree(S256);
   end;
 end;
 
@@ -615,7 +664,8 @@ begin
       Inc(CT);
     end;
   finally
-    SetLength(DArr, 0);
+    MemorySafeFree(DArr);
+    MemorySafeZero(@SM3D[0], SizeOf(TCnSM3Digest));
   end;
 end;
 
@@ -793,6 +843,19 @@ begin
       chkSm3:       SM3Hmac(@PRKSm3[0], HashLen, @T[0], Length(T), Sm3T);
     end;
   end;
+
+  MemorySafeFree(T0);
+  MemorySafeFree(T);
+  MemorySafeZero(@PRKMd5[0], SizeOf(TCnMD5Digest));
+  MemorySafeZero(@Md5T[0], SizeOf(TCnMD5Digest));
+  MemorySafeZero(@PRKSha1[0], SizeOf(TCnSHA1Digest));
+  MemorySafeZero(@Sha1T[0], SizeOf(TCnSHA1Digest));
+  MemorySafeZero(@PRKSha256[0], SizeOf(TCnSHA256Digest));
+  MemorySafeZero(@Sha256T[0], SizeOf(TCnSHA256Digest));
+  MemorySafeZero(@PRKSha3256[0], SizeOf(TCnSHA3_256Digest));
+  MemorySafeZero(@Sha3256T[0], SizeOf(TCnSHA3_256Digest));
+  MemorySafeZero(@PRKSm3[0], SizeOf(TCnSM3Digest));
+  MemorySafeZero(@Sm3T[0], SizeOf(TCnSM3Digest));
 end;
 
 function CnHKDFBytes(HKDF: TCnHKDFHash; IKM: TBytes; Salt: TBytes; Info: TBytes;

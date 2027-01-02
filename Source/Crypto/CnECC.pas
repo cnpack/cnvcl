@@ -6281,6 +6281,8 @@ begin
       end;
     end;
   finally
+    if (MemStream <> nil) and (MemStream.Size > 0) then
+      MemorySafeZero(MemStream.Memory, MemStream.Size);
     MemStream.Free;
     Reader.Free;
   end;
@@ -6328,6 +6330,7 @@ begin
   if Bytes > 0 then
     PrivateKey.ToBinary(PAnsiChar(@Buf[FieldBytes - Bytes]));
   Writer.AddBasicNode(CN_BER_TAG_OCTET_STRING, @Buf[0], FieldBytes, Parent);
+  MemorySafeFree(Buf);
 end;
 
 function CnEccSaveKeysToPem(PemStream: TStream; PrivateKey: TCnEccPrivateKey;
@@ -6425,6 +6428,8 @@ begin
     end;
   finally
     Writer.Free;
+    if (Mem <> nil) and (Mem.Size > 0) then
+      MemorySafeZero(Mem.Memory, Mem.Size);
     Mem.Free;
   end;
 end;

@@ -355,8 +355,8 @@ begin
   Data.Hash[2] := Data.Hash[2] + C;
   Data.Hash[3] := Data.Hash[3] + D;
   Data.Hash[4] := Data.Hash[4] + E;
-  FillChar(W, Sizeof(W), 0);
-  FillChar(Data.Buffer, Sizeof(Data.Buffer), 0);
+  MemorySafeZero(@W, Sizeof(W));
+  MemorySafeZero(@Data.Buffer, Sizeof(Data.Buffer));
 end;
 
 procedure SHA1Init(var Context: TCnSHA1Context);
@@ -705,6 +705,7 @@ begin
 
   SHA1Init(Context);
   SHA1Update(Context, @(Context.Ipad[0]), HMAC_SHA1_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure SHA1HmacUpdate(var Context: TCnSHA1Context; Input: PAnsiChar; Length: Cardinal);
@@ -726,6 +727,8 @@ begin
   SHA1Update(Context, @(Context.Opad[0]), HMAC_SHA1_BLOCK_SIZE_BYTE);
   SHA1Update(Context, @(TmpBuf[0]), Len);
   SHA1Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure SHA1Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;

@@ -542,6 +542,8 @@ begin
 
   try
     K := TCnBigNumber.Create;
+    KInv := TCnBigNumber.Create;
+    T := TCnBigNumber.Create;
     repeat
       if not BigNumberRandRange(K, DSAParameter.Q) then Exit;
 
@@ -556,11 +558,9 @@ begin
         Continue;
 
       // 准备好 K 的模逆元
-      KInv := TCnBigNumber.Create;
       if not BigNumberModularInverse(KInv, K, DSAParameter.Q) then Exit;
 
       // T = Hash + 私钥 * R
-      T := TCnBigNumber.Create;
       if not BigNumberMul(T, PrivateKey, OutSignature.R) then Exit;
       if not BigNumberAdd(T, Hash, T) then Exit;
 

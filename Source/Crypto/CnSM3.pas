@@ -458,6 +458,8 @@ begin
   Context.State[6] := Context.State[6] xor G;
   Context.State[7] := Context.State[7] xor H;
 
+  MemorySafeZero(@W, SizeOf(W));
+  MemorySafeZero(@W1, SizeOf(W1));
   // ±¾ÂÖÎÞÎó
 end;
 
@@ -585,6 +587,7 @@ begin
 
   SM3Init(Context);
   SM3Update(Context, @(Context.Ipad[0]), HMAC_SM3_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure SM3HmacUpdate(var Context: TCnSM3Context; Input: PAnsiChar; Length: Cardinal);
@@ -606,6 +609,8 @@ begin
   SM3Update(Context, @(Context.Opad[0]), HMAC_SM3_BLOCK_SIZE_BYTE);
   SM3Update(Context, @(TmpBuf[0]), Len);
   SM3Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure SM3Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;

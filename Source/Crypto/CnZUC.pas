@@ -324,6 +324,10 @@ procedure ZUC(Key: PByte; Iv: PByte; KeyStream: PCardinal; KeyStreamLen: Cardina
 begin
   ZUCInitialization(Key, Iv);
   ZUCGenerateKeyStream(KeyStream, KeyStreamLen);
+  MemorySafeZero(@LFSR_S[0], SizeOf(LFSR_S));
+  MemorySafeZero(@F_R1, SizeOf(F_R1));
+  MemorySafeZero(@F_R2, SizeOf(F_R2));
+  MemorySafeZero(@BRC_X[0], SizeOf(BRC_X));
 end;
 
 function ZUCEEA3(CK: PByte; Count, Bearer, Direction: Cardinal;
@@ -378,6 +382,7 @@ begin
       PC^[L - 1] := PC^[L - 1] and K;
     end;
   finally
+    MemorySafeZero(Z, Result);
     FreeMemory(Z);
   end;
 end;
@@ -455,6 +460,7 @@ begin
 
     Mac := T xor PCardinal(TCnIntAddress(Z) + SizeOf(Cardinal) * (L - 1))^;
   finally
+    MemorySafeZero(Z, L * SizeOf(Cardinal));
     FreeMemory(Z);
   end;
 end;

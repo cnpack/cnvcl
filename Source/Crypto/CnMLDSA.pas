@@ -746,6 +746,7 @@ begin
       MLDSAPolynomialAdd(Res[I], Res[I], T);
     end;
   end;
+  MemorySafeZero(@T[0], SizeOf(TCnMLDSAPolynomial));
 end;
 
 procedure MLDSAVectorDotProduct(var Res: TCnMLDSAPolynomial;
@@ -760,6 +761,7 @@ begin
     MLDSAPolynomialMul(T, V1[I], V2[I], IsNTT);
     MLDSAPolynomialAdd(Res, Res, T);
   end;
+  MemorySafeZero(@T[0], SizeOf(TCnMLDSAPolynomial));
 end;
 
 // 计算 t1·2^d
@@ -1798,9 +1800,17 @@ begin
   MLDSAPower2RoundVector(T, PrivateKey.T0, PublicKey.T1);
 
   // 公钥字节数组求杂凑作为私钥 tr
+  MemorySafeFree(B);
   B := SavePublicKeyToBytes(PublicKey);
   B := MLDSAHFunc(B);
   Move(B[0], PrivateKey.Trace[0], CN_MLDSA_DIGEST_SIZE);
+
+  MemorySafeFree(B);
+  MemorySafeFree(R);
+  MemorySafeFree(DB);
+  MemorySafeZero(@P1[0], SizeOf(TCnMLDSAKeyDigest));
+  if Length(S) > 0 then
+    MemorySafeZero(@S[0], Length(S) * SizeOf(TCnMLDSAPolynomial));
 end;
 
 procedure TCnMLDSA.GenerateMask(const Dig: TBytes; Mu: Integer;
@@ -1834,6 +1844,8 @@ begin
 
     // 解包为多项式: y[r] = BitUnpack(v, γ1-1, γ1)
     MLDSABitUnpackPolynomial(V, Mask[I], FGamma1 - 1, FGamma1);
+    MemorySafeFree(R);
+    MemorySafeFree(V);
   end;
 end;
 
@@ -1886,6 +1898,7 @@ begin
     P^ := UInt16ToLittleEndian(I);
     W := MLDSARejBoundedPoly(PJI, FNoise);
     Move(W[0], S1[I][0], Length(W) * SizeOf(Integer));
+    MemorySafeZero(@W[0], Length(W) * SizeOf(Integer));
   end;
 
   for I := 0 to FMatrixRowCount - 1 do
@@ -1893,7 +1906,9 @@ begin
     P^ := UInt16ToLittleEndian(I + FMatrixColCount);
     W := MLDSARejBoundedPoly(PJI, FNoise);
     Move(W[0], S2[I][0], Length(W) * SizeOf(Integer));
+    MemorySafeZero(@W[0], Length(W) * SizeOf(Integer));
   end;
+  MemorySafeFree(PJI);
 end;
 
 function TCnMLDSA.GetNoiseBitLength: Integer;
@@ -1996,6 +2011,39 @@ begin
     // 都符合要求，签名生成完毕
     MLDSAVectorCenterMod(Z, Z);
     Result := SigEncode(CM, Z, H);
+
+    // wipe secret-derived intermediates before returning
+    MemorySafeFree(P2);
+    if Length(S1) > 0 then
+      MemorySafeZero(@S1[0], Length(S1) * SizeOf(TCnMLDSAPolynomial));
+    if Length(S2) > 0 then
+      MemorySafeZero(@S2[0], Length(S2) * SizeOf(TCnMLDSAPolynomial));
+    if Length(T0) > 0 then
+      MemorySafeZero(@T0[0], Length(T0) * SizeOf(TCnMLDSAPolynomial));
+    if Length(Y) > 0 then
+      MemorySafeZero(@Y[0], Length(Y) * SizeOf(TCnMLDSAPolynomial));
+    if Length(YN) > 0 then
+      MemorySafeZero(@YN[0], Length(YN) * SizeOf(TCnMLDSAPolynomial));
+    if Length(W) > 0 then
+      MemorySafeZero(@W[0], Length(W) * SizeOf(TCnMLDSAPolynomial));
+    if Length(W1) > 0 then
+      MemorySafeZero(@W1[0], Length(W1) * SizeOf(TCnMLDSAPolynomial));
+    if Length(CS1) > 0 then
+      MemorySafeZero(@CS1[0], Length(CS1) * SizeOf(TCnMLDSAPolynomial));
+    if Length(CS2) > 0 then
+      MemorySafeZero(@CS2[0], Length(CS2) * SizeOf(TCnMLDSAPolynomial));
+    if Length(Z) > 0 then
+      MemorySafeZero(@Z[0], Length(Z) * SizeOf(TCnMLDSAPolynomial));
+    if Length(R) > 0 then
+      MemorySafeZero(@R[0], Length(R) * SizeOf(TCnMLDSAPolynomial));
+    if Length(R0) > 0 then
+      MemorySafeZero(@R0[0], Length(R0) * SizeOf(TCnMLDSAPolynomial));
+    if Length(CT0) > 0 then
+      MemorySafeZero(@CT0[0], Length(CT0) * SizeOf(TCnMLDSAPolynomial));
+    if Length(T1) > 0 then
+      MemorySafeZero(@T1[0], Length(T1) * SizeOf(TCnMLDSAPolynomial));
+    if Length(T2) > 0 then
+      MemorySafeZero(@T2[0], Length(T2) * SizeOf(TCnMLDSAPolynomial));
     Exit;
   end;
 end;
@@ -2069,16 +2117,19 @@ begin
   MLDSABitUnpackVector(B, PrivateKey.S1, FNoise, FNoise);
 
   // 复制出来给 S2
+  MemorySafeFree(B);
   Inc(L, 32 * FMatrixColCount * (GetNoiseBitLength + 1));
   B := Copy(SK, L, 32 * FMatrixRowCount * (GetNoiseBitLength + 1));
   SetLength(PrivateKey.S2, FMatrixRowCount);
   MLDSABitUnpackVector(B, PrivateKey.S2, FNoise, FNoise);
 
   // 复制出来给 T0
+  MemorySafeFree(B);
   Inc(L, 32 * FMatrixRowCount * (GetNoiseBitLength + 1));
   B := Copy(SK, L, MaxInt);
   SetLength(PrivateKey.T0, FMatrixRowCount);
   MLDSABitUnpackVector(B, PrivateKey.T0, CN_MLDSA_DROPVALUE - 1, CN_MLDSA_DROPVALUE);
+  MemorySafeFree(B);
 end;
 
 procedure TCnMLDSA.LoadPublicKeyFromBytes(PublicKey: TCnMLDSAPublicKey;
@@ -2108,6 +2159,9 @@ begin
   S2 := MLDSABitPackVector(PrivateKey.S2, FNoise, FNoise);
   T0 := MLDSABitPackVector(PrivateKey.T0, CN_MLDSA_DROPVALUE - 1, CN_MLDSA_DROPVALUE);
   Result := ConcatBytes(Result, S1, S2, T0);
+  MemorySafeFree(S1);
+  MemorySafeFree(S2);
+  MemorySafeFree(T0);
 end;
 
 function TCnMLDSA.SavePublicKeyToBytes(PublicKey: TCnMLDSAPublicKey): TBytes;
@@ -2208,6 +2262,8 @@ begin
 
   // Data 第一个字节 0 表示原始信息，1 表示杂凑过且有 OID
   Result := InternalSign(PrivateKey, Data, Seed);
+  MemorySafeFree(R);
+  MemorySafeZero(@Seed[0], SizeOf(TCnMLDSASeed));
 end;
 
 function TCnMLDSA.VerifyBytes(PublicKey: TCnMLDSAPublicKey; const Msg: TBytes;

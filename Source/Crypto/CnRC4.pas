@@ -198,6 +198,7 @@ var
 begin
   RC4Init(State, Key, KeyByteLength);
   RC4Crypt(State, Input, Output, ByteLength);
+  MemorySafeZero(@State, SizeOf(State));
 end;
 
 procedure RC4Encrypt(Key: Pointer; KeyByteLength: Integer; Input, Output: Pointer;

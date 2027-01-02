@@ -954,6 +954,7 @@ begin
     Num.ToBinary(PAnsiChar(TCnIntAddress(P) + D));
     Result := Writer.AddBasicNode(Tag, P, C, Parent);
   finally
+    MemorySafeZero(P, C);
     FreeMemory(P);
   end;
 end;
@@ -970,6 +971,7 @@ begin
     Node.CopyDataTo(P);
     BigNumber.SetBinary(P, Node.BerDataLength);
   finally
+    MemorySafeZero(P, Node.BerDataLength);
     FreeMemory(P);
   end;
 end;

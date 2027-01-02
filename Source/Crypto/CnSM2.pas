@@ -1505,6 +1505,9 @@ begin
     Result := True;
     _CnSetLastError(ECN_SM2_OK);
   finally
+    MemorySafeFree(KDFB);
+    MemorySafeFree(T);
+    MemorySafeZeroString(C3H);
     P2.Free;
     P1.Free;
     K.Free;
@@ -1645,6 +1648,10 @@ var
       OutStream.Write(MP[1], Length(MP));
       Result := True;
     finally
+      MemorySafeFree(KDFB);
+      MemorySafeFree(T);
+      MemorySafeZeroString(MP);
+      MemorySafeZeroString(C3H);
       P.Free;
       C1.Free;
     end;
@@ -1708,6 +1715,8 @@ begin
       end;
     end;
   finally
+    if Stream.Size > 0 then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
   end;
 end;
@@ -2360,7 +2369,9 @@ begin
 
     Result := CnSM2KDFBytes(S, KeyByteLength);
   finally
-    SetLength(S, 0);
+    MemorySafeFree(S);
+    if Stream.Size > 0 then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
   end;
 end;
@@ -2629,6 +2640,8 @@ begin
     OutOptionalSA := CalcSM2OptionalSig(U, MyRA, InRB, Za, Zb, True);
     if not ConstTimeCompareMem(@OutOptionalSA[0], @InOptionalSB[0], SizeOf(TCnSM3Digest)) then
     begin
+      if Length(OutKeyA) > 0 then
+        MemorySafeZero(@OutKeyA[0], Length(OutKeyA));
       SetLength(OutKeyA, 0); // 失败不得带出密钥哪怕是错的
       _CnSetLastError(ECN_SM2_INVALID_INPUT);
       Exit;
@@ -3399,6 +3412,10 @@ begin
       end;
     end;
   finally
+    MemorySafeFree(KDFB);
+    MemorySafeFree(T);
+    MemorySafeZeroString(MP);
+    MemorySafeZeroString(C3H);
     P2.Free;
     if SM2IsNil then
       SM2.Free;

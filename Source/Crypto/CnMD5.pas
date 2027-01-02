@@ -479,6 +479,7 @@ begin
   Inc(State[1], B);
   Inc(State[2], C);
   Inc(State[3], D);
+  MemorySafeZero(@Block, SizeOf(Block));
 end;
 
 // Initialize given Context
@@ -825,6 +826,7 @@ begin
 
   MD5Init(Context);
   MD5Update(Context, @(Context.Ipad[0]), HMAC_MD5_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure MD5HmacUpdate(var Context: TCnMD5Context; Input: PAnsiChar; Length: Cardinal);
@@ -846,6 +848,8 @@ begin
   MD5Update(Context, @(Context.Opad[0]), HMAC_MD5_BLOCK_SIZE_BYTE);
   MD5Update(Context, @(TmpBuf[0]), Len);
   MD5Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure MD5Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;

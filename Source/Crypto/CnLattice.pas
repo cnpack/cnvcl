@@ -804,6 +804,7 @@ begin
   for I := 0 to MaxDegree do
     P[I] := F[I];
 
+  MemorySafeZero(@F[0], Length(F) * SizeOf(Integer));
   SetLength(F, 0);
 end;
 

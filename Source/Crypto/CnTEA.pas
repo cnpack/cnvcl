@@ -166,6 +166,7 @@ begin
     L := L + (((R shl 4) + K[0]) xor (R + S) xor ((R shr 5) + K[1]));
     R := R + (((L shl 4) + K[2]) xor (L + S) xor ((L shr 5) + K[3]));
   end;
+  MemorySafeZero(@K[0], SizeOf(K));
 end;
 
 // 以 K[0]/K[1]/K[2]/K[3] 为密钥，用 TEA 算法将密文 L/R 解密成明文
@@ -188,6 +189,7 @@ begin
     L := L - (((R shl 4) + K[0]) xor (R + S) xor ((R shr 5) + K[1]));
     S := S - D;
   end;
+  MemorySafeZero(@K[0], SizeOf(K));
 end;
 
 // 以 K[0]/K[1]/K[2]/K[3] 为密钥，用 XTEA 算法将明文 L/R 加密成密文
@@ -208,6 +210,7 @@ begin
     S := S + D;
     R := R + ((((L shl 4) xor (L shr 5)) + L) xor (S + K[(S shr 11) and 3]));
   end;
+  MemorySafeZero(@K[0], SizeOf(K));
 end;
 
 // 以 K[0]/K[1]/K[2]/K[3] 为密钥，用 XTEA 算法将密文 L/R 解密成明文
@@ -228,6 +231,7 @@ begin
     S := S - D;
     L := L - ((((R shl 4) xor (R shr 5)) + R) xor (S + K[S and 3]));
   end;
+  MemorySafeZero(@K[0], SizeOf(K));
 end;
 
 function MX(Z, Y, S, P, E: Cardinal; var Key: TCnTeaKey): Cardinal;
@@ -240,24 +244,28 @@ end;
 procedure CnTeaEncrypt(Key: TCnTeaKey; var Data: TCnTeaData; RoundCount: Integer = CN_TEA_ROUND_COUNT);
 begin
   TeaEncrypt(Key, Data[0], Data[1], RoundCount);
+  MemorySafeZero(@Key[0], SizeOf(Key));
 end;
 
 // TEA 解密，128 Bits 密钥解密 64 Bits 密文为明文
 procedure CnTeaDecrypt(Key: TCnTeaKey; var Data: TCnTeaData; RoundCount: Integer = CN_TEA_ROUND_COUNT);
 begin
   TeaDecrypt(Key, Data[0], Data[1], RoundCount);
+  MemorySafeZero(@Key[0], SizeOf(Key));
 end;
 
 // XTEA 加密，128 Bits 密钥加密 64 Bits 明文为密文
 procedure CnXTeaEncrypt(Key: TCnTeaKey; var Data: TCnTeaData; RoundCount: Integer = CN_TEA_ROUND_COUNT);
 begin
   XTeaEncrypt(Key, Data[0], Data[1], RoundCount);
+  MemorySafeZero(@Key[0], SizeOf(Key));
 end;
 
 // XTEA 解密，128 Bits 密钥解密 64 Bits 密文为明文
 procedure CnXTeaDecrypt(Key: TCnTeaKey; var Data: TCnTeaData; RoundCount: Integer = CN_TEA_ROUND_COUNT);
 begin
   XTeaDecrypt(Key, Data[0], Data[1], RoundCount);
+  MemorySafeZero(@Key[0], SizeOf(Key));
 end;
 
 // XXTEA 加密，128 Bits 密钥加密 4 字节整数倍长度的明文内容为密文
@@ -293,6 +301,7 @@ begin
     Z := X;
     Dec(Q);
   until Q = 0;
+  MemorySafeZero(@Key[0], SizeOf(Key));
 end;
 
 // XXTEA 解密，128 Bits 密钥解密 4 字节整数倍长度的密文内容为明文
@@ -327,6 +336,7 @@ begin
     Sum := Sum - CN_TEA_DELTA;
     Dec(Q);
   until Q = 0;
+  MemorySafeZero(@Key[0], SizeOf(Key));
 end;
 
 end.

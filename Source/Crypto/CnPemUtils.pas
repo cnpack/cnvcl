@@ -1000,6 +1000,13 @@ begin
       Stream.Position := 0;
     end;
     ES.Free;
+    MemorySafeZero(@Keys[0], SizeOf(Keys));
+    MemorySafeZero(@AESKey128[0], SizeOf(TCnAESKey128));
+    MemorySafeZero(@AESKey192[0], SizeOf(TCnAESKey192));
+    MemorySafeZero(@AESKey256[0], SizeOf(TCnAESKey256));
+    MemorySafeZero(@DesKey[0], SizeOf(TCnDESKey));
+    MemorySafeZero(@Des3Key[0], SizeOf(TCn3DESKey));
+    MemorySafeZero(@Sm4Key[0], SizeOf(TCnSM4Key));
   end;
 end;
 
@@ -1135,6 +1142,13 @@ begin
     end;
   finally
     DS.Free;
+    MemorySafeZero(@Keys[0], SizeOf(Keys));
+    MemorySafeZero(@AESKey128[0], SizeOf(TCnAESKey128));
+    MemorySafeZero(@AESKey192[0], SizeOf(TCnAESKey192));
+    MemorySafeZero(@AESKey256[0], SizeOf(TCnAESKey256));
+    MemorySafeZero(@DesKey[0], SizeOf(TCnDESKey));
+    MemorySafeZero(@Des3Key[0], SizeOf(TCn3DESKey));
+    MemorySafeZero(@Sm4Key[0], SizeOf(TCnSM4Key));
   end;
 end;
 

@@ -1931,6 +1931,8 @@ begin
 
     Result := CnRSALoadKeysFromPem(Stream, PrivateKey, PublicKey, KeyHashMethod, Password);
   finally
+    if Stream.Size > 0 then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
   end;
 end;
@@ -2202,6 +2204,8 @@ begin
     else
       _CnSetLastError(ECN_RSA_PEM_FORMAT_ERROR);
   finally
+    if (MemStream <> nil) and (MemStream.Size > 0) then
+      MemorySafeZero(MemStream.Memory, MemStream.Size);
     MemStream.Free;
     Reader.Free;
   end;
@@ -2560,6 +2564,8 @@ begin
     BigNumberFree(X);
     BigNumberFree(Y);
 
+    if (Mem <> nil) and (Mem.Size > 0) then
+      MemorySafeZero(Mem.Memory, Mem.Size);
     Mem.Free;
     Writer.Free;
   end;
@@ -3366,6 +3372,8 @@ begin
     Result := True;
     _CnSetLastError(ECN_RSA_OK);
   finally
+    if (Stream <> nil) and (Stream.Size > 0) then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
     Data.Free;
     Res.Free;
@@ -3739,7 +3747,7 @@ begin
     _CnSetLastError(ECN_RSA_OK);
   finally
     Stream.Free;
-    SetLength(Res, 0);
+    MemorySafeFree(Res);
   end;
 end;
 
@@ -3775,7 +3783,7 @@ begin
     _CnSetLastError(ECN_RSA_OK);
   finally
     Stream.Free;
-    SetLength(Res, 0);
+    MemorySafeFree(Res);
   end;
 end;
 
@@ -3840,7 +3848,7 @@ begin
   finally
     Stream.Free;
     SetLength(OutBuf, 0);
-    SetLength(InBuf, 0);
+    MemorySafeFree(InBuf);
   end;
 end;
 
@@ -3968,7 +3976,7 @@ begin
   finally
     Stream.Free;
     SetLength(OutBuf, 0);
-    SetLength(InBuf, 0);
+    MemorySafeFree(InBuf);
   end;
 end;
 
@@ -6004,7 +6012,8 @@ begin
       Result := True;
     end;
   finally
-    SetLength(DB, 0);
+    MemorySafeFree(DB);
+    MemorySafeZero(@Seed[0], SizeOf(Seed));
   end;
 end;
 
@@ -6131,7 +6140,8 @@ begin
       Result := True;
     end;
   finally
-    SetLength(DB, 0);
+    MemorySafeFree(DB);
+    MemorySafeFree(Seed);
   end;
 end;
 

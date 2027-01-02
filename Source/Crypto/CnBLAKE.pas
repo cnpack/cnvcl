@@ -1045,6 +1045,9 @@ begin
 
   for I := 0 to 7 do
     Context.H[I] := Context.H[I] xor Context.S[I mod 4];
+
+  MemorySafeZero(@M, SizeOf(M));
+  MemorySafeZero(@V, SizeOf(V));
 end;
 
 // 384/512 核心流程，Ptr 是字节数组首地址
@@ -1092,6 +1095,9 @@ begin
 
   for I := 0 to 7 do
     Context.H[I] := Context.H[I] xor Context.S[I mod 4];
+
+  MemorySafeZero(@M, SizeOf(M));
+  MemorySafeZero(@V, SizeOf(V));
 end;
 
 procedure BLAKE224256Update(var Context: TCnBLAKE256Context; Input: PAnsiChar; ByteLength: Cardinal);
@@ -2290,6 +2296,7 @@ begin
 
   BLAKE224Init(Context);
   BLAKE224Update(Context, @(Context.Ipad[0]), HMAC_BLAKE_224_256_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure BLAKE224HmacUpdate(var Context: TCnBLAKE224Context; Input: PAnsiChar; Length:
@@ -2312,6 +2319,8 @@ begin
   BLAKE224Update(Context, @(Context.Opad[0]), HMAC_BLAKE_224_256_BLOCK_SIZE_BYTE);
   BLAKE224Update(Context, @(TmpBuf[0]), Len);
   BLAKE224Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure BLAKE256HmacInit(var Context: TCnBLAKE256Context; Key: PAnsiChar; KeyLength: Integer);
@@ -2337,6 +2346,7 @@ begin
 
   BLAKE256Init(Context);
   BLAKE256Update(Context, @(Context.Ipad[0]), HMAC_BLAKE_224_256_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure BLAKE256HmacUpdate(var Context: TCnBLAKE256Context; Input: PAnsiChar; Length:
@@ -2359,6 +2369,8 @@ begin
   BLAKE256Update(Context, @(Context.Opad[0]), HMAC_BLAKE_224_256_BLOCK_SIZE_BYTE);
   BLAKE256Update(Context, @(TmpBuf[0]), Len);
   BLAKE256Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure BLAKE224Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;
@@ -2422,6 +2434,7 @@ begin
 
   BLAKE384Init(Context);
   BLAKE384Update(Context, @(Context.Ipad[0]), HMAC_BLAKE_384_512_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure BLAKE384HmacUpdate(var Context: TCnBLAKE384Context; Input: PAnsiChar;
@@ -2444,6 +2457,8 @@ begin
   BLAKE384Update(Context, @(Context.Opad[0]), HMAC_BLAKE_384_512_BLOCK_SIZE_BYTE);
   BLAKE384Update(Context, @(TmpBuf[0]), Len);
   BLAKE384Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure BLAKE384Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;
@@ -2488,6 +2503,7 @@ begin
 
   BLAKE512Init(Context);
   BLAKE512Update(Context, @(Context.Ipad[0]), HMAC_BLAKE_384_512_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure BLAKE512HmacUpdate(var Context: TCnBLAKE512Context; Input: PAnsiChar;
@@ -2510,6 +2526,8 @@ begin
   BLAKE512Update(Context, @(Context.Opad[0]), HMAC_BLAKE_384_512_BLOCK_SIZE_BYTE);
   BLAKE512Update(Context, @(TmpBuf[0]), Len);
   BLAKE512Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure BLAKE512Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;

@@ -332,6 +332,8 @@ begin
 
   for I := Low(TCnChaChaState) to High(TCnChaChaState) do
     OutState[I] := OutState[I] + State[I];
+
+  MemorySafeZero(@State[0], SizeOf(State));
 end;
 
 procedure HChaCha20SubKey(const Key: TCnChaChaKey; const Nonce: TCnHChaChaNonce;
@@ -353,6 +355,9 @@ begin
     WriteUInt32LE(State[I], @OutSubKey[I * 4]);
   for I := 0 to 3 do
     WriteUInt32LE(State[12 + I], @OutSubKey[(4 + I) * 4]);
+
+  MemorySafeZero(@State[0], SizeOf(State));
+  MemorySafeZero(@N[0], SizeOf(N));
 end;
 
 function ChaCha20Data(const Key: TCnChaChaKey; const Nonce: TCnChaChaNonce; Data: Pointer;
@@ -405,6 +410,9 @@ begin
     for J := 0 to L - 1 do
       Q^[J] := P^[J] xor M^[J];
   end;
+
+  MemorySafeZero(@Stream[0], SizeOf(Stream));
+  MemorySafeZero(@StreamBytes[0], SizeOf(StreamBytes));
   Result := True;
 end;
 
@@ -475,6 +483,11 @@ begin
   Move(Nonce[16], N[4], CN_XCHACHA_NONCE_SIZE - CN_HCHACHA_NONCE_SIZE);
 
   Result := ChaCha20Data(XKey, N, Data, DataByteLength, Output, BlockCounter);
+
+  MemorySafeZero(@SubKey[0], SizeOf(SubKey));
+  MemorySafeZero(@XKey[0], SizeOf(XKey));
+  MemorySafeZero(@HN[0], SizeOf(HN));
+  MemorySafeZero(@N[0], SizeOf(N));
 end;
 
 function XChaCha20EncryptBytes(const Key: TCnChaChaKey; const Nonce: TCnXChaChaNonce;

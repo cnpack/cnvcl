@@ -883,6 +883,9 @@ begin
     DesData(dmEncry, SubKey, StrByte, OutByte);
     Move(OutByte[0], Output[I * CN_DES_BLOCKSIZE], SizeOf(TCnDESBuffer));
   end;
+
+  MemorySafeZero(@KeyByte[0], SizeOf(KeyByte));
+  MemorySafeZero(@SubKey[0], SizeOf(SubKey));
 end;
 
 procedure DESDecryptEcbStr(Key: AnsiString; const Input: AnsiString; Output: PAnsiChar);
@@ -904,6 +907,8 @@ begin
   end;
 
   // 末尾补的 0 由外部判断删除
+  MemorySafeZero(@KeyByte[0], SizeOf(KeyByte));
+  MemorySafeZero(@SubKey[0], SizeOf(SubKey));
 end;
 
 procedure DESEncryptCbcStr(Key: AnsiString; Iv: PAnsiChar;
@@ -947,6 +952,10 @@ begin
     // 加密结果更新到 Iv
     Move(OutByte[0], Vector[0], SizeOf(TCnDESIv));
   end;
+
+  MemorySafeZero(@KeyByte[0], SizeOf(KeyByte));
+  MemorySafeZero(@SubKey[0], SizeOf(SubKey));
+  MemorySafeZero(@Vector[0], SizeOf(Vector));
 end;
 
 procedure DESDecryptCbcStr(Key: AnsiString; Iv: PAnsiChar;
@@ -983,6 +992,9 @@ begin
   end;
 
   // 末尾补的 0 由外部判断删除
+  MemorySafeZero(@KeyByte[0], SizeOf(KeyByte));
+  MemorySafeZero(@SubKey[0], SizeOf(SubKey));
+  MemorySafeZero(@Vector[0], SizeOf(Vector));
 end;
 
 procedure SetResultLengthUsingInput(const Str: AnsiString; var Res: AnsiString);
@@ -1071,6 +1083,9 @@ begin
     DesData(dmEncry, SubKey, StrByte, OutByte);
     Move(OutByte[0], Result[I * CN_DES_BLOCKSIZE], SizeOf(TCnDESBuffer));
   end;
+
+  MemorySafeZero(@KeyByte[0], SizeOf(KeyByte));
+  MemorySafeZero(@SubKey[0], SizeOf(SubKey));
 end;
 
 function DESDecryptEcbBytes(Key: TBytes; Input: TBytes): TBytes;
@@ -1097,6 +1112,9 @@ begin
     DesData(dmDecry, SubKey, StrByte, OutByte);
     Move(OutByte[0], Result[I * CN_DES_BLOCKSIZE], SizeOf(TCnDESBuffer));
   end;
+
+  MemorySafeZero(@KeyByte[0], SizeOf(KeyByte));
+  MemorySafeZero(@SubKey[0], SizeOf(SubKey));
 end;
 
 function DESEncryptCbcBytes(Key, Iv: TBytes; Input: TBytes): TBytes;
@@ -1138,6 +1156,10 @@ begin
     // 加密结果更新到 Iv
     Move(OutByte[0], Vector[0], SizeOf(TCnDESIv));
   end;
+
+  MemorySafeZero(@KeyByte[0], SizeOf(KeyByte));
+  MemorySafeZero(@SubKey[0], SizeOf(SubKey));
+  MemorySafeZero(@Vector[0], SizeOf(Vector));
 end;
 
 function DESDecryptCbcBytes(Key, Iv: TBytes; Input: TBytes): TBytes;
@@ -1179,6 +1201,10 @@ begin
     // 密文更新到 Iv
     Move(TV[0], Vector[0], SizeOf(TCnDESIv));
   end;
+
+  MemorySafeZero(@KeyByte[0], SizeOf(KeyByte));
+  MemorySafeZero(@SubKey[0], SizeOf(SubKey));
+  MemorySafeZero(@Vector[0], SizeOf(Vector));
 end;
 
 procedure DESEncryptStreamECB(Source: TStream; Count: Cardinal;
@@ -1199,34 +1225,38 @@ begin
   if Count = 0 then
     Exit;
 
-  MakeKey(Key, SubKey);
-  while Count >= SizeOf(TCnDESBuffer) do
-  begin
-    Done := Source.Read(TempIn, SizeOf(TempIn));
-    if Done < SizeOf(TempIn) then
-      raise EStreamError.Create(SCnErrorDESReadError);
+  try
+    MakeKey(Key, SubKey);
+    while Count >= SizeOf(TCnDESBuffer) do
+    begin
+      Done := Source.Read(TempIn, SizeOf(TempIn));
+      if Done < SizeOf(TempIn) then
+        raise EStreamError.Create(SCnErrorDESReadError);
 
-    DesData(dmEncry, SubKey, TempIn, TempOut);
+      DesData(dmEncry, SubKey, TempIn, TempOut);
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError.Create(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError.Create(SCnErrorDESWriteError);
 
-    Dec(Count, SizeOf(TCnDESBuffer));
-  end;
+      Dec(Count, SizeOf(TCnDESBuffer));
+    end;
 
-  if Count > 0 then // 尾部补 0
-  begin
-    Done := Source.Read(TempIn, Count);
-    if Done < Count then
-      raise EStreamError.Create(SCnErrorDESReadError);
-    FillChar(TempIn[Count], SizeOf(TempIn) - Count, 0);
+    if Count > 0 then // 尾部补 0
+    begin
+      Done := Source.Read(TempIn, Count);
+      if Done < Count then
+        raise EStreamError.Create(SCnErrorDESReadError);
+      FillChar(TempIn[Count], SizeOf(TempIn) - Count, 0);
 
-    DesData(dmEncry, SubKey, TempIn, TempOut);
+      DesData(dmEncry, SubKey, TempIn, TempOut);
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError.Create(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError.Create(SCnErrorDESWriteError);
+    end;
+  finally
+    MemorySafeZero(@SubKey[0], SizeOf(SubKey));
   end;
 end;
 
@@ -1250,20 +1280,24 @@ begin
   if (Count mod SizeOf(TCnDESBuffer)) > 0 then
     raise ECnDESException.Create(SCnErrorDESInvalidInBufSize);
 
-  MakeKey(Key, SubKey);
-  while Count >= SizeOf(TCnDESBuffer) do
-  begin
-    Done := Source.Read(TempIn, SizeOf(TempIn));
-    if Done < SizeOf(TempIn) then
-      raise EStreamError.Create(SCnErrorDESReadError);
+  try
+    MakeKey(Key, SubKey);
+    while Count >= SizeOf(TCnDESBuffer) do
+    begin
+      Done := Source.Read(TempIn, SizeOf(TempIn));
+      if Done < SizeOf(TempIn) then
+        raise EStreamError.Create(SCnErrorDESReadError);
 
-    DesData(dmDecry, SubKey, TempIn, TempOut);
+      DesData(dmDecry, SubKey, TempIn, TempOut);
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError.Create(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError.Create(SCnErrorDESWriteError);
 
-    Dec(Count, SizeOf(TCnDESBuffer));
+      Dec(Count, SizeOf(TCnDESBuffer));
+    end;
+  finally
+    MemorySafeZero(@SubKey[0], SizeOf(SubKey));
   end;
 end;
 
@@ -1287,42 +1321,47 @@ begin
     Exit;
 
   Vector := InitVector;
-  MakeKey(Key, SubKey);
+  try
+    MakeKey(Key, SubKey);
 
-  while Count >= SizeOf(TCnDESBuffer) do
-  begin
-    Done := Source.Read(TempIn, SizeOf(TempIn));
-    if Done < SizeOf(TempIn) then
-      raise EStreamError.Create(SCnErrorDESReadError);
+    while Count >= SizeOf(TCnDESBuffer) do
+    begin
+      Done := Source.Read(TempIn, SizeOf(TempIn));
+      if Done < SizeOf(TempIn) then
+        raise EStreamError.Create(SCnErrorDESReadError);
 
-    PCardinal(@TempIn[0])^ := PCardinal(@TempIn[0])^ xor PCardinal(@Vector[0])^;
-    PCardinal(@TempIn[4])^ := PCardinal(@TempIn[4])^ xor PCardinal(@Vector[4])^;
+      PCardinal(@TempIn[0])^ := PCardinal(@TempIn[0])^ xor PCardinal(@Vector[0])^;
+      PCardinal(@TempIn[4])^ := PCardinal(@TempIn[4])^ xor PCardinal(@Vector[4])^;
 
-    DesData(dmEncry, SubKey, TempIn, TempOut);
+      DesData(dmEncry, SubKey, TempIn, TempOut);
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError.Create(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError.Create(SCnErrorDESWriteError);
 
-    Move(TempOut[0], Vector[0], SizeOf(TCnDESIv));
-    Dec(Count, SizeOf(TCnDESBuffer));
-  end;
+      Move(TempOut[0], Vector[0], SizeOf(TCnDESIv));
+      Dec(Count, SizeOf(TCnDESBuffer));
+    end;
 
-  if Count > 0 then
-  begin
-    Done := Source.Read(TempIn, Count);
-    if Done < Count then
-      raise EStreamError.Create(SCnErrorDESReadError);
-    FillChar(TempIn[Count], SizeOf(TempIn) - Count, 0);
+    if Count > 0 then
+    begin
+      Done := Source.Read(TempIn, Count);
+      if Done < Count then
+        raise EStreamError.Create(SCnErrorDESReadError);
+      FillChar(TempIn[Count], SizeOf(TempIn) - Count, 0);
 
-    PCardinal(@TempIn[0])^ := PCardinal(@TempIn[0])^ xor PCardinal(@Vector[0])^;
-    PCardinal(@TempIn[4])^ := PCardinal(@TempIn[4])^ xor PCardinal(@Vector[4])^;
+      PCardinal(@TempIn[0])^ := PCardinal(@TempIn[0])^ xor PCardinal(@Vector[0])^;
+      PCardinal(@TempIn[4])^ := PCardinal(@TempIn[4])^ xor PCardinal(@Vector[4])^;
 
-    DesData(dmEncry, SubKey, TempIn, TempOut);
+      DesData(dmEncry, SubKey, TempIn, TempOut);
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError.Create(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError.Create(SCnErrorDESWriteError);
+    end;
+  finally
+    MemorySafeZero(@SubKey[0], SizeOf(SubKey));
+    MemorySafeZero(@Vector[0], SizeOf(Vector));
   end;
 end;
 
@@ -1348,26 +1387,32 @@ begin
     raise ECnDESException.Create(SCnErrorDESInvalidInBufSize);
 
   Vector1 := InitVector;
-  MakeKey(Key, SubKey);
+  try
+    MakeKey(Key, SubKey);
 
-  while Count >= SizeOf(TCnDESBuffer) do
-  begin
-    Done := Source.Read(TempIn, SizeOf(TempIn));
-    if Done < SizeOf(TempIn) then
-      raise EStreamError(SCnErrorDESReadError);
+    while Count >= SizeOf(TCnDESBuffer) do
+    begin
+      Done := Source.Read(TempIn, SizeOf(TempIn));
+      if Done < SizeOf(TempIn) then
+        raise EStreamError(SCnErrorDESReadError);
 
-    Move(TempIn[0], Vector2[0], SizeOf(TCnDESIv));
-    DesData(dmDecry, SubKey, TempIn, TempOut);
+      Move(TempIn[0], Vector2[0], SizeOf(TCnDESIv));
+      DesData(dmDecry, SubKey, TempIn, TempOut);
 
-    PCardinal(@TempOut[0])^ := PCardinal(@TempOut[0])^ xor PCardinal(@Vector1[0])^;
-    PCardinal(@TempOut[4])^ := PCardinal(@TempOut[4])^ xor PCardinal(@Vector1[4])^;
+      PCardinal(@TempOut[0])^ := PCardinal(@TempOut[0])^ xor PCardinal(@Vector1[0])^;
+      PCardinal(@TempOut[4])^ := PCardinal(@TempOut[4])^ xor PCardinal(@Vector1[4])^;
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError(SCnErrorDESWriteError);
 
-    Vector1 := Vector2;
-    Dec(Count, SizeOf(TCnDESBuffer));
+      Vector1 := Vector2;
+      Dec(Count, SizeOf(TCnDESBuffer));
+    end;
+  finally
+    MemorySafeZero(@SubKey[0], SizeOf(SubKey));
+    MemorySafeZero(@Vector1[0], SizeOf(Vector1));
+    MemorySafeZero(@Vector2[0], SizeOf(Vector2));
   end;
 end;
 
@@ -1449,6 +1494,12 @@ begin
   begin
     if Output <> nil then
       Output[0] := #0;
+    MemorySafeZero(@K1[0], SizeOf(K1));
+    MemorySafeZero(@K2[0], SizeOf(K2));
+    MemorySafeZero(@K3[0], SizeOf(K3));
+    MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+    MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+    MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
     Exit;
   end;
 
@@ -1462,6 +1513,13 @@ begin
 
     Move(OutByte[0], Output[I * CN_DES_BLOCKSIZE], SizeOf(TCnDESBuffer));
   end;
+
+  MemorySafeZero(@K1[0], SizeOf(K1));
+  MemorySafeZero(@K2[0], SizeOf(K2));
+  MemorySafeZero(@K3[0], SizeOf(K3));
+  MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+  MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+  MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
 end;
 
 procedure TripleDESDecryptEcbStr(Key: AnsiString; const Input: AnsiString; Output: PAnsiChar);
@@ -1488,6 +1546,12 @@ begin
   end;
 
   // 末尾补的 0 由外部判断删除
+  MemorySafeZero(@K1[0], SizeOf(K1));
+  MemorySafeZero(@K2[0], SizeOf(K2));
+  MemorySafeZero(@K3[0], SizeOf(K3));
+  MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+  MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+  MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
 end;
 
 procedure TripleDESEncryptCbcStr(Key: AnsiString; Iv: PAnsiChar;
@@ -1512,6 +1576,12 @@ begin
   begin
     if Output <> nil then
       Output[0] := #0;
+    MemorySafeZero(@K1[0], SizeOf(K1));
+    MemorySafeZero(@K2[0], SizeOf(K2));
+    MemorySafeZero(@K3[0], SizeOf(K3));
+    MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+    MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+    MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
     Exit;
   end;
 
@@ -1535,6 +1605,14 @@ begin
     // 加密结果更新到 Iv
     Move(OutByte[0], Vector[0], SizeOf(TCnDESIv));
   end;
+
+  MemorySafeZero(@K1[0], SizeOf(K1));
+  MemorySafeZero(@K2[0], SizeOf(K2));
+  MemorySafeZero(@K3[0], SizeOf(K3));
+  MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+  MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+  MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
+  MemorySafeZero(@Vector[0], SizeOf(Vector));
 end;
 
 procedure TripleDESDecryptCbcStr(Key: AnsiString; Iv: PAnsiChar;
@@ -1574,6 +1652,13 @@ begin
   end;
 
   // 末尾补的 0 由外部判断删除
+  MemorySafeZero(@K1[0], SizeOf(K1));
+  MemorySafeZero(@K2[0], SizeOf(K2));
+  MemorySafeZero(@K3[0], SizeOf(K3));
+  MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+  MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+  MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
+  MemorySafeZero(@Vector[0], SizeOf(Vector));
 end;
 
 function TripleDESEncryptEcbStrToHex(const Str, Key: AnsiString): AnsiString;
@@ -1661,6 +1746,13 @@ begin
 
     Move(OutByte[0], Result[I * CN_DES_BLOCKSIZE], SizeOf(TCnDESBuffer));
   end;
+
+  MemorySafeZero(@K1[0], SizeOf(K1));
+  MemorySafeZero(@K2[0], SizeOf(K2));
+  MemorySafeZero(@K3[0], SizeOf(K3));
+  MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+  MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+  MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
 end;
 
 function TripleDESDecryptEcbBytes(Key: TBytes; Input: TBytes): TBytes;
@@ -1692,6 +1784,13 @@ begin
 
     Move(OutByte[0], Result[I * CN_DES_BLOCKSIZE], SizeOf(TCnDESBuffer));
   end;
+
+  MemorySafeZero(@K1[0], SizeOf(K1));
+  MemorySafeZero(@K2[0], SizeOf(K2));
+  MemorySafeZero(@K3[0], SizeOf(K3));
+  MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+  MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+  MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
 end;
 
 function TripleDESEncryptCbcBytes(Key, Iv: TBytes; Input: TBytes): TBytes;
@@ -1736,6 +1835,14 @@ begin
     // 加密结果更新到 Iv
     Move(OutByte[0], Vector[0], SizeOf(TCnDESIv));
   end;
+
+  MemorySafeZero(@K1[0], SizeOf(K1));
+  MemorySafeZero(@K2[0], SizeOf(K2));
+  MemorySafeZero(@K3[0], SizeOf(K3));
+  MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+  MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+  MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
+  MemorySafeZero(@Vector[0], SizeOf(Vector));
 end;
 
 function TripleDESDecryptCbcBytes(Key, Iv: TBytes; Input: TBytes): TBytes;
@@ -1780,6 +1887,14 @@ begin
     // 密文更新到 Iv
     Move(TV[0], Vector[0], SizeOf(TCnDESIv));
   end;
+
+  MemorySafeZero(@K1[0], SizeOf(K1));
+  MemorySafeZero(@K2[0], SizeOf(K2));
+  MemorySafeZero(@K3[0], SizeOf(K3));
+  MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+  MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+  MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
+  MemorySafeZero(@Vector[0], SizeOf(Vector));
 end;
 
 procedure TripleDESEncryptStreamECB(Source: TStream; Count: Cardinal;
@@ -1801,42 +1916,51 @@ begin
   if Count = 0 then
     Exit;
 
-  Make3DESKeys(Key, K1, K2, K3);
-  MakeKey(K1, SubKey1);
-  MakeKey(K2, SubKey2);
-  MakeKey(K3, SubKey3);
+  try
+    Make3DESKeys(Key, K1, K2, K3);
+    MakeKey(K1, SubKey1);
+    MakeKey(K2, SubKey2);
+    MakeKey(K3, SubKey3);
 
-  while Count >= SizeOf(TCnDESBuffer) do
-  begin
-    Done := Source.Read(TempIn, SizeOf(TempIn));
-    if Done < SizeOf(TempIn) then
-      raise EStreamError.Create(SCnErrorDESReadError);
+    while Count >= SizeOf(TCnDESBuffer) do
+    begin
+      Done := Source.Read(TempIn, SizeOf(TempIn));
+      if Done < SizeOf(TempIn) then
+        raise EStreamError.Create(SCnErrorDESReadError);
 
-    DesData(dmEncry, SubKey1, TempIn, TempOut);
-    DesData(dmDecry, SubKey2, TempOut, TempIn);
-    DesData(dmEncry, SubKey3, TempIn, TempOut);
+      DesData(dmEncry, SubKey1, TempIn, TempOut);
+      DesData(dmDecry, SubKey2, TempOut, TempIn);
+      DesData(dmEncry, SubKey3, TempIn, TempOut);
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError.Create(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError.Create(SCnErrorDESWriteError);
 
-    Dec(Count, SizeOf(TCnDESBuffer));
-  end;
+      Dec(Count, SizeOf(TCnDESBuffer));
+    end;
 
-  if Count > 0 then // 尾部补 0
-  begin
-    Done := Source.Read(TempIn, Count);
-    if Done < Count then
-      raise EStreamError.Create(SCnErrorDESReadError);
-    FillChar(TempIn[Count], SizeOf(TempIn) - Count, 0);
+    if Count > 0 then // 尾部补 0
+    begin
+      Done := Source.Read(TempIn, Count);
+      if Done < Count then
+        raise EStreamError.Create(SCnErrorDESReadError);
+      FillChar(TempIn[Count], SizeOf(TempIn) - Count, 0);
 
-    DesData(dmEncry, SubKey1, TempIn, TempOut);
-    DesData(dmDecry, SubKey2, TempOut, TempIn);
-    DesData(dmEncry, SubKey3, TempIn, TempOut);
+      DesData(dmEncry, SubKey1, TempIn, TempOut);
+      DesData(dmDecry, SubKey2, TempOut, TempIn);
+      DesData(dmEncry, SubKey3, TempIn, TempOut);
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError.Create(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError.Create(SCnErrorDESWriteError);
+    end;
+  finally
+    MemorySafeZero(@K1[0], SizeOf(K1));
+    MemorySafeZero(@K2[0], SizeOf(K2));
+    MemorySafeZero(@K3[0], SizeOf(K3));
+    MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+    MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+    MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
   end;
 end;
 
@@ -1861,26 +1985,35 @@ begin
   if (Count mod SizeOf(TCnDESBuffer)) > 0 then
     raise ECnDESException.Create(SCnErrorDESInvalidInBufSize);
 
-  Make3DESKeys(Key, K1, K2, K3);
-  MakeKey(K1, SubKey1);
-  MakeKey(K2, SubKey2);
-  MakeKey(K3, SubKey3);
+  try
+    Make3DESKeys(Key, K1, K2, K3);
+    MakeKey(K1, SubKey1);
+    MakeKey(K2, SubKey2);
+    MakeKey(K3, SubKey3);
 
-  while Count >= SizeOf(TCnDESBuffer) do
-  begin
-    Done := Source.Read(TempIn, SizeOf(TempIn));
-    if Done < SizeOf(TempIn) then
-      raise EStreamError.Create(SCnErrorDESReadError);
+    while Count >= SizeOf(TCnDESBuffer) do
+    begin
+      Done := Source.Read(TempIn, SizeOf(TempIn));
+      if Done < SizeOf(TempIn) then
+        raise EStreamError.Create(SCnErrorDESReadError);
 
-    DesData(dmDecry, SubKey3, TempIn, TempOut);
-    DesData(dmEncry, SubKey2, TempOut, TempIn);
-    DesData(dmDecry, SubKey1, TempIn, TempOut);
+      DesData(dmDecry, SubKey3, TempIn, TempOut);
+      DesData(dmEncry, SubKey2, TempOut, TempIn);
+      DesData(dmDecry, SubKey1, TempIn, TempOut);
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError.Create(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError.Create(SCnErrorDESWriteError);
 
-    Dec(Count, SizeOf(TCnDESBuffer));
+      Dec(Count, SizeOf(TCnDESBuffer));
+    end;
+  finally
+    MemorySafeZero(@K1[0], SizeOf(K1));
+    MemorySafeZero(@K2[0], SizeOf(K2));
+    MemorySafeZero(@K3[0], SizeOf(K3));
+    MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+    MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+    MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
   end;
 end;
 
@@ -1905,49 +2038,59 @@ begin
     Exit;
 
   Vector := InitVector;
-  Make3DESKeys(Key, K1, K2, K3);
-  MakeKey(K1, SubKey1);
-  MakeKey(K2, SubKey2);
-  MakeKey(K3, SubKey3);
+  try
+    Make3DESKeys(Key, K1, K2, K3);
+    MakeKey(K1, SubKey1);
+    MakeKey(K2, SubKey2);
+    MakeKey(K3, SubKey3);
 
-  while Count >= SizeOf(TCnDESBuffer) do
-  begin
-    Done := Source.Read(TempIn, SizeOf(TempIn));
-    if Done < SizeOf(TempIn) then
-      raise EStreamError.Create(SCnErrorDESReadError);
+    while Count >= SizeOf(TCnDESBuffer) do
+    begin
+      Done := Source.Read(TempIn, SizeOf(TempIn));
+      if Done < SizeOf(TempIn) then
+        raise EStreamError.Create(SCnErrorDESReadError);
 
-    PCardinal(@TempIn[0])^ := PCardinal(@TempIn[0])^ xor PCardinal(@Vector[0])^;
-    PCardinal(@TempIn[4])^ := PCardinal(@TempIn[4])^ xor PCardinal(@Vector[4])^;
+      PCardinal(@TempIn[0])^ := PCardinal(@TempIn[0])^ xor PCardinal(@Vector[0])^;
+      PCardinal(@TempIn[4])^ := PCardinal(@TempIn[4])^ xor PCardinal(@Vector[4])^;
 
-    DesData(dmEncry, SubKey1, TempIn, TempOut);
-    DesData(dmDecry, SubKey2, TempOut, TempIn);
-    DesData(dmEncry, SubKey3, TempIn, TempOut);
+      DesData(dmEncry, SubKey1, TempIn, TempOut);
+      DesData(dmDecry, SubKey2, TempOut, TempIn);
+      DesData(dmEncry, SubKey3, TempIn, TempOut);
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError.Create(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError.Create(SCnErrorDESWriteError);
 
-    Move(TempOut[0], Vector[0], SizeOf(TCnDESIv));
-    Dec(Count, SizeOf(TCnDESBuffer));
-  end;
+      Move(TempOut[0], Vector[0], SizeOf(TCnDESIv));
+      Dec(Count, SizeOf(TCnDESBuffer));
+    end;
 
-  if Count > 0 then
-  begin
-    Done := Source.Read(TempIn, Count);
-    if Done < Count then
-      raise EStreamError.Create(SCnErrorDESReadError);
-    FillChar(TempIn[Count], SizeOf(TempIn) - Count, 0);
+    if Count > 0 then
+    begin
+      Done := Source.Read(TempIn, Count);
+      if Done < Count then
+        raise EStreamError.Create(SCnErrorDESReadError);
+      FillChar(TempIn[Count], SizeOf(TempIn) - Count, 0);
 
-    PCardinal(@TempIn[0])^ := PCardinal(@TempIn[0])^ xor PCardinal(@Vector[0])^;
-    PCardinal(@TempIn[4])^ := PCardinal(@TempIn[4])^ xor PCardinal(@Vector[4])^;
+      PCardinal(@TempIn[0])^ := PCardinal(@TempIn[0])^ xor PCardinal(@Vector[0])^;
+      PCardinal(@TempIn[4])^ := PCardinal(@TempIn[4])^ xor PCardinal(@Vector[4])^;
 
-    DesData(dmEncry, SubKey1, TempIn, TempOut);
-    DesData(dmDecry, SubKey2, TempOut, TempIn);
-    DesData(dmEncry, SubKey3, TempIn, TempOut);
+      DesData(dmEncry, SubKey1, TempIn, TempOut);
+      DesData(dmDecry, SubKey2, TempOut, TempIn);
+      DesData(dmEncry, SubKey3, TempIn, TempOut);
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError.Create(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError.Create(SCnErrorDESWriteError);
+    end;
+  finally
+    MemorySafeZero(@K1[0], SizeOf(K1));
+    MemorySafeZero(@K2[0], SizeOf(K2));
+    MemorySafeZero(@K3[0], SizeOf(K3));
+    MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+    MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+    MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
+    MemorySafeZero(@Vector[0], SizeOf(Vector));
   end;
 end;
 
@@ -1974,32 +2117,43 @@ begin
     raise ECnDESException.Create(SCnErrorDESInvalidInBufSize);
 
   Vector1 := InitVector;
-  Make3DESKeys(Key, K1, K2, K3);
-  MakeKey(K1, SubKey1);
-  MakeKey(K2, SubKey2);
-  MakeKey(K3, SubKey3);
+  try
+    Make3DESKeys(Key, K1, K2, K3);
+    MakeKey(K1, SubKey1);
+    MakeKey(K2, SubKey2);
+    MakeKey(K3, SubKey3);
 
-  while Count >= SizeOf(TCnDESBuffer) do
-  begin
-    Done := Source.Read(TempIn, SizeOf(TempIn));
-    if Done < SizeOf(TempIn) then
-      raise EStreamError(SCnErrorDESReadError);
+    while Count >= SizeOf(TCnDESBuffer) do
+    begin
+      Done := Source.Read(TempIn, SizeOf(TempIn));
+      if Done < SizeOf(TempIn) then
+        raise EStreamError(SCnErrorDESReadError);
 
-    Move(TempIn[0], Vector2[0], SizeOf(TCnDESIv));
+      Move(TempIn[0], Vector2[0], SizeOf(TCnDESIv));
 
-    DesData(dmDecry, SubKey3, TempIn, TempOut);
-    DesData(dmEncry, SubKey2, TempOut, TempIn);
-    DesData(dmDecry, SubKey1, TempIn, TempOut);
+      DesData(dmDecry, SubKey3, TempIn, TempOut);
+      DesData(dmEncry, SubKey2, TempOut, TempIn);
+      DesData(dmDecry, SubKey1, TempIn, TempOut);
 
-    PCardinal(@TempOut[0])^ := PCardinal(@TempOut[0])^ xor PCardinal(@Vector1[0])^;
-    PCardinal(@TempOut[4])^ := PCardinal(@TempOut[4])^ xor PCardinal(@Vector1[4])^;
+      PCardinal(@TempOut[0])^ := PCardinal(@TempOut[0])^ xor PCardinal(@Vector1[0])^;
+      PCardinal(@TempOut[4])^ := PCardinal(@TempOut[4])^ xor PCardinal(@Vector1[4])^;
 
-    Done := Dest.Write(TempOut, SizeOf(TempOut));
-    if Done < SizeOf(TempOut) then
-      raise EStreamError(SCnErrorDESWriteError);
+      Done := Dest.Write(TempOut, SizeOf(TempOut));
+      if Done < SizeOf(TempOut) then
+        raise EStreamError(SCnErrorDESWriteError);
 
-    Vector1 := Vector2;
-    Dec(Count, SizeOf(TCnDESBuffer));
+      Vector1 := Vector2;
+      Dec(Count, SizeOf(TCnDESBuffer));
+    end;
+  finally
+    MemorySafeZero(@K1[0], SizeOf(K1));
+    MemorySafeZero(@K2[0], SizeOf(K2));
+    MemorySafeZero(@K3[0], SizeOf(K3));
+    MemorySafeZero(@SubKey1[0], SizeOf(SubKey1));
+    MemorySafeZero(@SubKey2[0], SizeOf(SubKey2));
+    MemorySafeZero(@SubKey3[0], SizeOf(SubKey3));
+    MemorySafeZero(@Vector1[0], SizeOf(Vector1));
+    MemorySafeZero(@Vector2[0], SizeOf(Vector2));
   end;
 end;
 

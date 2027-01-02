@@ -4553,8 +4553,8 @@ procedure EncryptAES128StreamECB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey128;
 begin
-  ExpandAESKeyForEncryption128(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption128(Key, ExpandedKey);
     EncryptAES128StreamECBExpanded(Source, Count, ExpandedKey, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -4566,8 +4566,8 @@ procedure EncryptAES192StreamECB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey192;
 begin
-  ExpandAESKeyForEncryption192(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption192(Key, ExpandedKey);
     EncryptAES192StreamECBExpanded(Source, Count, ExpandedKey, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -4579,8 +4579,8 @@ procedure EncryptAES256StreamECB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey256;
 begin
-  ExpandAESKeyForEncryption256(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption256(Key, ExpandedKey);
     EncryptAES256StreamECBExpanded(Source, Count, ExpandedKey, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -4773,8 +4773,8 @@ procedure DecryptAES128StreamECB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey128;
 begin
-  ExpandAESKeyForDecryption128Expanded(Key, ExpandedKey);
   try
+    ExpandAESKeyForDecryption128Expanded(Key, ExpandedKey);
     DecryptAES128StreamECBExpanded(Source, Count, ExpandedKey, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -4821,8 +4821,8 @@ procedure DecryptAES192StreamECB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey192;
 begin
-  ExpandAESKeyForDecryption192Expanded(Key, ExpandedKey);
   try
+    ExpandAESKeyForDecryption192Expanded(Key, ExpandedKey);
     DecryptAES192StreamECBExpanded(Source, Count, ExpandedKey, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -4869,8 +4869,8 @@ procedure DecryptAES256StreamECB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey256;
 begin
-  ExpandAESKeyForDecryption256Expanded(Key, ExpandedKey);
   try
+    ExpandAESKeyForDecryption256Expanded(Key, ExpandedKey);
     DecryptAES256StreamECBExpanded(Source, Count, ExpandedKey, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -4963,8 +4963,8 @@ procedure EncryptAES128StreamCBC(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey128;
 begin
-  ExpandAESKeyForEncryption128(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption128(Key, ExpandedKey);
     EncryptAES128StreamCBCExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5033,8 +5033,8 @@ procedure EncryptAES192StreamCBC(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey192;
 begin
-  ExpandAESKeyForEncryption192(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption192(Key, ExpandedKey);
     EncryptAES192StreamCBCExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5103,8 +5103,8 @@ procedure EncryptAES256StreamCBC(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey256;
 begin
-  ExpandAESKeyForEncryption256(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption256(Key, ExpandedKey);
     EncryptAES256StreamCBCExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5219,8 +5219,8 @@ procedure DecryptAES128StreamCBC(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey128;
 begin
-  ExpandAESKeyForDecryption128Expanded(Key, ExpandedKey);
   try
+    ExpandAESKeyForDecryption128Expanded(Key, ExpandedKey);
     DecryptAES128StreamCBCExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5276,8 +5276,8 @@ procedure DecryptAES192StreamCBC(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey192;
 begin
-  ExpandAESKeyForDecryption192Expanded(Key, ExpandedKey);
   try
+    ExpandAESKeyForDecryption192Expanded(Key, ExpandedKey);
     DecryptAES192StreamCBCExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5333,8 +5333,8 @@ procedure DecryptAES256StreamCBC(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey256;
 begin
-  ExpandAESKeyForDecryption256Expanded(Key, ExpandedKey);
   try
+    ExpandAESKeyForDecryption256Expanded(Key, ExpandedKey);
     DecryptAES256StreamCBCExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5436,8 +5436,8 @@ procedure EncryptAES128StreamCFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey128;
 begin
-  ExpandAESKeyForEncryption128(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption128(Key, ExpandedKey);
     EncryptAES128StreamCFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5505,8 +5505,8 @@ procedure EncryptAES192StreamCFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey192;
 begin
-  ExpandAESKeyForEncryption192(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption192(Key, ExpandedKey);
     EncryptAES192StreamCFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5574,8 +5574,8 @@ procedure EncryptAES256StreamCFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey256;
 begin
-  ExpandAESKeyForEncryption256(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption256(Key, ExpandedKey);
     EncryptAES256StreamCFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5689,8 +5689,8 @@ procedure DecryptAES128StreamCFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey128;
 begin
-  ExpandAESKeyForEncryption128(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption128(Key, ExpandedKey);
     DecryptAES128StreamCFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5760,8 +5760,8 @@ procedure DecryptAES192StreamCFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey192;
 begin
-  ExpandAESKeyForEncryption192(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption192(Key, ExpandedKey);
     DecryptAES192StreamCFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5831,8 +5831,8 @@ procedure DecryptAES256StreamCFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey256;
 begin
-  ExpandAESKeyForEncryption256(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption256(Key, ExpandedKey);
     DecryptAES256StreamCFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -5947,8 +5947,8 @@ procedure EncryptAES128StreamOFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey128;
 begin
-  ExpandAESKeyForEncryption128(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption128(Key, ExpandedKey);
     EncryptAES128StreamOFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6015,8 +6015,8 @@ procedure EncryptAES192StreamOFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey192;
 begin
-  ExpandAESKeyForEncryption192(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption192(Key, ExpandedKey);
     EncryptAES192StreamOFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6084,8 +6084,8 @@ procedure EncryptAES256StreamOFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey256;
 begin
-  ExpandAESKeyForEncryption256(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption256(Key, ExpandedKey);
     EncryptAES256StreamOFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6199,8 +6199,8 @@ procedure DecryptAES128StreamOFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey128;
 begin
-  ExpandAESKeyForEncryption128(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption128(Key, ExpandedKey);
     DecryptAES128StreamOFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6270,8 +6270,8 @@ procedure DecryptAES192StreamOFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey192;
 begin
-  ExpandAESKeyForEncryption192(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption192(Key, ExpandedKey);
     DecryptAES192StreamOFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6340,8 +6340,8 @@ procedure DecryptAES256StreamOFB(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey256;
 begin
-  ExpandAESKeyForEncryption256(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption256(Key, ExpandedKey);
     DecryptAES256StreamOFBExpanded(Source, Count, ExpandedKey, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6461,8 +6461,8 @@ procedure EncryptAES128StreamCTR(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey128;
 begin
-  ExpandAESKeyForEncryption128(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption128(Key, ExpandedKey);
     EncryptAES128StreamCTRExpanded(Source, Count, ExpandedKey, Nonce, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6542,8 +6542,8 @@ procedure EncryptAES192StreamCTR(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey192;
 begin
-  ExpandAESKeyForEncryption192(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption192(Key, ExpandedKey);
     EncryptAES192StreamCTRExpanded(Source, Count, ExpandedKey, Nonce, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6623,8 +6623,8 @@ procedure EncryptAES256StreamCTR(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey256;
 begin
-  ExpandAESKeyForEncryption256(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption256(Key, ExpandedKey);
     EncryptAES256StreamCTRExpanded(Source, Count, ExpandedKey, Nonce, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6751,8 +6751,8 @@ procedure DecryptAES128StreamCTR(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey128;
 begin
-  ExpandAESKeyForEncryption128(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption128(Key, ExpandedKey);
     DecryptAES128StreamCTRExpanded(Source, Count, ExpandedKey, Nonce, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6772,8 +6772,8 @@ procedure DecryptAES192StreamCTR(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey192;
 begin
-  ExpandAESKeyForEncryption192(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption192(Key, ExpandedKey);
     DecryptAES192StreamCTRExpanded(Source, Count, ExpandedKey, Nonce, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));
@@ -6793,8 +6793,8 @@ procedure DecryptAES256StreamCTR(Source: TStream; Count: Cardinal;
 var
   ExpandedKey: TCnAESExpandedKey256;
 begin
-  ExpandAESKeyForEncryption256(Key, ExpandedKey);
   try
+    ExpandAESKeyForEncryption256(Key, ExpandedKey);
     DecryptAES256StreamCTRExpanded(Source, Count, ExpandedKey, Nonce, InitVector, Dest);
   finally
     MemorySafeZero(@ExpandedKey, SizeOf(ExpandedKey));

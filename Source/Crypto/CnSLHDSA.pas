@@ -780,6 +780,7 @@ begin
     if Length(M1) > 0 then
       Move(M1[0], Input[Offset], Length(M1));
     Result := SHAKE256Bytes(Input, Params.N);
+    MemorySafeFree(Input);
     Exit;
   end;
 
@@ -800,6 +801,8 @@ begin
   D256 := SHA256Bytes(Input);
   SetLength(Result, Params.N);
   Move(D256, Result[0], Params.N);
+  MemorySafeFree(Input);
+  MemorySafeZero(@D256, SizeOf(TCnSHA256Digest));
 end;
 
 // -------------------------------------------------------------------
@@ -969,6 +972,7 @@ begin
     Inc(Offset, CN_ADRS_SIZE_SHAKE);
     Move(SKSeed[0], Input[Offset], Length(SKSeed));
     Result := SHAKE256Bytes(Input, Params.N);
+    MemorySafeFree(Input);
     Exit;
   end;
 
@@ -988,6 +992,8 @@ begin
   D256 := SHA256Bytes(Input);
   SetLength(Result, Params.N);
   Move(D256, Result[0], Params.N);
+  MemorySafeFree(Input);
+  MemorySafeZero(@D256, SizeOf(TCnSHA256Digest));
 end;
 
 // -------------------------------------------------------------------
@@ -1007,6 +1013,7 @@ begin
   begin
     Data := ConcatBytes(SKPrf, OptRand, M);
     Result := SHAKE256Bytes(Data, Params.N);
+    MemorySafeFree(Data);
     Exit;
   end;
 
@@ -1028,6 +1035,9 @@ begin
     SetLength(Result, Params.N);
     Move(D512, Result[0], Params.N);
   end;
+  MemorySafeFree(Data);
+  MemorySafeZero(@D256, SizeOf(TCnSHA256Digest));
+  MemorySafeZero(@D512, SizeOf(TCnSHA512Digest));
 end;
 
 // -------------------------------------------------------------------
@@ -1213,6 +1223,7 @@ begin
     SlhAddrSetHash(ADRS, 0);
     PK_i := SlhChain(Params, PKSeed, ADRS, SK, 0, Params.W - 1);
     Move(PK_i[0], PkList[I * Params.N], Params.N);
+    MemorySafeFree(SK);
   end;
 
   // Compress with WOTS_PK address
@@ -1268,6 +1279,8 @@ begin
     SlhAddrSetHash(ADRS, 0);
     SigI := SlhChain(Params, PKSeed, ADRS, SK, 0, Msg[I]);
     Move(SigI[0], Result[I * Params.N], Params.N);
+    MemorySafeFree(SK);
+    MemorySafeFree(SigI);
   end;
 end;
 
@@ -1674,6 +1687,7 @@ begin
     SlhAddrSetTreeHeight(TmpAdrs, 0);
     SlhAddrSetTreeIndex(TmpAdrs, GlobalBase + Cardinal(I));
     Node := SlhF(Params, PKSeed, TmpAdrs, SK);
+    MemorySafeFree(SK);
 
     CurrentHeight := 0;
 
@@ -1785,6 +1799,7 @@ begin
       SlhAddrSetTreeHeight(TmpAdrs, 0);
       SlhAddrSetTreeIndex(TmpAdrs, GlobalI);
       Node := SlhF(Params, PKSeed, TmpAdrs, SK);
+      MemorySafeFree(SK);
 
       CurrentHeight := 0;
 
@@ -1827,6 +1842,7 @@ begin
     SlhAddrSetTreeIndex(TmpAdrs, GlobalBase + Cardinal(LeafIdx));
     SK := SlhPRF(Params, PKSeed, SKSeed, TmpAdrs);
     Move(SK[0], Result[Offset], Params.N);
+    MemorySafeFree(SK);
     Inc(Offset, Params.N);
 
     // Save auth path

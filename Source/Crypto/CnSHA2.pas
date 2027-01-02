@@ -1425,6 +1425,7 @@ begin
   Context.State[5] := Context.State[5] + F;
   Context.State[6] := Context.State[6] + G;
   Context.State[7] := Context.State[7] + H;
+  MemorySafeZero(@M, SizeOf(M));
 end;
 
 {$WARNINGS OFF}
@@ -1496,6 +1497,7 @@ begin
     Context.State[6] := Context.State[6] + G;
     Context.State[7] := Context.State[7] + H;
   end;
+  MemorySafeZero(@M, SizeOf(M));
 end;
 
 {$WARNINGS ON}
@@ -2877,6 +2879,7 @@ begin
 
   SHA224Init(Context);
   SHA224Update(Context, @(Context.Ipad[0]), HMAC_SHA2_224_256_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure SHA224HmacUpdate(var Context: TCnSHA224Context; Input: PAnsiChar; Length:
@@ -2899,6 +2902,8 @@ begin
   SHA224Update(Context, @(Context.Opad[0]), HMAC_SHA2_224_256_BLOCK_SIZE_BYTE);
   SHA224Update(Context, @(TmpBuf[0]), Len);
   SHA224Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure SHA256HmacInit(var Context: TCnSHA256Context; Key: PAnsiChar; KeyLength: Integer);
@@ -2924,6 +2929,7 @@ begin
 
   SHA256Init(Context);
   SHA256Update(Context, @(Context.Ipad[0]), HMAC_SHA2_224_256_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure SHA256HmacUpdate(var Context: TCnSHA256Context; Input: PAnsiChar; Length:
@@ -2946,6 +2952,8 @@ begin
   SHA256Update(Context, @(Context.Opad[0]), HMAC_SHA2_224_256_BLOCK_SIZE_BYTE);
   SHA256Update(Context, @(TmpBuf[0]), Len);
   SHA256Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure SHA224Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;
@@ -3009,6 +3017,7 @@ begin
 
   SHA384Init(Context);
   SHA384Update(Context, @(Context.Ipad[0]), HMAC_SHA2_384_512_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure SHA384HmacUpdate(var Context: TCnSHA384Context; Input: PAnsiChar;
@@ -3031,6 +3040,8 @@ begin
   SHA384Update(Context, @(Context.Opad[0]), HMAC_SHA2_384_512_BLOCK_SIZE_BYTE);
   SHA384Update(Context, @(TmpBuf[0]), Len);
   SHA384Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure SHA384Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;
@@ -3075,6 +3086,7 @@ begin
 
   SHA512Init(Context);
   SHA512Update(Context, @(Context.Ipad[0]), HMAC_SHA2_384_512_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure SHA512HmacUpdate(var Context: TCnSHA512Context; Input: PAnsiChar;
@@ -3097,6 +3109,8 @@ begin
   SHA512Update(Context, @(Context.Opad[0]), HMAC_SHA2_384_512_BLOCK_SIZE_BYTE);
   SHA512Update(Context, @(TmpBuf[0]), Len);
   SHA512Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure SHA512Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;
@@ -3141,6 +3155,7 @@ begin
 
   SHA512_224Init(Context);
   SHA512_224Update(Context, @(Context.Ipad[0]), HMAC_SHA2_384_512_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure SHA512_224HmacUpdate(var Context: TCnSHA512_224Context; Input: PAnsiChar;
@@ -3163,6 +3178,8 @@ begin
   SHA512_224Update(Context, @(Context.Opad[0]), HMAC_SHA2_384_512_BLOCK_SIZE_BYTE);
   SHA512_224Update(Context, @(TmpBuf[0]), Len);
   SHA512_224Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure SHA512_224Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;
@@ -3207,6 +3224,7 @@ begin
 
   SHA512_256Init(Context);
   SHA512_256Update(Context, @(Context.Ipad[0]), HMAC_SHA2_384_512_BLOCK_SIZE_BYTE);
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 procedure SHA512_256HmacUpdate(var Context: TCnSHA512_256Context; Input: PAnsiChar;
@@ -3229,6 +3247,8 @@ begin
   SHA512_256Update(Context, @(Context.Opad[0]), HMAC_SHA2_384_512_BLOCK_SIZE_BYTE);
   SHA512_256Update(Context, @(TmpBuf[0]), Len);
   SHA512_256Final(Context, Output);
+  MemorySafeZero(@TmpBuf, SizeOf(TmpBuf));
+  MemorySafeZero(@OP, SizeOf(OP));
 end;
 
 procedure SHA512_256Hmac(Key: PAnsiChar; KeyByteLength: Integer; Input: PAnsiChar;

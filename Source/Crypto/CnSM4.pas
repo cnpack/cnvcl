@@ -837,6 +837,9 @@ begin
     K[I + 4] := K[I] xor SM4CalciRK(K[I + 1] xor K[I + 2] xor K[I + 3] xor CK[I]);
     (PCardinal(TCnIntAddress(SK) + I * SizeOf(Cardinal)))^ := K[I + 4];
   end;
+
+  MemorySafeZero(@MK[0], SizeOf(MK));
+  MemorySafeZero(@K[0], SizeOf(K));
 end;
 
 // SK Points to 32 DWord Array; Input/Output Points to 16 Byte Array
@@ -926,6 +929,7 @@ begin
     SM4SetKeyDec(Ctx, @(Key[1]));
     SM4CryptEcb(Ctx, SM4_DECRYPT, Length(Input), @(Input[1]), @(Output[0]));
   end;
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
 end;
 
 procedure SM4CryptCbc(var Ctx: TCnSM4Context; Mode: Integer; ByteLen: Integer;
@@ -1192,6 +1196,7 @@ begin
     SM4SetKeyDec(Ctx, @(Key[1]));
     SM4CryptCbc(Ctx, SM4_DECRYPT, Length(Input), @(Iv[0]), @(Input[1]), @(Output[0]));
   end;
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
 end;
 
 procedure SM4CryptCfbStr(Mode: Integer; Key: AnsiString; Iv: PAnsiChar;
@@ -1214,6 +1219,7 @@ begin
     SM4SetKeyEnc(Ctx, @(Key[1])); // 注意 CFB 的解密也用的是加密！
     SM4CryptCfb(Ctx, SM4_DECRYPT, Length(Input), @(Iv[0]), @(Input[1]), @(Output[0]));
   end;
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
 end;
 
 procedure SM4CryptOfbStr(Mode: Integer; Key: AnsiString; Iv: PAnsiChar;
@@ -1236,6 +1242,7 @@ begin
     SM4SetKeyEnc(Ctx, @(Key[1])); // 注意 OFB 的解密也用的是加密！
     SM4CryptOfb(Ctx, SM4_DECRYPT, Length(Input), @(Iv[0]), @(Input[1]), @(Output[0]));
   end;
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
 end;
 
 procedure SM4CryptCtrStr(Mode: Integer; Key: AnsiString; Nonce: PAnsiChar;
@@ -1258,6 +1265,7 @@ begin
     SM4SetKeyEnc(Ctx, @(Key[1])); // 注意 CTR 的解密也用的是加密！
     SM4CryptCtr(Ctx, SM4_DECRYPT, Length(Input), @(Nonce[0]), @(Input[1]), @(Output[0]));
   end;
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
 end;
 
 procedure SM4EncryptEcbStr(Key: AnsiString; const Input: AnsiString; Output: PAnsiChar);
@@ -1351,6 +1359,7 @@ begin
     SM4SetKeyDec(Ctx, @(Key[0]));
     SM4CryptEcb(Ctx, SM4_DECRYPT, Length(Input), @(Input[0]), @(Result[0]));
   end;
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
 end;
 
 function SM4CryptCbcBytes(Mode: Integer; Key, Iv: TBytes;
@@ -1389,6 +1398,8 @@ begin
     SM4SetKeyDec(Ctx, @(Key[0]));
     SM4CryptCbc(Ctx, SM4_DECRYPT, Length(Input), @(LocalIv[0]), @(Input[0]), @(Result[0]));
   end;
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
+  MemorySafeZero(@LocalIv[0], SizeOf(LocalIv));
 end;
 
 function SM4CryptCfbBytes(Mode: Integer; Key, Iv: TBytes;
@@ -1427,6 +1438,8 @@ begin
     SM4SetKeyEnc(Ctx, @(Key[0])); // 注意 CFB 的解密也用的是加密！
     SM4CryptCfb(Ctx, SM4_DECRYPT, Length(Input), @(LocalIv[0]), @(Input[0]), @(Result[0]));
   end;
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
+  MemorySafeZero(@LocalIv[0], SizeOf(LocalIv));
 end;
 
 function SM4CryptOfbBytes(Mode: Integer; Key, Iv: TBytes;
@@ -1465,6 +1478,8 @@ begin
     SM4SetKeyEnc(Ctx, @(Key[0])); // 注意 OFB 的解密也用的是加密！
     SM4CryptOfb(Ctx, SM4_DECRYPT, Length(Input), @(LocalIv[0]), @(Input[0]), @(Result[0]));
   end;
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
+  MemorySafeZero(@LocalIv[0], SizeOf(LocalIv));
 end;
 
 function SM4CryptCtrBytes(Mode: Integer; Key, Nonce: TBytes;
@@ -1503,6 +1518,8 @@ begin
     SM4SetKeyEnc(Ctx, @(Key[0])); // 注意 CTR 的解密也用的是加密！
     SM4CryptCtr(Ctx, SM4_DECRYPT, Length(Input), @(LocalNonce[0]), @(Input[0]), @(Result[0]));
   end;
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
+  MemorySafeZero(@LocalNonce[0], SizeOf(LocalNonce));
 end;
 
 function SM4EncryptEcbBytes(Key: TBytes; Input: TBytes): TBytes;
@@ -2250,6 +2267,7 @@ var
 begin
   SM4SetKeyEnc(Ctx, Key);
   SM4CryptEcb(Ctx, SM4_ENCRYPT, ByteLen, Input, Output);
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
 end;
 
 procedure SM4Decrypt(Key: PAnsiChar; Input: PAnsiChar; Output: PAnsiChar; ByteLen: Integer);
@@ -2258,6 +2276,7 @@ var
 begin
   SM4SetKeyDec(Ctx, Key);
   SM4CryptEcb(Ctx, SM4_DECRYPT, ByteLen, Input, Output);
+  MemorySafeZero(@Ctx, SizeOf(Ctx));
 end;
 
 end.

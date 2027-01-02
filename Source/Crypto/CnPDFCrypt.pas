@@ -379,6 +379,8 @@ begin
     SetLength(Result, KL);
 
   Move(Dig[0], Result[0], Length(Result));
+  MemorySafeZero(@PK[0], SizeOf(TCnPDFPaddingKey));
+  MemorySafeZero(@Dig[0], SizeOf(TCnMD5Digest));
 end;
 
 {* 40 位 RC4 情况下生成与检验权限密码时计算密钥的简易实现}
@@ -394,6 +396,8 @@ begin
 
   // 直接复制前 5 字节
   Move(Dig[0], Key^, 5);
+  MemorySafeZero(@Dig[0], SizeOf(TCnMD5Digest));
+  MemorySafeZero(@OPK[0], SizeOf(TCnPDFPaddingKey));
 end;
 
 {* 生成与检验权限密码时都要计算密钥，抽出来作为公用。40 位 RC4 时可能有问题需要用 CalcOwnerKey40 代替}
@@ -420,10 +424,16 @@ begin
   end;
 
   if (KL <= 0) or (KL > 16) then // 最多 16 字节
+  begin
+    MemorySafeZero(@Dig[0], SizeOf(TCnMD5Digest));
+    MemorySafeZero(@OPK[0], SizeOf(TCnPDFPaddingKey));
     raise ECnPDFCryptException.Create(SCnErrorPDFKeyLength);
+  end;
 
   SetLength(Result, KL);
   Move(Dig[0], Result[0], KL);
+  MemorySafeZero(@Dig[0], SizeOf(TCnMD5Digest));
+  MemorySafeZero(@OPK[0], SizeOf(TCnPDFPaddingKey));
   // Result 是从多次 MD5 结果中取出的指定长度最多 16 的字节作为 RC4 密钥
 end;
 
@@ -461,6 +471,9 @@ begin
 
   SetLength(Result, SizeOf(TCnPDFPaddingKey));
   Move(UPK[0], Result[0], SizeOf(TCnPDFPaddingKey));
+  MemorySafeZero(@UPK[0], SizeOf(TCnPDFPaddingKey));
+  MemorySafeZero(@XK[0], SizeOf(TCnPDFPaddingKey));
+  MemorySafeFree(RK);
 end;
 
 function CnPDFCalcUserCipher(const UserPass: AnsiString; Version, Revision: Integer;
@@ -478,6 +491,7 @@ begin
   begin
     SetLength(Result, SizeOf(TCnPDFPaddingKey));
     RC4Encrypt(@Key[0], Length(Key), @CN_PDF_ENCRYPT_PADDING[0], @Result[0], SizeOf(TCnPDFPaddingKey));
+    MemorySafeFree(Key);
   end
   else if Revision in [3, 4] then
   begin
@@ -490,7 +504,12 @@ begin
 
     KL := KeyBitLength div 8;
     if (KL <= 0) or (KL > 16) then // 最多 16 字节
+    begin
+      MemorySafeFree(Key);
+      MemorySafeZero(@Dig[0], SizeOf(TCnMD5Digest));
+      MemorySafeZero(@XK[0], SizeOf(TCnPDFPaddingKey));
       raise ECnPDFCryptException.Create(SCnErrorPDFKeyLength);
+    end;
 
     for I := 1 to 19 do
     begin
@@ -505,6 +524,9 @@ begin
 
     // 计算出前 16 字节后，后 16 字节用随机数填充
     CnRandomFillBytes(@Result[SizeOf(TCnMD5Digest)], SizeOf(TCnMD5Digest));
+    MemorySafeFree(Key);
+    MemorySafeZero(@Dig[0], SizeOf(TCnMD5Digest));
+    MemorySafeZero(@XK[0], SizeOf(TCnPDFPaddingKey));
   end;
 end;
 
@@ -545,41 +567,49 @@ begin
   if (Length(OwnerCipher) = 0) or (Length(UserCipher) = 0) or (Length(ID) = 0) then
     raise ECnPDFCryptException.Create(SCnErrorPDFEncryptParams);
 
-  if (Version = 1) and (Revision = 2) then // 40 位 RC4 算法采用简化版
-  begin
-    SetLength(RK, 5);
-    CalcOwnerKey40(OwnerPass, @RK[0]);
-  end
-  else
-    RK := CalcOwnerKey(OwnerPass, Version, Revision, KeyBitLength);
-
-  if Revision = 2 then
-  begin
-    SetLength(OC, Length(OwnerCipher));
-    RC4Decrypt(@RK[0], Length(RK), @OwnerCipher[0], @OC[0], Length(OwnerCipher));
-  end
-  else if Revision >= 3 then
-  begin
-    SetLength(OC, Length(OwnerCipher));
-    Move(OwnerCipher[0], OC[0], Length(OwnerCipher));
-
-    SetLength(XK, Length(RK));
-    for I := 19 downto 0 do
+  try
+    if (Version = 1) and (Revision = 2) then // 40 位 RC4 算法采用简化版
     begin
-      for J := Length(RK) - 1 downto 0 do
-        XK[J] := RK[J] xor I;
+      SetLength(RK, 5);
+      CalcOwnerKey40(OwnerPass, @RK[0]);
+    end
+    else
+      RK := CalcOwnerKey(OwnerPass, Version, Revision, KeyBitLength);
 
-      RC4Decrypt(@XK[0], Length(XK), @OC[0], @OC[0], Length(OC));
+    if Revision = 2 then
+    begin
+      SetLength(OC, Length(OwnerCipher));
+      RC4Decrypt(@RK[0], Length(RK), @OwnerCipher[0], @OC[0], Length(OwnerCipher));
+    end
+    else if Revision >= 3 then
+    begin
+      SetLength(OC, Length(OwnerCipher));
+      Move(OwnerCipher[0], OC[0], Length(OwnerCipher));
+
+      SetLength(XK, Length(RK));
+      for I := 19 downto 0 do
+      begin
+        for J := Length(RK) - 1 downto 0 do
+          XK[J] := RK[J] xor I;
+
+        RC4Decrypt(@XK[0], Length(XK), @OC[0], @OC[0], Length(OC));
+      end;
     end;
+
+    // OC 是解密出来的对齐的 Password，拿去验证
+    MoveMost(OC[0], OCP[0], Length(OC), SizeOf(TCnPDFPaddingKey));
+    UP := UnPaddingKey(OCP);
+
+    // 验证通过则返回密钥，不通过则返回 nil
+    Result := CnPDFCheckUserPassword(UP, Version, Revision, OwnerCipher, UserCipher,
+      Permission, ID, KeyBitLength);
+  finally
+    MemorySafeFree(RK);
+    MemorySafeFree(OC);
+    MemorySafeFree(XK);
+    MemorySafeZero(@OCP[0], SizeOf(TCnPDFPaddingKey));
+    MemorySafeZeroString(UP);
   end;
-
-  // OC 是解密出来的对齐的 Password，拿去验证
-  MoveMost(OC[0], OCP[0], Length(OC), SizeOf(TCnPDFPaddingKey));
-  UP := UnPaddingKey(OCP);
-
-  // 验证通过则返回密钥，不通过则返回 nil
-  Result := CnPDFCheckUserPassword(UP, Version, Revision, OwnerCipher, UserCipher,
-    Permission, ID, KeyBitLength);
 end;
 
 { TCnPDFDataCryptor }
@@ -627,38 +657,43 @@ begin
     Exit;
 
   MakeKey(ID, Generation);
-  Dig := MD5(@FKey[0], Length(FKey));
+  try
+    Dig := MD5(@FKey[0], Length(FKey));
 
-  if FEncryptionMethod = cpem40RC4 then // RC4 解密，密钥长度分别是 5+5 和 16
-    RC4Encrypt(@Dig[0], FKeyByteLength + 5, @Data[0], @Data[0], Length(Data))
-  else if FEncryptionMethod = cpem128RC4 then
-    RC4Encrypt(@Dig[0], SizeOf(TCnMD5Digest), @Data[0], @Data[0], Length(Data))
-  else // AES
-  begin
-    // 前 16 字节抽出来做 Iv
-    if Length(Data) <= CN_AES_BLOCKSIZE then
-      raise ECnPDFCryptException.Create(SCnErrorPDFDataLength);
-
-    SetLength(Iv, CN_AES_BLOCKSIZE);
-    Move(Data[0], Iv[0], CN_AES_BLOCKSIZE);
-
-    // 16 字节后的是密文
-    SetLength(Res, Length(Data) - CN_AES_BLOCKSIZE);
-    Move(Data[CN_AES_BLOCKSIZE], Res[0], Length(Res));
-
-    L := FKeyByteLength + 5;
-    if L > 16 then
-      L := 16;
-    SetLength(K, L);
-    Move(Dig[0], K[0], L);
-
-    Res := AESDecryptCbcBytes(Res, K, Iv, kbt128);
-    if Length(Res) > 0 then // 解密后再解除 PKCS5 对齐
+    if FEncryptionMethod = cpem40RC4 then // RC4 解密，密钥长度分别是 5+5 和 16
+      RC4Encrypt(@Dig[0], FKeyByteLength + 5, @Data[0], @Data[0], Length(Data))
+    else if FEncryptionMethod = cpem128RC4 then
+      RC4Encrypt(@Dig[0], SizeOf(TCnMD5Digest), @Data[0], @Data[0], Length(Data))
+    else // AES
     begin
-      if not BytesRemovePKCS7Padding(Res) then
-        raise ECnPDFCryptException.Create(SCnErrorPDFPadding);
-      Data := Res;
+      // 前 16 字节抽出来做 Iv
+      if Length(Data) <= CN_AES_BLOCKSIZE then
+        raise ECnPDFCryptException.Create(SCnErrorPDFDataLength);
+
+      SetLength(Iv, CN_AES_BLOCKSIZE);
+      Move(Data[0], Iv[0], CN_AES_BLOCKSIZE);
+
+      // 16 字节后的是密文
+      SetLength(Res, Length(Data) - CN_AES_BLOCKSIZE);
+      Move(Data[CN_AES_BLOCKSIZE], Res[0], Length(Res));
+
+      L := FKeyByteLength + 5;
+      if L > 16 then
+        L := 16;
+      SetLength(K, L);
+      Move(Dig[0], K[0], L);
+
+      Res := AESDecryptCbcBytes(Res, K, Iv, kbt128);
+      if Length(Res) > 0 then // 解密后再解除 PKCS5 对齐
+      begin
+        if not BytesRemovePKCS7Padding(Res) then
+          raise ECnPDFCryptException.Create(SCnErrorPDFPadding);
+        Data := Res;
+      end;
     end;
+  finally
+    MemorySafeZero(@Dig[0], SizeOf(TCnMD5Digest));
+    MemorySafeFree(K);
   end;
 end;
 
@@ -672,31 +707,36 @@ begin
     Exit;
 
   MakeKey(ID, Generation);
-  Dig := MD5(@FKey[0], Length(FKey));
+  try
+    Dig := MD5(@FKey[0], Length(FKey));
 
-  if FEncryptionMethod = cpem40RC4 then // RC4 加密，密钥长度分别是 5+5 和 16
-    RC4Encrypt(@Dig[0], FKeyByteLength + 5, @Data[0], @Data[0], Length(Data))
-  else if FEncryptionMethod = cpem128RC4 then
-    RC4Encrypt(@Dig[0], SizeOf(TCnMD5Digest), @Data[0], @Data[0], Length(Data))
-  else // AES
-  begin
-    // 随机生成 16 字节做 Iv
-    SetLength(Iv, CN_AES_BLOCKSIZE);
-    CnRandomFillBytes(@Iv[0], CN_AES_BLOCKSIZE);
+    if FEncryptionMethod = cpem40RC4 then // RC4 加密，密钥长度分别是 5+5 和 16
+      RC4Encrypt(@Dig[0], FKeyByteLength + 5, @Data[0], @Data[0], Length(Data))
+    else if FEncryptionMethod = cpem128RC4 then
+      RC4Encrypt(@Dig[0], SizeOf(TCnMD5Digest), @Data[0], @Data[0], Length(Data))
+    else // AES
+    begin
+      // 随机生成 16 字节做 Iv
+      SetLength(Iv, CN_AES_BLOCKSIZE);
+      CnRandomFillBytes(@Iv[0], CN_AES_BLOCKSIZE);
 
-    L := FKeyByteLength + 5;
-    if L > 16 then
-      L := 16;
-    SetLength(K, L);
-    Move(Dig[0], K[0], L);
+      L := FKeyByteLength + 5;
+      if L > 16 then
+        L := 16;
+      SetLength(K, L);
+      Move(Dig[0], K[0], L);
 
-    SetLength(Res, Length(Data));          // 要做 PKCS5 对齐
-    Move(Data[0], Res[0], Length(Data));
-    BytesAddPKCS7Padding(Res, CN_AES_BLOCKSIZE);
+      SetLength(Res, Length(Data));          // 要做 PKCS5 对齐
+      Move(Data[0], Res[0], Length(Data));
+      BytesAddPKCS7Padding(Res, CN_AES_BLOCKSIZE);
 
-    Res := AESEncryptCbcBytes(Res, K, Iv, kbt128); // 再加密
-    if Length(Res) > 0 then
-      Data := ConcatBytes(Iv, Res);
+      Res := AESEncryptCbcBytes(Res, K, Iv, kbt128); // 再加密
+      if Length(Res) > 0 then
+        Data := ConcatBytes(Iv, Res);
+    end;
+  finally
+    MemorySafeZero(@Dig[0], SizeOf(TCnMD5Digest));
+    MemorySafeFree(K);
   end;
 end;
 

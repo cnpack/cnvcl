@@ -312,6 +312,7 @@ end;
 
 destructor TCnPoly1305Context.Destroy;
 begin
+  MemorySafeZero(@Buf[0], SizeOf(Buf));
   N.Free;
   A.Free;
   S.Free;
@@ -381,7 +382,10 @@ begin
       Context.BufLen := 0;
     end
     else
+    begin
+      MemorySafeZero(@Buf[0], SizeOf(Buf));
       Exit;
+    end;
   end;
 
   while Remaining >= CN_POLY1305_BLOCKSIZE do
@@ -405,6 +409,8 @@ begin
     Move(P^[Offset], Context.Buf[0], Remaining);
     Context.BufLen := Remaining;
   end;
+
+  MemorySafeZero(@Buf[0], SizeOf(Buf));
 end;
 
 procedure Poly1305Final(var Context: TCnPoly1305Context; var Digest: TCnPoly1305Digest);
@@ -436,6 +442,8 @@ begin
     Context.Clear;
     FreeAndNil(Context);
   end;
+
+  MemorySafeZero(@Buf[0], SizeOf(Buf));
 end;
 
 initialization

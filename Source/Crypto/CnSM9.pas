@@ -4812,6 +4812,8 @@ begin
     _CnSetLastError(ECN_SM9_OK);
   finally
     L.Free;
+    if (Stream <> nil) and (Stream.Size > 0) then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
     R.Free;
     AP.Free;
@@ -5109,6 +5111,8 @@ begin
     OutKeyEncapsulation.Key := CnSM9KDFBytes(Stream.Memory, Stream.Size, KeyByteLength); // µÃµ½·â×°ÃÜÔ¿ K
     Result := KeyByteLength = Length(OutKeyEncapsulation.Key);
   finally
+    if (Stream <> nil) and (Stream.Size > 0) then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
     G.Free;
     AP.Free;
@@ -5295,8 +5299,11 @@ begin
     Result := True;
     _CnSetLastError(ECN_SM9_OK);
   finally
-    SetLength(P2, 0);
+    MemorySafeZeroString(KDFKey);
+    MemorySafeFree(P2);
     SetLength(C2, 0);
+    if (Stream <> nil) and (Stream.Size > 0) then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
     G.Free;
     AP.Free;
@@ -5445,7 +5452,10 @@ begin
     Result := True;
     _CnSetLastError(ECN_SM9_OK);
   finally
-    SetLength(C2, 0);
+    MemorySafeZeroString(KDFKey);
+    MemorySafeFree(C2);
+    if (Stream <> nil) and (Stream.Size > 0) then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
     W.Free;
     AP.Free;
@@ -5713,6 +5723,8 @@ begin
     Result := True;
     _CnSetLastError(ECN_SM9_OK);
   finally
+    if (Stream <> nil) and (Stream.Size > 0) then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
     AP.Free;
     R.Free;
@@ -5829,6 +5841,8 @@ begin
     Result := True;
     _CnSetLastError(ECN_SM9_OK);
   finally
+    if (Stream <> nil) and (Stream.Size > 0) then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
     AP.Free;
     G3.Free;
@@ -5972,8 +5986,8 @@ begin
   finally
     BN.Free;
     BH.Free;
-    SetLength(Ha, 0);
-    SetLength(DArr, 0);
+    MemorySafeFree(Ha);
+    MemorySafeFree(DArr);
   end;
 end;
 
@@ -6000,7 +6014,7 @@ begin
   Move(Z^, Arr[0], ZByteLength);
   Move(Key^, Arr[ZByteLength], KeyByteLength);
   Result := SM3(@Arr[0], Length(Arr));
-  SetLength(Arr, 0);
+  MemorySafeFree(Arr);
 end;
 
 { TCnSM9EncryptionMasterKey }
@@ -6124,6 +6138,7 @@ end;
 
 destructor TCnSM9KeyEncapsulation.Destroy;
 begin
+  MemorySafeFree(FKey);
   FCode.Free;
   inherited;
 end;

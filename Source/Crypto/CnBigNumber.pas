@@ -3980,7 +3980,7 @@ begin
       BigNumberToBinary(Num, @Buf[0]);
       Result := Stream.Write(Buf[0], Len);
     end;
-    SetLength(Buf, 0);
+    MemorySafeFree(Buf);
   end
   else
   begin

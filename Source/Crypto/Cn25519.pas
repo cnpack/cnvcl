@@ -3208,6 +3208,7 @@ begin
     OutHashPrefix.SetBinary(@Dig[CN_25519_BLOCK_BYTESIZE], CN_25519_BLOCK_BYTESIZE);
 
   MemorySafeZero(@Dig[0], SizeOf(TCnSHA512Digest));
+  MemorySafeZero(@Data[0], SizeOf(TCnEd25519Data));
 end;
 
 // 根据随机私钥，生成公钥与 Ed448 签名使用的 Hash 种子
@@ -3235,6 +3236,7 @@ begin
     OutHashPrefix.SetBinary(@Dig[CN_448_EDWARDS_BLOCK_BYTESIZE], CN_448_EDWARDS_BLOCK_BYTESIZE);
 
   MemorySafeZero(@Dig[0], SizeOf(TCnSHAKE256Digest));
+  MemorySafeZero(@Data[0], SizeOf(TCnEd448Data));
 end;
 
 { TCnTwistedEdwardsCurve }
@@ -5117,6 +5119,8 @@ begin
     Result := True;
   finally
     MemorySafeZero(@Dig[0], SizeOf(TCnSHA512Digest));
+    if (Stream <> nil) and (Stream.Size > 0) then
+      MemorySafeZero(Stream.Memory, Stream.Size);
     Stream.Free;
     FBigNumberPool.Recycle(HP);
     FBigNumberPool.Recycle(K);
@@ -5498,6 +5502,8 @@ begin
   Field[2] := (D[1] shr 38) or ((D[2] and $1FFFFFF) shl 26); // D1 的高 26 位（64 减 38）与 D2 的低 25 位（与1）拼起来
   Field[3] := (D[2] shr 25) or ((D[3] and $0FFF) shl 39); // D2 的高 39 位（64 减 25）与 D2 的低 12 位（与1）拼起来
   Field[4] := D[3] shr 12;                             // D3 的高 52 位（64 减 12）
+  MemorySafeZero(@B[0], SizeOf(B));
+  MemorySafeZero(@D[0], SizeOf(TCn25519Field64));
 end;
 
 procedure Cn25519Field64ToBigNumber(Res: TCnBigNumber; var Field: TCn25519Field64);

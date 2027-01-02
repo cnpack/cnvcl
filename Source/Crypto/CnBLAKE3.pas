@@ -694,6 +694,7 @@ begin
     Move(BLAKE3_IV[0], Context.Key[0], 8 * SizeOf(Cardinal));
     ChunkStateInit(Context.Chunk, BLAKE3_IV, 0, 0);
   end;
+  MemorySafeZero(@KeyBuf, SizeOf(KeyBuf));
 end;
 
 procedure BLAKE3InitDeriveKey(var Context: TCnBLAKE3Context; ContextStr: PAnsiChar; ContextLength: Integer);
@@ -720,6 +721,8 @@ begin
     Context.Key[I] := UInt32ToLittleEndian(P^);
   end;
   ChunkStateInit(Context.Chunk, Context.Key, 0, BLAKE3_FLAG_DERIVE_KEY_MATERIAL);
+  MemorySafeZero(@CtxKey, SizeOf(CtxKey));
+  MemorySafeZero(@TmpDigest, SizeOf(TmpDigest));
 end;
 
 procedure BLAKE3Update(var Context: TCnBLAKE3Context; Input: PAnsiChar; ByteLength: Cardinal);
@@ -937,6 +940,8 @@ begin
         PAnsiChar(KeyA), Length(Key) * SizeOf(WideChar), nil, nil);
       BLAKE3Init(Context, KeyA, KeyLen);
     finally
+      if KeyLen > 0 then
+        MemorySafeZero(PAnsiChar(KeyA), KeyLen);
       FreeMem(KeyA);
     end;
   end
@@ -949,6 +954,8 @@ begin
       PAnsiChar(Content), Length(Str) * SizeOf(WideChar), nil, nil);
     BLAKE3Update(Context, Content, iLen);
   finally
+    if iLen > 0 then
+      MemorySafeZero(PAnsiChar(Content), iLen);
     FreeMem(Content);
   end;
 {$ELSE}
@@ -957,6 +964,7 @@ begin
     S := StrNew(PWideChar(Key));
     AKey := AnsiString(S);
     BLAKE3Init(Context, PAnsiChar(AKey), Length(AKey));
+    MemorySafeZeroString(AKey);
   end
   else
     BLAKE3Init(Context);
@@ -964,6 +972,7 @@ begin
   S := StrNew(PWideChar(Str));
   A := AnsiString(S);
   BLAKE3Update(Context, PAnsiChar(A), Length(A));
+  MemorySafeZeroString(A);
 {$ENDIF}
   BLAKE3Final(Context, Result);
 end;
@@ -1143,6 +1152,7 @@ begin
   BLAKE3Update(Ctx, KeyMaterial, KeyMaterialLength);
   BLAKE3Final(Ctx, TmpDigest);
   Move(TmpDigest[0], Result[0], CN_BLAKE3_OUTBYTES);
+  MemorySafeZero(@TmpDigest, SizeOf(TmpDigest));
 end;
 
 function BLAKE3DeriveKeyBytes(const Context: TBytes; const KeyMaterial: TBytes): TCnBLAKE3DerivedKey;

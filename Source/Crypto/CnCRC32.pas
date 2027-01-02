@@ -1312,6 +1312,9 @@ begin
   Res := UInt32ToLittleEndian(Res);  // 内层摘要按固定小端字节序参与外层散列
   Result := DoCRC32Calc(Result, Res, HMAC_CRC32_OUTPUT_LENGTH_BYTE);
   Result := not Result;
+  MemorySafeZero(@Ipad, SizeOf(Ipad));
+  MemorySafeZero(@Opad, SizeOf(Opad));
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 function CRC64Hmac(Key: PAnsiChar; KeyLength: Integer; Input: PAnsiChar;
@@ -1351,6 +1354,9 @@ begin
   Res := Int64ToLittleEndian(Res); // 内层摘要按固定小端字节序参与外层散列
   Result := DoCRC64Calc(Result, Res, HMAC_CRC64_OUTPUT_LENGTH_BYTE);
   Result := not Result;
+  MemorySafeZero(@Ipad, SizeOf(Ipad));
+  MemorySafeZero(@Opad, SizeOf(Opad));
+  MemorySafeZero(@Sum, SizeOf(Sum));
 end;
 
 initialization

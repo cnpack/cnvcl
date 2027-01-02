@@ -1504,6 +1504,21 @@ function MemorySafeFree(var Arr: TBytes): Boolean;
    返回值：Boolean                        - 是否执行了内容清零；数组为空时返回 False
 }
 
+procedure MemorySafeZeroString(var S: AnsiString);
+{* 安全地擦除一个 AnsiString 的全部内容：先确保字符串具有唯一引用（必要时复制），
+   再对整个缓冲区做带防优化措施的置零，用于口令、密钥等敏感字符串数据用毕后的
+   彻底销毁，防止残留内容经内存转储、休眠文件或堆复用而泄露。
+   若该字符串存在其他引用（引用计数大于一），会先复制出唯一副本，置零仅作用于
+   该副本，不影响其他引用所见的原字符串内容。
+   字符串为空时无内容可擦除，直接返回。
+   注意仅用于擦除本函数局部持有的敏感字符串，const 参数与函数结果值不可传入。
+
+   参数：
+     var S: AnsiString                    - 待销毁的敏感字符串，返回后内容必为全零
+
+   返回值：（无）
+}
+
 function MemoryCheckZero(Buffer: Pointer; ByteLength: Integer): Boolean;
 {* 检查内存块内容是否全零。
 
@@ -3400,6 +3415,15 @@ begin
   // 释放本参数持有的引用；若引用计数归一，内存交还堆管理器，
   // 其他引用（若有）看到的也已是全零内容。
   Arr := nil;
+end;
+
+procedure MemorySafeZeroString(var S: AnsiString);
+begin
+  if Length(S) > 0 then
+  begin
+    UniqueString(S);
+    MemorySafeZero(PAnsiChar(S), Length(S));
+  end;
 end;
 
 function MemoryCheckZero(Buffer: Pointer; ByteLength: Integer): Boolean;

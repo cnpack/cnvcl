@@ -818,6 +818,7 @@ begin
   T[SizeOf(TCnMLKEMSeed)] := B;
 
   Result := SHAKE256Bytes(T, Eta * 64);
+  MemorySafeFree(T);
 end;
 
 // MLKEM 使用的 G 函数，内部用 SHA3_512 生成两个 32 位杂凑值
@@ -1079,6 +1080,10 @@ begin
   // 计算 T = A * S + E
   MLKEMMatrixVectorMul(Pub, Matrix, Secret);
   MLKEMVectorAdd(Pub, Pub, Noise);
+
+  MemorySafeFree(DK);
+  MemorySafeZero(@O[0], SizeOf(TCnMLKEMSeed));
+  MemorySafeZero(@Noise[0], Length(Noise) * SizeOf(TCnMLKEMPolynomial));
 end;
 
 procedure TCnMLKEM.LoadKeyFromBytes(Key: TBytes; EncapKey: TCnMLKEMEncapsulationKey);
@@ -1232,6 +1237,8 @@ begin
   if UseNTT then
     W := MLKEMNTT(W);
   Move(W[0], Polynomial[0], Length(W) * SizeOf(Word));
+  MemorySafeFree(R);
+  MemorySafeZero(@W[0], Length(W) * SizeOf(Word));
   Inc(Counter);
 end;
 
@@ -1250,6 +1257,8 @@ begin
     if UseNTT then
       W := MLKEMNTT(W);
     Move(W[0], PolyVector[I][0], Length(W) * SizeOf(Word));
+    MemorySafeFree(R);
+    MemorySafeZero(@W[0], Length(W) * SizeOf(Word));
     Inc(Counter);
   end;
 end;
@@ -1270,6 +1279,7 @@ begin
   Result := ConcatBytes(DK, EK);
   Result := ConcatBytes(Result, NewBytesFromMemory(@DecapKey.EnKeyHash[0], SizeOf(TCnMLKEMSeed)));
   Result := ConcatBytes(Result, NewBytesFromMemory(@DecapKey.InjectionSeed[0], SizeOf(TCnMLKEMBlock)));
+  MemorySafeFree(DK);
 end;
 
 function TCnMLKEM.SaveEncapKeyToBytes(EncapKey: TCnMLKEMEncapsulationKey): TBytes;
@@ -1334,6 +1344,14 @@ begin
 
   // V 再加上消息多项式
   MLKEMPolynomialAdd(VPolynomial, VPolynomial, MP);
+
+  // wipe seed/message-derived intermediates, matrix M/MT is public data
+  MemorySafeFree(B);
+  MemorySafeZero(@W[0], Length(W) * SizeOf(Word));
+  MemorySafeZero(@MP[0], SizeOf(TCnMLKEMPolynomial));
+  MemorySafeZero(@E2[0], SizeOf(TCnMLKEMPolynomial));
+  MemorySafeZero(@Y[0], Length(Y) * SizeOf(TCnMLKEMPolynomial));
+  MemorySafeZero(@E1[0], Length(E1) * SizeOf(TCnMLKEMPolynomial));
 end;
 
 function TCnMLKEM.MLKEMEncrypt(EnKey: TBytes; Msg: TBytes; const RandHex: string): TBytes;
@@ -1395,6 +1413,12 @@ begin
     Result := ConcatBytes(Result, MLKEMByteEncode(VC, FCompressV));
   finally
     En.Free;
+    MemorySafeFree(B);
+    MemorySafeZero(@M[0], SizeOf(TCnMLKEMBlock));
+    MemorySafeZero(@Seed[0], SizeOf(TCnMLKEMSeed));
+    if Length(U) > 0 then
+      MemorySafeZero(@U[0], Length(U) * SizeOf(TCnMLKEMPolynomial));
+    MemorySafeZero(@V[0], SizeOf(TCnMLKEMPolynomial));
   end;
 end;
 
@@ -1426,11 +1450,21 @@ begin
 
   // 解码消息多项式
   B := MLKEMByteEncode(T, 1);
+
+  // W/T/U are no longer needed once B is encoded, wipe them before any exit
+  MemorySafeZero(@W[0], SizeOf(TCnMLKEMPolynomial));
+  MemorySafeZero(@T[0], SizeOf(TCnMLKEMPolynomial));
+  MemorySafeZero(@U[0], Length(U) * SizeOf(TCnMLKEMPolynomial));
+
   if Length(B) <> SizeOf(TCnMLKEMBlock) then
+  begin
+    MemorySafeFree(B);
     raise ECnMLKEMException.Create(SCnErrorMLKEMInvalidMsgLength);
+  end;
 
   // 返回明文消息内容
   Move(B[0], Msg[0], SizeOf(TCnMLKEMBlock));
+  MemorySafeFree(B);
 end;
 
 function TCnMLKEM.MLKEMDecrypt(DeKey, CipherText: TBytes): TBytes;
@@ -1456,6 +1490,9 @@ begin
   finally
     En.Free;
     De.Free;
+    if Length(UVector) > 0 then
+      MemorySafeZero(@UVector[0], Length(UVector) * SizeOf(TCnMLKEMPolynomial));
+    MemorySafeZero(@Msg[0], SizeOf(TCnMLKEMBlock));
   end;
 end;
 
@@ -1508,6 +1545,14 @@ begin
   finally
     En.Free;
     De.Free;
+    MemorySafeZero(@Msg[0], SizeOf(TCnMLKEMBlock));
+    MemorySafeZero(@S[0], SizeOf(TCnMLKEMBlock));
+    MemorySafeZero(@R[0], SizeOf(TCnMLKEMBlock));
+    MemorySafeFree(B);
+    MemorySafeFree(C);
+    if Length(U) > 0 then
+      MemorySafeZero(@U[0], Length(U) * SizeOf(TCnMLKEMPolynomial));
+    MemorySafeZero(@V[0], SizeOf(TCnMLKEMPolynomial));
   end;
 end;
 
@@ -1530,6 +1575,10 @@ begin
   R := NewBytesFromMemory(@B2[0], Length(B2));
 
   CipherText := MLKEMEncrypt(EnKey, Msg, BytesToHex(R));
+
+  MemorySafeZero(@B1[0], SizeOf(TCnMLKEMBlock));
+  MemorySafeZero(@B2[0], SizeOf(TCnMLKEMBlock));
+  MemorySafeFree(R);
 end;
 
 function TCnMLKEM.GetCipherByteLength: Integer;
@@ -1744,6 +1793,7 @@ begin
       MLKEMPolynomialAdd(Res[I], Res[I], T);
     end;
   end;
+  MemorySafeZero(@T[0], SizeOf(TCnMLKEMPolynomial));
 end;
 
 procedure MLKEMVectorDotProduct(var Res: TCnMLKEMPolynomial;
@@ -1758,6 +1808,7 @@ begin
     MLKEMPolynomialMul(T, V1[I], V2[I], IsNTT);
     MLKEMPolynomialAdd(Res, Res, T);
   end;
+  MemorySafeZero(@T[0], SizeOf(TCnMLKEMPolynomial));
 end;
 
 initialization

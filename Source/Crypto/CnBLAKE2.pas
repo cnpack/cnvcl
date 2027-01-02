@@ -821,6 +821,7 @@ begin
     Move(Key^, B[0], KeyLength);
     BLAKE2SUpdate(Context, @B[0], CN_BLAKE2S_BLOCKBYTES);
   end;
+  MemorySafeZero(@B, SizeOf(B));
 end;
 
 procedure BLAKE2SInitW(var Context: TCnBLAKE2SContext; Key: PWideChar;
@@ -841,12 +842,15 @@ begin
       PAnsiChar(Content), CharLength * SizeOf(WideChar), nil, nil);
     BLAKE2SInit(Context, Content, iLen, DigestLength);
   finally
+    if iLen > 0 then
+      MemorySafeZero(PAnsiChar(Content), iLen);
     FreeMem(Content);
   end;
 {$ELSE}  // MacOS 下直接把 UnicodeString 转成 AnsiString 计算，不支持非 Windows 非 Unicode 平台
   S := StrNew(Key);
   A := AnsiString(S);
   BLAKE2SInit(Context, @A[1], Length(A), DigestLength);
+  MemorySafeZeroString(A);
 {$ENDIF}
 end;
 
@@ -1007,6 +1011,7 @@ begin
     Move(Key^, B[0], KeyLength);
     BLAKE2BUpdate(Context, @B[0], CN_BLAKE2B_BLOCKBYTES);
   end;
+  MemorySafeZero(@B, SizeOf(B));
 end;
 
 procedure BLAKE2BInitW(var Context: TCnBLAKE2BContext; Key: PWideChar;
@@ -1027,12 +1032,15 @@ begin
       PAnsiChar(Content), CharLength * SizeOf(WideChar), nil, nil);
     BLAKE2BInit(Context, Content, iLen, DigestLength);
   finally
+    if iLen > 0 then
+      MemorySafeZero(PAnsiChar(Content), iLen);
     FreeMem(Content);
   end;
 {$ELSE}  // MacOS 下直接把 UnicodeString 转成 AnsiString 计算，不支持非 Windows 非 Unicode 平台
   S := StrNew(Key);
   A := AnsiString(S);
   BLAKE2BInit(Context, @A[1], Length(A), DigestLength);
+  MemorySafeZeroString(A);
 {$ENDIF}
 end;
 

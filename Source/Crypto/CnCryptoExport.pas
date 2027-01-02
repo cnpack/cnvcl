@@ -667,20 +667,25 @@ begin
     if salt_len > 0 then
       Move(salt^, S[0], salt_len);
     try
-      DK := CnPBKDF2Bytes(P, S, count, cap, KH);
-    except
-      Result := CN_E_INTERNAL;
-      Exit;
+      try
+        DK := CnPBKDF2Bytes(P, S, count, cap, KH);
+      except
+        Result := CN_E_INTERNAL;
+        Exit;
+      end;
+      out_len := Length(DK);
+      if cap < out_len then
+      begin
+        Result := CN_E_BUFFER_TOO_SMALL;
+        Exit;
+      end;
+      if out_len > 0 then
+        Move(DK[0], out_key^, out_len);
+      Result := CN_OK;
+    finally
+      MemorySafeFree(P);
+      MemorySafeFree(DK);
     end;
-    out_len := Length(DK);
-    if cap < out_len then
-    begin
-      Result := CN_E_BUFFER_TOO_SMALL;
-      Exit;
-    end;
-    if out_len > 0 then
-      Move(DK[0], out_key^, out_len);
-    Result := CN_OK;
   except
     on E: Exception do
     begin
@@ -1097,8 +1102,8 @@ begin
     SetLength(MsgB, msg_len);
     if msg_len > 0 then
       Move(msg^, MsgB[0], msg_len);
-    M := TCnMLKEM.Create(T);
     try
+      M := TCnMLKEM.Create(T);
       try
         M.CheckEncapKey(EnKey);
       except
@@ -1120,6 +1125,8 @@ begin
       Result := CN_OK;
     finally
       M.Free;
+      MemorySafeFree(ShareKey);
+      MemorySafeFree(MsgB);
     end;
   except
     on E: Exception do
@@ -1167,8 +1174,8 @@ begin
     SetLength(CipherText, cipher_len);
     if cipher_len > 0 then
       Move(cipher^, CipherText[0], cipher_len);
-    M := TCnMLKEM.Create(T);
     try
+      M := TCnMLKEM.Create(T);
       try
         M.CheckDecapKey(DeKey);
       except
@@ -1187,6 +1194,8 @@ begin
       Result := CN_OK;
     finally
       M.Free;
+      MemorySafeFree(DeKey);
+      MemorySafeFree(ShareKey);
     end;
   except
     on E: Exception do
@@ -1259,6 +1268,7 @@ begin
       PK.Free;
       SK.Free;
       D.Free;
+      MemorySafeFree(SKB);
     end;
   except
     on E: Exception do
@@ -1361,6 +1371,8 @@ begin
     finally
       PrivK.Free;
       D.Free;
+      MemorySafeFree(SKB);
+      MemorySafeFree(MsgB);
     end;
   except
     on E: Exception do
@@ -1556,8 +1568,8 @@ begin
     SetLength(DeKey, decap_len);
     if decap_len > 0 then
       Move(decap_key^, DeKey[0], decap_len);
-    M := TCnMLKEM.Create(T);
     try
+      M := TCnMLKEM.Create(T);
       try
         M.CheckDecapKey(DeKey);
         Result := CN_OK;
@@ -1566,6 +1578,7 @@ begin
       end;
     finally
       M.Free;
+      MemorySafeFree(DeKey);
     end;
   except
     on E: Exception do
@@ -1613,8 +1626,8 @@ begin
       Move(encap_key^, EnKey[0], encap_len);
     SetLength(MsgB, 32);
     CnRandomFillBytes(@MsgB[0], Length(MsgB));
-    M := TCnMLKEM.Create(T);
     try
+      M := TCnMLKEM.Create(T);
       try
         M.CheckEncapKey(EnKey);
       except
@@ -1636,6 +1649,8 @@ begin
       Result := CN_OK;
     finally
       M.Free;
+      MemorySafeFree(ShareKey);
+      MemorySafeFree(MsgB);
     end;
   except
     on E: Exception do
@@ -2242,6 +2257,7 @@ begin
         Move(Tmp^, out_ptr^, out_len);
       Result := CN_OK;
     finally
+      MemorySafeZero(Tmp, in_len);
       FreeMem(Tmp);
     end;
   except
@@ -2301,6 +2317,7 @@ begin
         Move(Tmp^, out_ptr^, out_len);
       Result := CN_OK;
     finally
+      MemorySafeZero(Tmp, in_len);
       FreeMem(Tmp);
     end;
   except
@@ -3279,7 +3296,11 @@ begin
     SetLength(Plain, in_len);
     if in_len > 0 then
       Move(in_ptr^, Plain[0], in_len);
-    En := CnSM2EncryptData(Plain, TCnSM2PublicKey(pub), nil, ST, IncludePrefix, C1Compress);
+    try
+      En := CnSM2EncryptData(Plain, TCnSM2PublicKey(pub), nil, ST, IncludePrefix, C1Compress);
+    finally
+      MemorySafeFree(Plain);
+    end;
     if Length(En) = 0 then
     begin
       Result := CN_E_INTERNAL;
@@ -3334,7 +3355,11 @@ begin
     SetLength(En, in_len);
     if in_len > 0 then
       Move(in_ptr^, En[0], in_len);
-    Plain := CnSM2DecryptData(En, TCnSM2PrivateKey(priv), nil, ST);
+    try
+      Plain := CnSM2DecryptData(En, TCnSM2PrivateKey(priv), nil, ST);
+    finally
+      MemorySafeFree(Plain);
+    end;
     if Length(Plain) = 0 then
     begin
       Result := CN_E_INTERNAL;
@@ -3689,7 +3714,7 @@ begin
       Result := CN_E_INVALID_ARG;
       Exit;
     end;
-    FillChar(ptr^, size, 0);
+    MemorySafeZero(ptr, size);
     Result := CN_OK;
   except
     on E: Exception do
@@ -3810,10 +3835,15 @@ begin
     SetLength(BB, len);
     Move(a^, BA[0], len);
     Move(b^, BB[0], len);
-    if ConstTimeCompareBytes(BA, BB) then
-      Result := 1
-    else
-      Result := 0;
+    try
+      if ConstTimeCompareBytes(BA, BB) then
+        Result := 1
+      else
+        Result := 0;
+    finally
+      MemorySafeFree(BA);
+      MemorySafeFree(BB);
+    end;
   except
     on E: Exception do
     begin
@@ -4631,189 +4661,193 @@ begin
     SetLength(V, len);
     Move(key^, K[0], key_len);
     Move(data^, V[0], len);
-    case alg_id of
-      CN_HASH_MD5:
-        begin
-          out_len := SizeOf(D16);
-          if cap < out_len then
+    try
+      case alg_id of
+        CN_HASH_MD5:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(D16);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            D16 := MD5HmacBytes(K, V);
+            Move(D16[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          D16 := MD5HmacBytes(K, V);
-          Move(D16[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_SHA1:
-        begin
-          out_len := SizeOf(D20);
-          if cap < out_len then
+        CN_HASH_SHA1:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(D20);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            D20 := SHA1HmacBytes(K, V);
+            Move(D20[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          D20 := SHA1HmacBytes(K, V);
-          Move(D20[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_SHA2_256:
-        begin
-          out_len := SizeOf(D32);
-          if cap < out_len then
+        CN_HASH_SHA2_256:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(D32);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            D32 := SHA256HmacBytes(K, V);
+            Move(D32[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          D32 := SHA256HmacBytes(K, V);
-          Move(D32[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_SHA2_512:
-        begin
-          out_len := SizeOf(D64);
-          if cap < out_len then
+        CN_HASH_SHA2_512:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(D64);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            D64 := SHA512HmacBytes(K, V);
+            Move(D64[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          D64 := SHA512HmacBytes(K, V);
-          Move(D64[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_SHA3_224:
-        begin
-          out_len := SizeOf(S3_224);
-          if cap < out_len then
+        CN_HASH_SHA3_224:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(S3_224);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            S3_224 := SHA3_224HmacBytes(K, V);
+            Move(S3_224[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          S3_224 := SHA3_224HmacBytes(K, V);
-          Move(S3_224[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_SHA3_256:
-        begin
-          out_len := SizeOf(S3_256);
-          if cap < out_len then
+        CN_HASH_SHA3_256:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(S3_256);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            S3_256 := SHA3_256HmacBytes(K, V);
+            Move(S3_256[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          S3_256 := SHA3_256HmacBytes(K, V);
-          Move(S3_256[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_SHA3_384:
-        begin
-          out_len := SizeOf(S3_384);
-          if cap < out_len then
+        CN_HASH_SHA3_384:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(S3_384);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            S3_384 := SHA3_384HmacBytes(K, V);
+            Move(S3_384[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          S3_384 := SHA3_384HmacBytes(K, V);
-          Move(S3_384[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_SHA3_512:
-        begin
-          out_len := SizeOf(S3_512);
-          if cap < out_len then
+        CN_HASH_SHA3_512:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(S3_512);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            S3_512 := SHA3_512HmacBytes(K, V);
+            Move(S3_512[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          S3_512 := SHA3_512HmacBytes(K, V);
-          Move(S3_512[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_SM3:
-        begin
-          out_len := SizeOf(SM3D);
-          if cap < out_len then
+        CN_HASH_SM3:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(SM3D);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            SM3D := SM3HmacBytes(K, V);
+            Move(SM3D[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          SM3D := SM3HmacBytes(K, V);
-          Move(SM3D[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_BLAKE224:
-        begin
-          out_len := SizeOf(BK224);
-          if cap < out_len then
+        CN_HASH_BLAKE224:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(BK224);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            BK224 := BLAKE224HmacBytes(K, V);
+            Move(BK224[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          BK224 := BLAKE224HmacBytes(K, V);
-          Move(BK224[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_BLAKE256:
-        begin
-          out_len := SizeOf(BK256);
-          if cap < out_len then
+        CN_HASH_BLAKE256:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(BK256);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            BK256 := BLAKE256HmacBytes(K, V);
+            Move(BK256[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          BK256 := BLAKE256HmacBytes(K, V);
-          Move(BK256[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_BLAKE384:
-        begin
-          out_len := SizeOf(BK384);
-          if cap < out_len then
+        CN_HASH_BLAKE384:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(BK384);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            BK384 := BLAKE384HmacBytes(K, V);
+            Move(BK384[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          BK384 := BLAKE384HmacBytes(K, V);
-          Move(BK384[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_BLAKE512:
-        begin
-          out_len := SizeOf(BK512);
-          if cap < out_len then
+        CN_HASH_BLAKE512:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(BK512);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            BK512 := BLAKE512HmacBytes(K, V);
+            Move(BK512[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          BK512 := BLAKE512HmacBytes(K, V);
-          Move(BK512[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_BLAKE2S:
-        begin
-          out_len := SizeOf(B2S);
-          if cap < out_len then
+        CN_HASH_BLAKE2S:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(B2S);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            B2S := BLAKE2SBytes(V, K, CN_BLAKE2S_OUTBYTES);
+            Move(B2S[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          B2S := BLAKE2SBytes(V, K, CN_BLAKE2S_OUTBYTES);
-          Move(B2S[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-      CN_HASH_BLAKE2B:
-        begin
-          out_len := SizeOf(B2B);
-          if cap < out_len then
+        CN_HASH_BLAKE2B:
           begin
-            Result := CN_E_BUFFER_TOO_SMALL;
-            Exit;
+            out_len := SizeOf(B2B);
+            if cap < out_len then
+            begin
+              Result := CN_E_BUFFER_TOO_SMALL;
+              Exit;
+            end;
+            B2B := BLAKE2BBytes(V, K, CN_BLAKE2B_OUTBYTES);
+            Move(B2B[0], out_mac^, out_len);
+            Result := CN_OK;
           end;
-          B2B := BLAKE2BBytes(V, K, CN_BLAKE2B_OUTBYTES);
-          Move(B2B[0], out_mac^, out_len);
-          Result := CN_OK;
-        end;
-    else
-      Result := CN_E_UNSUPPORTED;
+      else
+        Result := CN_E_UNSUPPORTED;
+      end;
+    finally
+      MemorySafeFree(K);
     end;
   except
     on E: Exception do
@@ -5027,6 +5061,7 @@ begin
               end;
               Result := CN_OK;
             finally
+              MemorySafeZero(KeyStream, KeyStreamLen * SizeOf(Cardinal));
               FreeMem(KeyStream);
             end;
           end;
@@ -5446,6 +5481,7 @@ begin
               end;
               Result := CN_OK;
             finally
+              MemorySafeZero(KeyStream, KeyStreamLen * SizeOf(Cardinal));
               FreeMem(KeyStream);
             end;
           end;
